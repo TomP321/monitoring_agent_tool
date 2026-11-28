@@ -49,7 +49,7 @@ hooks ───────── pcctl hook ──────────┤
 - Text the layout cannot produce (emoji, other scripts) is delivered through the clipboard and a paste
   shortcut (`paste_keys`, default ctrl+v; terminals need ctrl+shift+v).
 - `pcctl/perf.py` samples every 2 s. Each client has its own baseline; a note is produced only when smoothed
-  values move substantially (RAM ±2 GB, VRAM ±1 GB, CPU ±25 points, temperatures ±12 °C, or crossing
+  values move substantially (RAM ±2 GB, VRAM ±1 GB, CPU ±25 points, GPU ±50 points, temperatures ±15 °C, or crossing
   85/90/95 % and 80/90 °C). Notes reach agents appended to MCP tool results and through hooks
   (`SessionStart`, `UserPromptSubmit`, `PostToolUse`).
 - `extension/pcctl@local` is a ~280-line GNOME Shell extension with no UI. It only answers D-Bus calls from

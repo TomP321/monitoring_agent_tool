@@ -241,6 +241,8 @@ def run(cmd, args):
             params.update({k: getattr(args, k) for k in ("x", "y", "width", "height") if getattr(args, k) != -1})
             r = c.call("windows", action=args.action, **params)
             out(r) if args.json else print(format_windows([r["window"]]).splitlines()[-1])
+            if r.get("note") and not args.json:
+                print(f"note: {r['note']}", file=sys.stderr)
     elif cmd == "perf":
         if args.history:
             from .mcp import format_history

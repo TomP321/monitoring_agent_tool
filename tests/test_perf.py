@@ -162,7 +162,7 @@ class ChangeTests(unittest.TestCase):
 
     def test_client_baselines_delta_and_process_details(self):
         self.assertIsNone(self.sampler.changes("claude"))
-        self.sample(cpu=35, ram=6048, vram=1280, swap=1024, gpu_util=45)
+        self.sample(cpu=35, ram=6048, vram=1280, swap=1024, gpu_util=65)
         self.assertIsNone(self.sampler.changes("codex"))
         report = self.sampler.changes("claude")
         self.assertEqual(report["since_s"], 11)
@@ -205,7 +205,7 @@ class ChangeTests(unittest.TestCase):
         self.sensors.vram = 3680
         self.sensors.nvme_temp = 69
         self.sampler.changes("client")
-        self.sample(cpu=90, cpu_temp=91, gpu_temp=58, vram=3690, nvme_temp=70, ram=9500)
+        self.sample(cpu=90, cpu_temp=91, gpu_temp=55, vram=3690, nvme_temp=70, ram=9500)
         report = self.sampler.changes("client")
         self.assertCountEqual(
             [(item["metric"], item["kind"]) for item in report["items"]],

@@ -472,15 +472,22 @@ class Daemon:
             return st
         win = sh.find(id, match)
         wid = win["id"]
+        note = None
         if action in ("focus", "activate"):
             ok = sh.activate(wid)
         elif action == "close":
             ok = sh.close(wid)
         elif action in ("move", "resize", "move_resize"):
-            ok = sh.move_resize(wid, x, y, width, height)
+            ok = self._move_window(win, x, y, width, height)
         elif action in ("minimize", "unminimize", "maximize", "unmaximize", "fullscreen", "unfullscreen",
                         "above", "unabove") or action.startswith(("monitor:", "workspace:")):
             ok = sh.set_state(wid, action)
+            if action in ("unmaximize", "unfullscreen") and win.get("above"):
+                self._settle_window(wid)
+                self._reapply_above(wid)
+            elif action == "above" and (win.get("maximized") or win.get("fullscreen")):
+                note = ("GNOME does not keep a maximized or full-screen window above the others; the flag is "
+                        "set and takes effect once the window is restored with pcctl")
         elif action == "set_state" and state:
             ok = sh.set_state(wid, state)
         else:
@@ -488,7 +495,48 @@ class Daemon:
         self.audit(client, f"window {action} {wid} {win.get('title')!r}")
         time.sleep(0.15)
         after = next((w for w in sh.windows() if w.get("id") == wid), None)
-        return {"ok": bool(ok), "window": after or win}
+        return {"ok": bool(ok), "window": after or win, "note": note}
+
+    def _window(self, wid):
+        return next((w for w in self.shell.windows() if w.get("id") == wid), None)
+
+    def _settle_window(self, wid, timeout=1.5):
+        """Wait until a window has left the maximized/full-screen state (the client resizes asynchronously)."""
+        deadline = time.monotonic() + timeout
+        w = self._window(wid)
+        while w and (w.get("maximized") or w.get("fullscreen")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+            w = self._window(wid)
+        time.sleep(0.12)
+        return w
+
+    def _reapply_above(self, wid):
+        # Mutter computes the "always on top" layer when the flag is set and skips maximized windows;
+        # toggling the flag after the window was restored makes it effective.
+        self.shell.set_state(wid, "unabove")
+        self.shell.set_state(wid, "above")
+
+    def _move_window(self, win, x, y, width, height):
+        """Move/resize, first restoring a maximized or full-screen window and waiting for that to finish:
+        otherwise the compositor applies the new size but puts the window back at its saved position."""
+        sh, wid = self.shell, win["id"]
+        was_special = win.get("fullscreen") or win.get("maximized")
+        if win.get("fullscreen"):
+            sh.set_state(wid, "unfullscreen")
+        if win.get("maximized"):
+            sh.set_state(wid, "unmaximize")
+        if was_special:
+            self._settle_window(wid)
+        ok = sh.move_resize(wid, x, y, width, height)
+        for _ in range(2):                       # verify the position really took, retry if not
+            time.sleep(0.2)
+            w = self._window(wid)
+            if not w or all(want == -1 or w.get(key) == want for key, want in (("x", x), ("y", y))):
+                break
+            ok = sh.move_resize(wid, x, y, width, height)
+        if was_special and win.get("above"):
+            self._reapply_above(wid)
+        return ok
 
     # ------------------------------------------------------------------ RPC: performance
     def _need_perf(self):

@@ -328,7 +328,7 @@ class Server:
     def image_block(self, shot):
         return {"type": "image", "data": shot["data"], "mimeType": shot["mime"]}
 
-    def after_shot(self, args, monitor=None, default=True):
+    def after_shot(self, args, monitor=None, default=True, full=False):
         """Post-action screenshot with the same framing as the view the action referred to."""
         want = args.get("screenshot")
         if want is None:
@@ -344,6 +344,8 @@ class Server:
             base = self.views.get(args["view"])
         if base is None:
             base = self.get_view(required=False)
+        if full:
+            base = None
         if base is not None and (monitor is None or monitor == base["monitor"]):
             region = None if base["full"] else [base["rx"], base["ry"], base["rw"], base["rh"]]
             shot, view = self.shoot(base["monitor"], region, base.get("max_side"), wait or {})
@@ -533,11 +535,14 @@ class Server:
         r = self.daemon.call("windows", action=action, **params)
         w = r.get("window") or {}
         content = [{"type": "text", "text": f"{'OK' if r.get('ok') else 'Not applied'}: {action} -> "
-                                            + format_windows([w]).splitlines()[-1]}]
-        if action != "close":
-            content += self.after_shot(a, w.get("monitor"))
-        else:
-            content += self.after_shot(a)
+                                            + format_windows([w]).splitlines()[-1]
+                                            + (f"\nNote: {r['note']}." if r.get("note") else "")}]
+        # A window action changes the layout: show the whole monitor, not the framing of an older zoom.
+        mon = w.get("monitor") if action != "close" else None
+        if mon is None:
+            last = self.get_view(required=False)
+            mon = last["monitor"] if last else 0
+        content += self.after_shot(a, mon, full=True)
         return content
 
     def tool_perf(self, a):
@@ -560,14 +565,15 @@ class Server:
 def format_windows(wins, state=None):
     if not wins:
         return "No windows are open."
-    lines = ["id | title | app | monitor | x,y WxH | state"]
+    lines = ["id | title | app | monitor | workspace | x,y WxH | state"]
     for w in wins:
         flags = [f for f in ("focused", "minimized", "maximized", "fullscreen", "above") if w.get(f)]
         title = str(w.get("title") or "")
         if len(title) > 70:
             title = title[:67] + "..."
         lines.append(f"{w.get('id')} | {title} | {w.get('wm_class') or w.get('app_id') or '?'} | "
-                     f"{w.get('monitor')} | {w.get('x')},{w.get('y')} {w.get('width')}x{w.get('height')} | "
+                     f"{w.get('monitor')} | {'all' if w.get('workspace') == -1 else w.get('workspace')} | "
+                     f"{w.get('x')},{w.get('y')} {w.get('width')}x{w.get('height')} | "
                      f"{' '.join(flags) or '-'}")
     if state:
         ws = state.get("workspace") or {}

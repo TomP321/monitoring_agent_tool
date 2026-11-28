@@ -27,8 +27,8 @@ DEFAULT_THRESHOLDS = {
     "vram_pct": (90,),
     "cpu_delta_pct": 25,
     "cpu_pct": (90,),
-    "gpu_util_delta_pct": 30,
-    "temp_delta_c": 12,
+    "gpu_util_delta_pct": 50,
+    "temp_delta_c": 15,
     "temp_c": (80, 90),
     "nvme_temp_c": (70,),
 }
