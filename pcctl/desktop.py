@@ -445,7 +445,7 @@ class Desktop:
         Returns a dict with the encoded bytes and the exact mapping between image pixels and monitor pixels.
         """
         m = self.monitor(monitor)
-        if wait:
+        if wait is not None:          # {} means "wait with the default timings"
             self.wait_stable(m, wait.get("settle_ms"), wait.get("quiet_ms"), wait.get("max_ms"))
         self.last_used = time.monotonic()
         pb, seq, age = self.grab(m)
