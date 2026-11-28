@@ -49,6 +49,7 @@ class Keymap:
         self.display = None
         self.cache = {}
         self.cache_t = 0.0
+        self.atspi, self.atspi_group, self.atspi_t = None, None, -10.0
         self.main_thread = threading.get_ident()
         try:
             gi.require_version("Gtk", "4.0")
@@ -97,19 +98,81 @@ class Keymap:
             self.cache[keysym] = res
         return self.cache[keysym]
 
-    def current_group(self):
-        st = self.shell.state(max_age=1.0)
-        if st and isinstance(st.get("layout"), dict) and st["layout"].get("index") is not None:
-            return int(st["layout"]["index"]) % 3
-        # Mirror GNOME Shell's own rule: the MRU list is authoritative only when it has more than one entry.
+    def source_count(self):
         try:
-            sources = [tuple(s) for s in self.settings.get_value("sources").unpack()]
-            mru = [tuple(s) for s in self.settings.get_value("mru-sources").unpack()]
-            if len(mru) > 1 and mru[0] in sources:
-                return sources.index(mru[0]) % 3
+            return max(1, min(3, len(self.settings.get_value("sources").unpack())))
         except Exception:
-            pass
-        return 0
+            return 1
+
+    def current_group(self):
+        """Index of the active keyboard layout, or None when it cannot be determined."""
+        st = self.shell.state(max_age=1.0)
+        if st and isinstance(st.get("layout"), dict) and (st["layout"].get("index") or 0) >= 0 \
+                and st["layout"].get("index") is not None:
+            return int(st["layout"]["index"]) % 3
+        if self.source_count() == 1:
+            return 0
+        now = time.monotonic()
+        if now - self.atspi_t > 1.5:
+            self.atspi_group = self._on_main(self._atspi_group, timeout=2.0)
+            self.atspi_t = now
+        return self.atspi_group
+
+    def _atspi_group(self):
+        """Without the shell extension: read the panel's keyboard indicator through the accessibility tree.
+        The indicator holds one label per input source, in order; the visible one is the active layout."""
+        try:
+            if self.atspi is None:
+                gi.require_version("Atspi", "2.0")
+                from gi.repository import Atspi
+                Atspi.init()
+                self.atspi = Atspi
+            Atspi = self.atspi
+            desktop = Atspi.get_desktop(0)
+            shell = None
+            for i in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(i)
+                if app is not None and app.get_name() == "gnome-shell":
+                    shell = app
+                    break
+            if shell is None:
+                return None
+            want = len(self.settings.get_value("sources").unpack())
+
+            def labels_of(menu):
+                if menu.get_child_count() != 1:
+                    return None
+                box = menu.get_child_at_index(0)
+                kids = [box.get_child_at_index(i) for i in range(box.get_child_count())]
+                if len(kids) != want or any(k is None or k.get_role_name() != "label"
+                                            or not 0 < len(k.get_name() or "") <= 4 for k in kids):
+                    return None
+                return kids
+
+            def find(node, depth):
+                if depth > 8:
+                    return None
+                for i in range(node.get_child_count()):
+                    c = node.get_child_at_index(i)
+                    if c is None:
+                        continue
+                    if c.get_role_name() == "menu":
+                        kids = labels_of(c)
+                        if kids:
+                            return kids
+                    r = find(c, depth + 1)
+                    if r:
+                        return r
+                return None
+
+            kids = find(shell, 0)
+            if not kids:
+                return None
+            showing = [i for i, k in enumerate(kids)
+                       if k.get_state_set().contains(Atspi.StateType.SHOWING)]
+            return showing[0] % 3 if len(showing) == 1 else None
+        except Exception:
+            return None
 
 
 class Daemon:
@@ -123,6 +186,7 @@ class Daemon:
         self.keymap = Keymap(self.shell)
         self.desktop.keymap_fn = self.keymap.groups
         self.desktop.group_fn = self.keymap.current_group
+        self.desktop.group_count_fn = self.keymap.source_count
         self.perf = None
         self.perf_alert_t = {}
         if perf_mod is not None:

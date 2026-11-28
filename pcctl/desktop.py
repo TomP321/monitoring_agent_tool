@@ -82,7 +82,8 @@ class Desktop:
         self.transfer_evt = threading.Event()
         self.sel_evt = threading.Event()
         self.keymap_fn = None                 # set by the daemon: (keysym) -> set of layout groups, or None
-        self.group_fn = None                  # set by the daemon: () -> current layout group index
+        self.group_fn = None                  # set by the daemon: () -> current layout group index or None
+        self.group_count_fn = None            # set by the daemon: () -> number of configured layouts
         self.bus.signal_subscribe(DC, DC, "MonitorsChanged", DC_PATH, None, Gio.DBusSignalFlags.NONE,
                                   lambda *a: self.close("monitor layout changed"))
 
@@ -724,6 +725,11 @@ class Desktop:
         if groups is None:
             return ks if ord(ch) < 0x100 else None
         cur = self.group_fn() if self.group_fn else 0
+        if cur is None:
+            # Active layout unknown: only trust key events for characters every configured layout can
+            # produce (Mutter resolves the keysym in whichever layout is active); paste the rest.
+            n = self.group_count_fn() if self.group_count_fn else 1
+            return ks if all(g in groups for g in range(n)) else None
         return ks if cur in groups else None
 
     def type_text(self, text, delay_ms=None, paste=False, paste_keys="ctrl+v"):
