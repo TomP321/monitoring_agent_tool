@@ -1,7 +1,7 @@
 # pcctl
 
-Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, anything that speaks MCP or can
-run a shell command) on this GNOME/Wayland desktop.
+Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, OpenCode, anything that speaks MCP
+or can run a shell command) on this GNOME/Wayland desktop.
 
 - **Screen**: instant screenshots of any monitor or zoomed region, downscaled so models read coordinates 1:1.
 - **Video**: record a monitor to a WebM or MP4 (H.264) file while working, and get stills out of the recording.
@@ -11,13 +11,13 @@ run a shell command) on this GNOME/Wayland desktop.
 - **Performance**: CPU, RAM, swap, GPU, VRAM, temperatures, top processes; substantial changes are pushed to
   the agent automatically.
 - **Visible**: while an agent watches or controls the desktop a coloured band frames every monitor
-  (orange = Claude, grey = Codex, blue = any other agent).
+  (orange = Claude, grey = Codex, green = OpenCode, blue = any other agent).
 - **Accountable**: everything an agent does is written to an activity journal: what it did to the desktop, and
   also the shell commands it ran, the files it changed, what it read and searched, the prompts it received.
   `pcctl log` shows it, filters it, follows it live.
 - **Watchable**: `pcctl agents` and the panel (`pcctl panel`, "Agenti" in the applications menu) show which
   agents are running, which one is working, idle or waiting for you, and what each is doing right now.
-- **Always there**: registration in Claude Code and Codex repairs itself after updates and reinstalls.
+- **Always there**: registration in Claude Code, Codex and OpenCode repairs itself after updates and reinstalls.
 
 No pip, no Node, no root: system Python 3 with PyGObject (part of the GNOME desktop) and nothing else.
 
@@ -165,6 +165,11 @@ pcctl log --json --since 1h | jq 'select(.op == "shell") | .d.cmd'
   runs a hook only after you approved it once (`/hooks` in Codex; `pcctl doctor` lists the ones still
   waiting): until then its calls are recorded when they end, not shown while they run. An agent started
   with hooks disabled, or one pcctl does not know, leaves only its desktop use.
+- **OpenCode** runs its sessions in one background server (`opencode serve --service`): that process is the
+  agent pcctl lists, whatever the number of sessions it serves, and a session in another folder shows up as
+  the same agent working there. Its plugin is loaded when the server starts (`opencode service restart`
+  after `pcctl ensure` installed it). The pcctl tools reach its model through OpenCode's Code Mode
+  (`tools.pc.screenshot(...)` inside its `execute` tool); what they do is recorded by the daemon as usual.
 - **Who**: `agent` and `key` (`claude:<pid of the agent process>`; one key = one agent session), its working
   directory (`cwd`), the client name and the peer `pid` as the kernel reports it. A client that does not say
   who it is gets identified by the daemon from its process tree; `manual` = no agent behind the command.
@@ -221,6 +226,7 @@ made-up data.
 | daemon, config watcher, timer | `~/.config/systemd/user/pcctl*.{service,path,timer}` |
 | Claude Code | `mcpServers.pc` in `~/.claude.json`; `mcp__pc` allowed + 8 hooks in `~/.claude/settings.json` (session start/end, prompt, before and after each tool call, failed tool call, notification, stop); note in `~/.claude/CLAUDE.md` |
 | Codex | `[mcp_servers.pc]` block in `~/.codex/config.toml`; 6 hooks in `~/.codex/hooks.json` (approve them once with `/hooks`); note in `~/.codex/AGENTS.md` |
+| OpenCode (2.x) | `mcp.servers.pc` in `~/.config/opencode/opencode.json`; the plugin `~/.config/opencode/plugins/pcctl.js` (OpenCode has plugins where the others have hooks: it reports prompts, tool calls, permission requests and the end of turns); note in `~/.config/opencode/AGENTS.md` |
 | panel launcher | `~/.local/share/applications/local.pcctl.Panel.desktop` |
 | GNOME extension | `~/.local/share/gnome-shell/extensions/pcctl@local` (symlink), enabled |
 
@@ -254,6 +260,7 @@ systemctl --user disable --now pcctld.service pcctl-ensure.path pcctl-ensure.tim
 rm ~/.config/systemd/user/pcctl* ~/.local/bin/pcctl ~/.local/share/gnome-shell/extensions/pcctl@local
 rm ~/.local/share/applications/local.pcctl.Panel.desktop
 claude mcp remove pc -s user ; codex mcp remove pc
+rm ~/.config/opencode/plugins/pcctl.js      # and the "pc" entry under mcp.servers in ~/.config/opencode/opencode.json
 ```
 then delete the `pcctl` hooks/permission from `~/.claude/settings.json`, `~/.codex/hooks.json`, and the marked
 blocks from `CLAUDE.md` / `AGENTS.md`.

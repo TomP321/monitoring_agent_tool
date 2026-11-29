@@ -1,6 +1,7 @@
 """Which AI agent is behind this process (stdlib only, cheap: used by hooks on every prompt and tool call).
 
-The answer is a small dict {"kind": "claude" | "codex" | "other", "key": "<kind>:<pid of the agent process>"}.
+The answer is a small dict {"kind": "claude" | "codex" | "opencode" | "other", "key": "<kind>:<pid of the agent
+process>"}.
 The MCP server, the hooks and shell commands started by the same agent all descend from the same agent
 process, so they produce the same key: that is how the daemon knows that a "turn finished" hook belongs to the
 agent that was moving the mouse a moment ago.
@@ -8,7 +9,8 @@ agent that was moving the mouse a moment ago.
 
 import os
 
-KINDS = ("claude", "codex", "other")
+KINDS = ("claude", "codex", "opencode", "other")
+NAMED = KINDS[:-1]                   # the agents recognised by the name of their process
 _RUNTIMES = ("node", "nodejs", "bun", "deno")
 
 
@@ -35,19 +37,23 @@ def _classify(comm, argv):
         return "claude"
     if "codex" in names:                 # the main binary only: codex-* helpers have a codex parent
         return "codex"
+    if "opencode" in names:              # the command and its background server are the same program
+        return "opencode"
     if names & set(_RUNTIMES) or comm == "MainThread":      # agents shipped as a JavaScript package
         script = next((a for a in argv[1:] if not a.startswith("-")), "").lower()
         if "claude" in script:
             return "claude"
         if "codex" in script:
             return "codex"
+        if "opencode" in script:
+            return "opencode"
     return None
 
 
 def from_name(name):
     """Agent kind suggested by a free-form client name (e.g. MCP clientInfo.name), or None."""
     name = (name or "").lower()
-    for kind in ("claude", "codex"):
+    for kind in ("opencode", "claude", "codex"):
         if kind in name:
             return kind
     return None
@@ -125,12 +131,14 @@ def scan(known=()):
                 comm = f.read().decode("utf-8", "replace").strip()
         except OSError:
             continue
-        if comm not in ("claude", "codex", "MainThread") and comm not in _RUNTIMES:
+        if comm not in NAMED and comm != "MainThread" and comm not in _RUNTIMES:
             continue
         info = _proc(pid)
         if info is None:
             continue
         kind = _classify(info[1], info[2])
+        if kind == "opencode" and f"opencode:{pid}" not in known and "serve" not in info[2][1:]:
+            continue          # a client of OpenCode's background server (`opencode run`, the TUI): the server is the agent
         if kind:
             found[pid] = (kind, info[0])
     known, boot, out = set(known), _boot_time(), {}

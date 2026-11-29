@@ -31,7 +31,7 @@ _SECRETS = (
 
 
 # A "prompt" the harness wrote, not the user: the result of a background task, a reminder, a local command.
-_AUTOMATIC = re.compile(r"\s*<(task-notification|system-reminder|local-command-[a-z]+|command-name)\b")
+_AUTOMATIC = re.compile(r"\s*<(task-notification|system-reminder|agent-message|local-command-[a-z]+|command-name)\b")
 
 
 def redact(text):
@@ -107,6 +107,10 @@ def tool_ops(data, text=True):
     low = name.lower()
     if not name or low.startswith("mcp__pc__") or low.startswith("pc."):
         return []
+    if data.get("source") == "opencode":         # its names for the pcctl tools, called directly or through code
+        if low.startswith("pc_") or (low == "execute" and "tools.pc." in str(ti.get("code") or "")
+                                     and not re.search(r"tools\.(?!pc\.)\w", str(ti.get("code")))):
+            return []
     if low in ("bash", "shell", "exec", "exec_command", "local_shell", "unified_exec") and _command(ti) is not None:
         cmd = _command(ti)
         if cmd.lstrip().startswith("*** Begin Patch") or "apply_patch" in cmd[:40] and "*** Begin Patch" in cmd:
@@ -127,7 +131,11 @@ def tool_ops(data, text=True):
         files = parse_patch(ti.get("patch") or ti.get("input") or _command(ti) or "", cwd)
         return [{"op": "edit", "d": f} for f in files] or [{"op": "tool", "d": {"name": name}}]
     if low in ("edit", "multiedit", "write", "notebookedit"):
-        path = _abs(ti.get("file_path") or ti.get("notebook_path") or ti.get("path"), cwd)
+        path = _abs(ti.get("file_path") or ti.get("filePath") or ti.get("notebook_path") or ti.get("path"), cwd)
+        _first = lambda *keys: next((ti[k] for k in keys if ti.get(k) is not None), None)      # noqa: E731
+        if "old_string" not in ti and _first("oldString", "old_text", "oldText") is not None:   # other spellings
+            ti = dict(ti, old_string=_first("oldString", "old_text", "oldText"),
+                      new_string=_first("newString", "new_text", "newText") or "")
         if low == "write":
             created = isinstance(resp, dict) and resp.get("type") == "create"
             d = {"path": path, "kind": "create" if created else "write", "add": _lines(ti.get("content"))}
@@ -138,7 +146,7 @@ def tool_ops(data, text=True):
             d = {"path": path, "kind": "edit", "add": add, "del": rem}
         return [{"op": "edit", "d": d}]
     if low == "read":
-        return [{"op": "read", "d": {"path": _abs(ti.get("file_path") or ti.get("path"), cwd)}}]
+        return [{"op": "read", "d": {"path": _abs(ti.get("file_path") or ti.get("filePath") or ti.get("path"), cwd)}}]
     if low in ("grep", "glob"):
         d = {"tool": name, "pattern": clip(ti.get("pattern") or "", 200)}
         if ti.get("path"):
@@ -148,14 +156,14 @@ def tool_ops(data, text=True):
         return [{"op": "web", "d": {"url": clip(redact(ti.get("url") or ""), 300)}}]
     if low in ("websearch", "web_search"):
         return [{"op": "web", "d": {"query": clip(ti.get("query") or "", 200)}}]
-    if low in ("agent", "task"):
-        d = {"type": str(ti.get("subagent_type") or "")[:60]}
+    if low in ("agent", "task", "subagent"):
+        d = {"type": str(ti.get("subagent_type") or ti.get("agent") or "")[:60]}
         if text and ti.get("description"):
             d["desc"] = clip(ti["description"], 160)
         return [{"op": "subagent", "d": d}]
     d = {"name": name[:120]}
     if text:                                     # the most telling argument, when there is a short one
-        for key in ("skill", "query", "url", "path", "file_path", "name", "description", "prompt", "command"):
+        for key in ("skill", "query", "url", "path", "file_path", "name", "description", "prompt", "command", "code"):
             if isinstance(ti.get(key), str) and ti[key].strip():
                 d["arg"] = clip(redact(" ".join(ti[key].split())), 160)
                 break

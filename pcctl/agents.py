@@ -186,7 +186,9 @@ class Tracker:
             for key, a in list(self.agents.items()):
                 if key in procs:
                     continue
-                if a["ended"] is None:
+                if a["seen"] is None:                 # it came and went without a word: nothing to remember
+                    del self.agents[key]
+                elif a["ended"] is None:
                     a["ended"], a["alive"] = now, False
                     a["running"].clear()
                 elif now - a["ended"] > self.hold_dead:
@@ -218,7 +220,7 @@ def format_snapshot(snap, color=False):
     if not agents:
         return "No agent is running."
     paint = (lambda code, s: f"\033[{code}m{s}\033[0m") if color else (lambda code, s: s)
-    colors = {"claude": "38;5;209", "codex": "38;5;246", "other": "38;5;75"}
+    colors = journal._COLORS
     states = {"working": ("1;32", "working"), "waiting": ("1;33", "WAITING FOR YOU"), "idle": ("2", "idle"),
               "unknown": ("2", "no news yet")}
     lines = []

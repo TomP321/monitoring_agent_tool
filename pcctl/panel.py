@@ -18,7 +18,7 @@ STATES = {
     "waiting": "ASPETTA TE", "working": "AL LAVORO", "idle": "FERMO", "unknown": "—",
 }
 STATE_ORDER = {state: index for index, state in enumerate(STATES)}
-KINDS = {"claude": "Claude", "codex": "Codex", "other": "Altro"}
+KINDS = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "other": "Agente"}
 CHIPS = {"all": "Tutto", "desktop": "Desktop", "shell": "Comandi", "file": "File", "errors": "Errori"}
 
 
@@ -63,8 +63,17 @@ def ordered_agents(agents):
     return sorted(agents, key=order)
 
 
+def kind_name(kind):
+    """The agent's own name: a kind the panel has no label for is shown as it is, never as a generic word."""
+    kind = str(kind or "")
+    if kind in KINDS and kind != "other":
+        return KINDS[kind]
+    name = kind if kind and kind != "other" else "Agente"
+    return name[:1].upper() + name[1:]
+
+
 def agent_title(agent):
-    name = KINDS.get(agent.get("kind"), KINDS["other"])
+    name = kind_name(agent.get("kind"))
     return f"{name} · {agent['pid']}" if agent.get("pid") is not None else name
 
 
@@ -390,7 +399,7 @@ def _demo_worker(stop, emit_daemon, emit_journal):
          "waiting": "Serve il tuo permesso per accedere alla cartella dei risultati.",
          "prompt": "Controlla il report di integrazione per il nuovo catalogo.",
          "last": {"text": "$ python -m unittest", "err": True}, "counts": {"shell": 4, "errors": 1}},
-        {"key": "other:18426", "kind": "other", "pid": 18426, "state": "idle", "state_t": now - 480,
+        {"key": "opencode:18426", "kind": "opencode", "pid": 18426, "state": "idle", "state_t": now - 480,
          "seen": now - 480, "cwd": "~/progetti/strumenti", "last": {"text": "edit ~/progetti/strumenti/README.md"},
          "counts": {"file": 2}},
     ]
@@ -486,10 +495,12 @@ levelbar.panel-meter.warm trough block.filled { background-color: @warning_color
 .panel-dot { min-width: 8px; min-height: 8px; border-radius: 100%; }
 .panel-dot.claude { background-color: #D97757; }
 .panel-dot.codex { background-color: #8E8E93; }
+.panel-dot.opencode { background-color: #2EB88A; }
 .panel-dot.other { background-color: #4A90D9; }
 .panel-who { font-weight: 600; }
 .panel-who.claude { color: mix(#D97757, @window_fg_color, .30); }
 .panel-who.codex { color: mix(#8E8E93, @window_fg_color, .36); }
+.panel-who.opencode { color: mix(#2EB88A, @window_fg_color, .30); }
 .panel-who.other { color: mix(#4A90D9, @window_fg_color, .30); }
 .panel-who.manual { color: mix(#78a76c, @window_fg_color, .36); }
 .panel-day {
@@ -979,8 +990,8 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             when = label("", "dim-label", "numeric", "panel-compact")
             when.set_width_chars(8)
             who = label("", "panel-who", "panel-compact")
-            who.set_width_chars(11)
-            who.set_max_width_chars(12)
+            who.set_width_chars(14)
+            who.set_max_width_chars(15)
             body = box(True, 1)
             body.set_hexpand(True)
             name = label()
@@ -1144,8 +1155,8 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             clock.set_width_chars(8)
             clock.set_valign(Gtk.Align.START)
             who = label("", "panel-who", "panel-compact")
-            who.set_width_chars(11)
-            who.set_max_width_chars(12)
+            who.set_width_chars(14)
+            who.set_max_width_chars(15)
             who.set_valign(Gtk.Align.START)
             line.append(clock)
             line.append(who)
