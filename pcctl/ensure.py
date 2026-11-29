@@ -43,7 +43,9 @@ OPENCODE_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HO
 OPENCODE_JSON = os.path.join(OPENCODE_DIR, "opencode.json")
 OPENCODE_PLUGIN = os.path.join(OPENCODE_DIR, "plugins", "pcctl.js")
 OPENCODE_MD = os.path.join(OPENCODE_DIR, "AGENTS.md")
-OPENCODE_ENTRY = {"type": "local", "command": [BIN, "mcp"]}
+# A local model re-reads its whole conversation on every turn once it holds a picture (measured with Strata and
+# Inkling-2-Mini): OpenCode gets a screenshot when it asks for one, not after every action.
+OPENCODE_ENTRY = {"type": "local", "command": [BIN, "mcp"], "environment": {"PCCTL_FEEDBACK_SCREENSHOT": "0"}}
 SYSTEMD_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "systemd", "user")
 EXT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
                        "gnome-shell", "extensions", EXT_UUID)

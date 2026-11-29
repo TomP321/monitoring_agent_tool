@@ -25,16 +25,25 @@ install -m 755 extras/opencode-strata/opencode ~/.local/bin/opencode    # ~/.loc
 ```
 
 The Strata preset it starts is called `opencode`. On the machine this was written for (RTX 4070 SUPER 12 GB,
-30 GB of RAM, Strata allowed at most 8 GB of VRAM) it was saved with:
+30 GB of RAM, Strata allowed at most 10 GB of VRAM) it was saved with:
 
 ```
 strata launch --family inkling-2-mini --model SQ-10 --context 64k --data-dir /mnt/cusu/strata/models \
-    --kv fp8 --set vram-experts-gb=3.5 --set ram-experts-gb=5.4 --set chunk=512 --save-preset opencode --yes --no-tui
+    --kv fp8 --vision gpu --set STRATA_INK_VISION_READER=gpu --set chunk=1024 \
+    --set vram-experts-gb=4.2 --set ram-experts-gb=4.7 --save-preset opencode --yes --no-tui
 ```
 
-(6.9 GB of VRAM at rest, 7.9 GB at the peak of a 60k-token prompt, about 51 tokens per second. With Strata
-0.2.23 `--vram-reserve-mib` alone does not cap the process: the conversation cache grows into the room it
-frees, so the pools are sized by hand.)
+Measured: 8.3 GB of VRAM at rest, 8.9 GB at the peak of a 59k-token prompt with a picture, about 53 tokens per
+second. What the measurements taught (Strata 0.2.23, Inkling engine 0.1.71):
+
+- `--vram-reserve-mib` alone does not cap the process: the conversation cache grows into the room it frees, so
+  the pools are sized by hand (`vram-experts-gb`, `chunk`) and checked with a long prompt.
+- Pictures must be read on the card: on the CPU a screenshot takes about 30 s. `--vision gpu` does not reach
+  the engine on a card under 24 GB; the environment variable does.
+- A conversation that holds a picture is never continued from the cache: from the first screenshot on, every
+  turn reads the whole conversation again (about 16 s for 15k tokens, against 1 s for a text-only turn). An
+  agent on this model should therefore look at the screen when it needs to, not after every step: pcctl
+  registers itself in OpenCode with `PCCTL_FEEDBACK_SCREENSHOT=0` for this reason.
 
 ## Settings
 

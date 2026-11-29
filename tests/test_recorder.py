@@ -228,6 +228,20 @@ class Text(unittest.TestCase):
         self.assertIn("had already ended (error)", text)
         self.assertTrue(text.endswith("Error: disk gone"))
 
+    def test_a_client_can_get_screenshots_only_on_request(self):
+        off, on = {"PCCTL_FEEDBACK_SCREENSHOT": "0"}, {"PCCTL_FEEDBACK_SCREENSHOT": "1"}
+        self.assertEqual((mcp.feedback_default({}, {}), mcp.feedback_default({}, off),
+                          mcp.feedback_default({"feedback_screenshot": False}, {}),
+                          mcp.feedback_default({"feedback_screenshot": False}, on)), (True, False, False, True))
+        self.assertIn(mcp.LOOK_ALWAYS, mcp.INSTRUCTIONS)
+        self.assertEqual(mcp.for_client(mcp.INSTRUCTIONS, {}, {}), mcp.INSTRUCTIONS)
+        told = mcp.for_client(mcp.INSTRUCTIONS, {}, off)
+        self.assertIn(mcp.LOOK_ON_REQUEST, told)
+        self.assertNotIn("Every action returns a fresh screenshot", told)
+        click = next(t for t in mcp.for_client(mcp.TOOLS, {}, off) if t["name"] == "click")
+        self.assertIn("default false", click["inputSchema"]["properties"]["screenshot"]["description"])
+        self.assertIs(mcp.for_client(mcp.TOOLS, {}, {}), mcp.TOOLS)
+
     def test_tool_is_advertised(self):
         tool = next(t for t in mcp.TOOLS if t["name"] == "record")
         self.assertEqual(tool["inputSchema"]["properties"]["action"]["enum"], ["start", "stop", "status", "frames"])

@@ -191,6 +191,9 @@ pcctl log --json --since 1h | jq 'select(.op == "shell") | .d.cmd'
   the same agent working there. Its plugin is loaded when the server starts (`opencode service restart`
   after `pcctl ensure` installed it). The pcctl tools reach its model through OpenCode's Code Mode
   (`tools.pc.screenshot(...)` inside its `execute` tool); what they do is recorded by the daemon as usual.
+  It is registered with `PCCTL_FEEDBACK_SCREENSHOT=0`: its actions answer with a line of text and it gets a
+  picture when it asks for one, because a local model reads its whole conversation again on every turn once
+  a picture is in it. The variable works for any client (`1` forces the screenshots on).
 - **Who**: `agent` and `key` (`claude:<pid of the agent process>`; one key = one agent session), its working
   directory (`cwd`), the client name and the peer `pid` as the kernel reports it. A client that does not say
   who it is gets identified by the daemon from its process tree; `manual` = no agent behind the command.

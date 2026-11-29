@@ -269,11 +269,11 @@ class Server:
                 result = {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                           "capabilities": {"tools": {"listChanged": False}},
                           "serverInfo": {"name": "pc", "title": "pcctl desktop control", "version": __version__},
-                          "instructions": INSTRUCTIONS}
+                          "instructions": for_client(INSTRUCTIONS, self.cfg)}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": for_client(TOOLS, self.cfg)}
             elif method == "tools/call":
                 result = self.call_tool(params.get("name"), params.get("arguments") or {})
             elif method == "resources/list":
@@ -385,7 +385,7 @@ class Server:
         """Post-action screenshot with the same framing as the view the action referred to."""
         want = args.get("screenshot")
         if want is None:
-            want = default and self.cfg.get("feedback_screenshot", True)
+            want = default and feedback_default(self.cfg)
         if not want:
             return []
         wait = {}
@@ -655,6 +655,39 @@ class Server:
         import time
         return [{"type": "text", "text": "\n".join(
             f"{time.strftime('%H:%M:%S', time.localtime(e['ts']))} {e['text']}" for e in ev[-30:])}]
+
+
+LOOK_ALWAYS = ("Every action returns a fresh screenshot taken after the screen settled, so you always see the "
+               "result; pass `screenshot:false` when you do not need it, or use `actions` to run several steps and "
+               "get one final image.")
+LOOK_ON_REQUEST = ("An action answers with one line of text: pass `screenshot:true` to it (or call `screenshot`) "
+                   "when you need to see the result. Pictures are slow for your model, so look when it matters, "
+                   "not after every step; `actions` runs several steps in one call.")
+
+
+def for_client(what, cfg, environ=None):
+    """The instructions or the tool list as this client should read them: one that gets no screenshot after its
+    actions unless it asks (see `feedback_default`) is told so."""
+    if feedback_default(cfg, environ):
+        return what
+    text = json.dumps(what, ensure_ascii=False)
+    for old, new in ((LOOK_ALWAYS, LOOK_ON_REQUEST), (SHOT["description"],
+                                                      "Return a screenshot after the action (default false: ask for "
+                                                      "it when you need to see the result).")):
+        text = text.replace(json.dumps(old, ensure_ascii=False)[1:-1], json.dumps(new, ensure_ascii=False)[1:-1])
+    return json.loads(text)
+
+
+def feedback_default(cfg, environ=None):
+    """Whether an input tool returns a screenshot when the call does not say. The configuration decides, and
+    PCCTL_FEEDBACK_SCREENSHOT=0|1 in the environment of this MCP server overrides it for one client: an agent
+    whose model reads pictures slowly gets them only when it asks (`screenshot: true`, or the screenshot tool)."""
+    env = (os.environ if environ is None else environ).get("PCCTL_FEEDBACK_SCREENSHOT", "").strip().lower()
+    if env in ("0", "false", "no", "off"):
+        return False
+    if env in ("1", "true", "yes", "on"):
+        return True
+    return bool(cfg.get("feedback_screenshot", True))
 
 
 def format_recording(r):
