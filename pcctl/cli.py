@@ -26,7 +26,7 @@ examples:
   pcctl clipboard get | pcctl clipboard set 'text'
   pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes
   pcctl overlay show codex -s 8              preview the "agent at work" band (orange Claude, grey Codex,
-                                             green OpenCode)
+                                             blue any other agent)
   pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)
   pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what
   pcctl panel                                the same, live, in a window: agents, activity stream, hardware load
@@ -182,7 +182,7 @@ def build_parser():
     sub.add_parser("stop", help="stop the daemon")
     s = sub.add_parser("overlay", help="preview the band shown while an agent uses the PC: show|hide|status")
     s.add_argument("action", nargs="?", choices=["show", "hide", "status"], default="status")
-    s.add_argument("kind", nargs="?", choices=["claude", "codex", "opencode", "other"], default="claude")
+    s.add_argument("kind", nargs="?", choices=["claude", "codex", "other"], default="claude")
     s.add_argument("-s", "--seconds", type=float, default=5.0, help="how long to show it (default 5)")
     s.add_argument("-m", "--monitor", default=None, help="only on this monitor (default: every monitor)")
     sub.add_parser("hook", help="agent hook entry point (session-start | prompt | pre-tool | post-tool | "
@@ -204,7 +204,7 @@ def build_parser():
     s.add_argument("--since", metavar="WHEN", help="from this moment: 30m, 2h, 3d, today, yesterday, 16:30, "
                                                    "2026-11-28, '2026-11-28 16:30'")
     s.add_argument("--until", metavar="WHEN", help="up to this moment (same formats)")
-    s.add_argument("--agent", metavar="WHO", help="claude, codex, opencode, other, manual, or one session such as "
+    s.add_argument("--agent", metavar="WHO", help="claude, codex, other, manual, or one session such as "
                                                   "claude:4821")
     s.add_argument("--op", metavar="OPS", help="only these operations, comma separated: shell, edit, read, search, "
                                                "web, subagent, tool, prompt, turn_end, waiting, screenshot, click, "

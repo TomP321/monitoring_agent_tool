@@ -18,7 +18,7 @@ from gi.repository import Gio, GLib
 
 from . import shell as shell_mod
 
-COLORS = {"claude": "#D97757", "codex": "#8E8E93", "opencode": "#2EB88A", "other": "#4A90D9"}
+COLORS = {"claude": "#D97757", "codex": "#8E8E93", "other": "#4A90D9"}
 KINDS = tuple(COLORS)
 USE_METHODS = ("screenshot", "actions", "clipboard_get", "clipboard_set")
 MIN_EXTENSION = 2            # first extension version with SetOverlay

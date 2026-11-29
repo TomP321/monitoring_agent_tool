@@ -40,7 +40,7 @@ DEFAULTS = {
     # the user's; with a single monitor, or a wrong value, it is the primary.
     "default_monitor": 1,
     # Coloured band around the monitors an agent is watching or controlling (orange = Claude, grey = Codex,
-    # green = OpenCode, blue = any other agent). An agent that goes silent loses the band after overlay_hold_s.
+    # blue = any other agent). An agent that goes silent loses the band after overlay_hold_s.
     "overlay": True,
     "overlay_hold_s": 45,
     "overlay_colors": {},          # e.g. {"codex": "#7A7A7A"}; keys: claude, codex, other

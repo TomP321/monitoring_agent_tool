@@ -536,8 +536,7 @@ def describe(e):
     return f"{op} {json.dumps(d, ensure_ascii=False) if d else ''}".rstrip()
 
 
-_COLORS = {"claude": "38;5;209", "codex": "38;5;246", "opencode": "38;5;43", "other": "38;5;75",
-           "manual": "38;5;150"}
+_COLORS = {"claude": "38;5;209", "codex": "38;5;246", "other": "38;5;75", "manual": "38;5;150"}
 
 
 def format_entry(e, color=False, date=False):

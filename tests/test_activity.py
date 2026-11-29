@@ -127,33 +127,6 @@ class ToolCalls(unittest.TestCase):
         self.assertEqual(journal.describe(op), 'automatic prompt "remember the rules"')
         self.assertNotIn("auto", self.one("prompt", {"prompt": "why does <b> not work?"})["d"])
 
-    def test_opencode_tools(self):
-        oc = {"source": "opencode", "cwd": "/w", "session_id": "ses_1"}
-        op = self.one("post-tool", dict(oc, tool_name="shell", tool_input={"command": "make"}, duration_ms=12))
-        self.assertEqual((journal.describe(op), op["ms"]), ("$ make", 12))
-        op = self.one("tool-failed", dict(oc, tool_name="shell", tool_input={"command": "ls /x"},
-                                          error="Exit code 2\nls: cannot access '/x'"))
-        self.assertEqual((op["d"]["exit"], journal.describe(op)), (2, "$ ls /x (exit 2)"))
-        op = self.one("post-tool", dict(oc, tool_name="write", tool_input={"path": "a.txt", "content": "x\ny\n"},
-                                        tool_response={"type": "create"}))
-        self.assertEqual(op["d"], {"path": "/w/a.txt", "kind": "create", "add": 2})
-        op = self.one("post-tool", dict(oc, tool_name="edit", tool_input={"path": "a.txt", "oldString": "x",
-                                                                          "newString": "x\nz"}))
-        self.assertEqual(op["d"], {"path": "/w/a.txt", "kind": "edit", "add": 2, "del": 1})
-        self.assertEqual(self.one("post-tool", dict(oc, tool_name="read", tool_input={"path": "a.txt"}))["d"],
-                         {"path": "/w/a.txt"})
-        # the pcctl tools, called directly or through Code Mode, are the daemon's to record
-        self.assertEqual(activity.from_hook("post-tool", dict(oc, tool_name="pc_click", tool_input={"x": 1})), [])
-        code = {"code": "return await tools.pc.screenshot({monitor: 1});"}
-        self.assertEqual(activity.from_hook("post-tool", dict(oc, tool_name="execute", tool_input=code)), [])
-        mixed = {"code": "const r = await search({query: 'pc'}); return r.items;"}
-        self.assertEqual(journal.describe(self.one("post-tool", dict(oc, tool_name="execute", tool_input=mixed))),
-                         "tool execute const r = await search({query: 'pc'}); return r.items;")
-        other = {"code": "await tools.pc.perf(); return await tools.github.list();"}
-        self.assertEqual(self.one("post-tool", dict(oc, tool_name="execute", tool_input=other))["op"], "tool")
-        # a tool called pc_something elsewhere is not ours
-        self.assertEqual(self.one("post-tool", {"tool_name": "pc_builder", "tool_input": {}})["op"], "tool")
-
     def test_garbage_never_raises(self):
         for event in activity.EVENTS + ("unknown",):
             for data in (None, {}, {"tool_name": 5, "tool_input": "x"}, {"tool_name": "Bash", "tool_input": None},

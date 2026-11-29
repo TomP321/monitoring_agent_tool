@@ -107,10 +107,6 @@ def tool_ops(data, text=True):
     low = name.lower()
     if not name or low.startswith("mcp__pc__") or low.startswith("pc."):
         return []
-    if data.get("source") == "opencode":         # its names for the pcctl tools, called directly or through code
-        if low.startswith("pc_") or (low == "execute" and "tools.pc." in str(ti.get("code") or "")
-                                     and not re.search(r"tools\.(?!pc\.)\w", str(ti.get("code")))):
-            return []
     if low in ("bash", "shell", "exec", "exec_command", "local_shell", "unified_exec") and _command(ti) is not None:
         cmd = _command(ti)
         if cmd.lstrip().startswith("*** Begin Patch") or "apply_patch" in cmd[:40] and "*** Begin Patch" in cmd:

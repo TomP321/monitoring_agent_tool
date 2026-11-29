@@ -18,7 +18,7 @@ STATES = {
     "waiting": "ASPETTA TE", "working": "AL LAVORO", "idle": "FERMO", "unknown": "—",
 }
 STATE_ORDER = {state: index for index, state in enumerate(STATES)}
-KINDS = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "other": "Agente"}
+KINDS = {"claude": "Claude", "codex": "Codex", "other": "Agente"}
 CHIPS = {"all": "Tutto", "desktop": "Desktop", "shell": "Comandi", "file": "File", "errors": "Errori"}
 
 
@@ -399,9 +399,6 @@ def _demo_worker(stop, emit_daemon, emit_journal):
          "waiting": "Serve il tuo permesso per accedere alla cartella dei risultati.",
          "prompt": "Controlla il report di integrazione per il nuovo catalogo.",
          "last": {"text": "$ python -m unittest", "err": True}, "counts": {"shell": 4, "errors": 1}},
-        {"key": "opencode:18426", "kind": "opencode", "pid": 18426, "state": "idle", "state_t": now - 480,
-         "seen": now - 480, "cwd": "~/progetti/strumenti", "last": {"text": "edit ~/progetti/strumenti/README.md"},
-         "counts": {"file": 2}},
     ]
     snapshot = {"cpu": {"pct": 26, "temp_c": 53}, "mem": {"used_mb": 4710, "total_mb": 30972},
                 "gpus": [{"index": 0, "util_pct": 92, "temp_c": 74, "vram_used_mb": 2560, "vram_total_mb": 12282}]}
@@ -495,12 +492,10 @@ levelbar.panel-meter.warm trough block.filled { background-color: @warning_color
 .panel-dot { min-width: 8px; min-height: 8px; border-radius: 100%; }
 .panel-dot.claude { background-color: #D97757; }
 .panel-dot.codex { background-color: #8E8E93; }
-.panel-dot.opencode { background-color: #2EB88A; }
 .panel-dot.other { background-color: #4A90D9; }
 .panel-who { font-weight: 600; }
 .panel-who.claude { color: mix(#D97757, @window_fg_color, .30); }
 .panel-who.codex { color: mix(#8E8E93, @window_fg_color, .36); }
-.panel-who.opencode { color: mix(#2EB88A, @window_fg_color, .30); }
 .panel-who.other { color: mix(#4A90D9, @window_fg_color, .30); }
 .panel-who.manual { color: mix(#78a76c, @window_fg_color, .36); }
 .panel-day {

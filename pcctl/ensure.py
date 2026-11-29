@@ -39,13 +39,6 @@ CODEX_DIR = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 CODEX_TOML = os.path.join(CODEX_DIR, "config.toml")
 CODEX_HOOKS = os.path.join(CODEX_DIR, "hooks.json")
 CODEX_MD = os.path.join(CODEX_DIR, "AGENTS.md")
-OPENCODE_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "opencode")
-OPENCODE_JSON = os.path.join(OPENCODE_DIR, "opencode.json")
-OPENCODE_PLUGIN = os.path.join(OPENCODE_DIR, "plugins", "pcctl.js")
-OPENCODE_MD = os.path.join(OPENCODE_DIR, "AGENTS.md")
-# A local model re-reads its whole conversation on every turn once it holds a picture (measured with Strata and
-# Inkling-2-Mini): OpenCode gets a screenshot when it asks for one, not after every action.
-OPENCODE_ENTRY = {"type": "local", "command": [BIN, "mcp"], "environment": {"PCCTL_FEEDBACK_SCREENSHOT": "0"}}
 SYSTEMD_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "systemd", "user")
 EXT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
                        "gnome-shell", "extensions", EXT_UUID)
@@ -259,7 +252,6 @@ PathChanged={CLAUDE_JSON}
 PathChanged={CLAUDE_SETTINGS}
 PathChanged={CODEX_TOML}
 PathChanged={CODEX_HOOKS}
-PathChanged={OPENCODE_JSON}
 Unit=pcctl-ensure.service
 
 [Install]
@@ -518,52 +510,6 @@ def ensure_codex(rep):
     _ensure_note(CODEX_MD, rep, "Codex")
 
 
-# ---------------------------------------------------------------------------- OpenCode
-def ensure_opencode(rep):
-    """OpenCode 2: the MCP server in `mcp.servers` of its global config, a plugin that reports what the agent does
-    (OpenCode has plugins where Claude Code and Codex have hooks), the note in its global AGENTS.md."""
-    if _which("opencode") is None and not os.path.isdir(OPENCODE_DIR):
-        rep.note("OpenCode: not installed, skipped")
-        return
-    path = OPENCODE_JSON if os.path.exists(OPENCODE_JSON) or not os.path.exists(OPENCODE_JSON + "c") \
-        else OPENCODE_JSON + "c"
-    raw = _read(path)
-    try:
-        doc = json.loads(raw) if raw and raw.strip() else {}
-        if not isinstance(doc, dict):
-            raise ValueError("not an object")
-    except ValueError as e:        # a .jsonc file with comments: not ours to rewrite
-        rep.problem(f"OpenCode: {path} cannot be read as plain JSON ({e}); left untouched. Register the tools "
-                    f"with: opencode mcp add --global {SERVER} -- {BIN} mcp")
-        doc = None
-    if doc is not None:
-        mcp = doc.get("mcp") if isinstance(doc.get("mcp"), dict) else {}
-        servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else {}
-        have = servers.get(SERVER) if isinstance(servers.get(SERVER), dict) else {}
-        if all(have.get(k) == v for k, v in OPENCODE_ENTRY.items()) and not have.get("disabled"):
-            rep.ok("OpenCode: MCP server `pc` registered")
-        else:
-            rep.change(f"OpenCode: MCP server `pc` registered in {path}")
-            if not rep.check:
-                servers[SERVER] = dict({k: v for k, v in have.items() if k != "disabled"}, **OPENCODE_ENTRY)
-                mcp["servers"] = servers
-                doc["mcp"] = mcp
-                _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + "\n", 0o600 if raw is None else None)
-    template = _read(os.path.join(config.ROOT, "data", "opencode-plugin.js"))
-    if template is None:
-        rep.problem("OpenCode: the plugin template is missing from this checkout (data/opencode-plugin.js)")
-    else:
-        plugin = template.replace("__PCCTL__", BIN)
-        if _read(OPENCODE_PLUGIN) == plugin:
-            rep.ok("OpenCode: plugin (activity journal, end-of-turn signal for the band)")
-        else:
-            rep.change(f"OpenCode: plugin written to {OPENCODE_PLUGIN} (loaded at the next start of OpenCode, "
-                       "or now with: opencode service restart)")
-            if not rep.check:
-                _write(OPENCODE_PLUGIN, plugin, 0o644)
-    _ensure_note(OPENCODE_MD, rep, "OpenCode")
-
-
 # ---------------------------------------------------------------------------- launcher
 LAUNCHER = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
                         "applications", "local.pcctl.Panel.desktop")
@@ -612,7 +558,7 @@ def _backup_originals():
     if os.path.isdir(dest):
         return
     os.makedirs(dest, mode=0o700)
-    for path in (CLAUDE_SETTINGS, CLAUDE_MD, CODEX_TOML, CODEX_HOOKS, CODEX_MD, OPENCODE_JSON, OPENCODE_MD):
+    for path in (CLAUDE_SETTINGS, CLAUDE_MD, CODEX_TOML, CODEX_HOOKS, CODEX_MD):
         if os.path.isfile(path):
             name = os.path.relpath(path, HOME).replace(os.sep, "__")
             shutil.copy2(path, os.path.join(dest, name))
@@ -626,8 +572,7 @@ def run(quiet=False, check=False):
         return rep
     if not check:
         _backup_originals()
-    for step in (ensure_link, ensure_systemd, ensure_claude, ensure_codex, ensure_opencode, ensure_extension,
-                 ensure_launcher):
+    for step in (ensure_link, ensure_systemd, ensure_claude, ensure_codex, ensure_extension, ensure_launcher):
         try:
             step(rep)
         except Exception as e:  # one broken step must not prevent the others
