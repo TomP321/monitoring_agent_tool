@@ -253,6 +253,11 @@ Restart with `systemctl --user restart pcctld`.
 - `pcctl session close` — drop the desktop session now; `pcctl session release` — release any held key/button
 - `systemctl --user stop pcctld` — stop everything (agents restart it on next use; `disable` to prevent that)
 
+## Extras
+
+`extras/opencode-strata/` holds a launcher that is not part of pcctl: it makes `opencode` start the local
+model server (Strata) with a loading bar and stop it again when OpenCode closes. See its README.
+
 ## Uninstall
 
 ```
