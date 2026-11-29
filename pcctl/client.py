@@ -51,6 +51,7 @@ def start_daemon(wait=8.0):
 class Client:
     def __init__(self, name=None, autostart=True, timeout=90.0):
         self.name = name
+        self.agent = None       # {"kind", "key"} of the AI agent behind this client (see agent.py), if any
         self.autostart = autostart
         self.timeout = timeout
         self.sock = None
@@ -80,8 +81,10 @@ class Client:
 
     def call(self, method, **params):
         if self.name and "client" not in params and method in (
-                "screenshot", "actions", "clipboard_get", "clipboard_set", "windows", "perf"):
+                "screenshot", "actions", "clipboard_get", "clipboard_set", "windows", "perf", "record"):
             params["client"] = self.name
+        if self.agent and "agent" not in params:
+            params["agent"] = self.agent
         last = None
         for attempt in (0, 1):
             try:

@@ -5,22 +5,27 @@ performance continuously, and serves newline-delimited JSON requests on a privat
 """
 
 import base64
+import itertools
 import json
 import os
 import signal
 import socket
 import socketserver
+import struct
 import sys
 import threading
 import time
 import traceback
+import types
 
 import gi
 from gi.repository import Gio, GLib
 
-from . import __version__, config
+from . import __version__, agent as agent_mod, config, journal
 from .desktop import Desktop, DesktopError
 from .keys import KeyError_
+from .overlay import KINDS as OVERLAY_KINDS, Overlay
+from .recorder import Recorder, frames as video_frames
 from .shell import Shell, ShellUnavailable
 
 try:
@@ -183,6 +188,7 @@ class Daemon:
         os.makedirs(config.STATE_DIR, mode=0o700, exist_ok=True)
         self.desktop = Desktop(self.cfg, log)
         self.shell = Shell(self.desktop.bus)
+        self.overlay = Overlay(self.cfg, self.shell, log)
         self.keymap = Keymap(self.shell)
         self.desktop.keymap_fn = self.keymap.groups
         self.desktop.group_fn = self.keymap.current_group
@@ -196,30 +202,116 @@ class Daemon:
                 self.perf.start()
             except Exception as e:
                 log(f"performance sampler failed to start: {e!r}")
-        self.audit_lock = threading.Lock()
+        self.journal = journal.Journal(self.cfg, warn=log)
+        self.recorder = Recorder(self.desktop, self.cfg, log, on_finish=self._recording_finished)
+        self.ctx = threading.local()         # who is behind the request this thread is serving
+        self.req_n = itertools.count(1)
+        self.agent_cwd = {}
         self.loop = GLib.MainLoop()
         self.methods = {name[4:]: getattr(self, name) for name in dir(self) if name.startswith("rpc_")}
 
     # ------------------------------------------------------------------ plumbing
-    def audit(self, client, what):
-        path = os.path.join(config.STATE_DIR, "actions.log")
-        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{client or '?'}] {what}\n"
-        with self.audit_lock:
-            try:
-                if os.path.exists(path) and os.path.getsize(path) > 2_000_000:
-                    os.replace(path, path + ".1")
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(line)
-            except OSError:
-                pass
+    def record(self, op, detail=None, t0=None, focus=None, error=None, origin=None):
+        """Write one operation to the activity journal (see journal.py). Never raises. `origin` names who
+        did it when that is not the request this thread is serving (something the daemon did by itself)."""
+        try:
+            ctx = origin if origin is not None else self.ctx
+            elapsed = time.monotonic() - t0 if t0 is not None else 0.0
+            started = time.time() - elapsed
+            e = {"t": round(started, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started))}
+            who, peer = getattr(ctx, "agent", None), getattr(ctx, "peer", None)
+            if who is None and peer:           # a client that did not say: look at its process tree ourselves
+                who = agent_mod.detect_pid(peer)
+            if who:
+                kind, key = str(who.get("kind") or "other")[:32], str(who.get("key") or "")[:64]
+                e["agent"] = kind
+                if key:
+                    e["key"] = key
+                    cwd = self._agent_cwd(key)
+                    if cwd:
+                        e["cwd"] = cwd
+            if getattr(ctx, "client", None):
+                e["client"] = str(ctx.client)[:120]
+            if peer:
+                e["pid"] = peer
+            e["req"] = getattr(ctx, "req", 0)
+            e["op"] = str(op)
+            if detail:
+                e["d"] = detail
+            if t0 is not None:
+                e["ms"] = round(elapsed * 1000)
+            if focus:
+                e["focus"] = focus
+            if error is not None:
+                e["err"] = str(error)[:500]
+                ctx.failed = True
+            self.journal.write(e)
+        except Exception:
+            log(traceback.format_exc())
 
-    def handle(self, req):
+    def _agent_cwd(self, key):
+        """Working directory of the agent process named by a key such as `claude:4821` (its project)."""
+        if key not in self.agent_cwd:
+            if len(self.agent_cwd) > 200:
+                self.agent_cwd.clear()
+            try:
+                self.agent_cwd[key] = os.readlink(f"/proc/{int(key.rsplit(':', 1)[1])}/cwd")
+            except (OSError, ValueError, IndexError):
+                self.agent_cwd[key] = None
+        return self.agent_cwd[key]
+
+    def _focus(self):
+        """Title and application of the focused window, or None (no shell extension, nothing focused)."""
+        try:
+            st = self.shell.state()
+            fid = st.get("focused_window_id") if st else None
+            if fid is None:
+                return None
+            return journal.window_brief(next((w for w in self.shell.windows() if w.get("id") == fid), None))
+        except Exception:
+            return None
+
+    def handle(self, req, peer=None):
+        """Serve one request and leave a trace of it in the activity journal."""
+        if not isinstance(req, dict):
+            return {"id": None, "error": "a request must be a JSON object"}
+        params = req.get("params") if isinstance(req.get("params"), dict) else {}
+        ctx = self.ctx
+        ctx.agent = params.get("agent") if isinstance(params.get("agent"), dict) else None
+        ctx.client, ctx.peer, ctx.req, ctx.failed = params.get("client"), peer, next(self.req_n), False
+        t0 = time.monotonic()
+        resp = self._dispatch(req)
+        try:
+            method, error = req.get("method"), resp.get("error")
+            if method == "actions":            # its steps were recorded one by one as they ran
+                if error is not None and not ctx.failed:
+                    steps = params.get("steps")
+                    self.record("actions", {"steps": len(steps) if isinstance(steps, list) else 0}, t0,
+                                error=error)
+            else:
+                what = journal.request_entry(method, params, None if error is not None else resp.get("result"),
+                                             text=self.journal.text)
+                if what:
+                    self.record(what[0], what[1], t0, focus=what[2], error=error)
+        except Exception:
+            log(traceback.format_exc())
+        return resp
+
+    def _dispatch(self, req):
         rid = req.get("id")
+        agent = None
         try:
             fn = self.methods.get(req.get("method"))
             if fn is None:
                 raise UserError(f"unknown method {req.get('method')!r}")
-            return {"id": rid, "result": fn(**(req.get("params") or {}))}
+            params = dict(req.get("params") or {})
+            agent = params.pop("agent", None)
+            if agent is not None:
+                try:                      # show the band before the pointer moves
+                    self.overlay.note(req.get("method"), agent, params)
+                except Exception:
+                    log(traceback.format_exc())
+            return {"id": rid, "result": fn(**params)}
         except (UserError, DesktopError, KeyError_, ShellUnavailable, ValueError) as e:
             return {"id": rid, "error": str(e)}
         except TypeError as e:
@@ -233,12 +325,20 @@ class Daemon:
         except Exception as e:
             log(traceback.format_exc())
             return {"id": rid, "error": f"internal error: {e!r}"}
+        finally:
+            if agent is not None:         # a long action must not count as silence
+                self.overlay.alive(agent)
 
     def serve(self):
         daemon = self
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
+                try:                             # who is on the other end, as the kernel knows it
+                    peer = struct.unpack("3i", self.request.getsockopt(
+                        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+                except (OSError, struct.error):
+                    peer = None
                 for raw in self.rfile:
                     raw = raw.strip()
                     if not raw:
@@ -248,7 +348,7 @@ class Daemon:
                     except ValueError:
                         resp = {"id": None, "error": "invalid JSON"}
                     else:
-                        resp = daemon.handle(req)
+                        resp = daemon.handle(req, peer)
                     try:
                         self.wfile.write(json.dumps(resp, ensure_ascii=False).encode() + b"\n")
                         self.wfile.flush()
@@ -277,12 +377,21 @@ class Daemon:
             os.umask(old)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         GLib.timeout_add_seconds(10, self._tick)
+        GLib.timeout_add_seconds(1, self.overlay.tick)
         for sig in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._quit)
         log(f"pcctl daemon {__version__} listening on {config.SOCKET}")
         try:
             self.loop.run()
         finally:
+            try:
+                self.recorder.stop_all("daemon exit")
+            except Exception:
+                log(traceback.format_exc())
+            try:
+                self.overlay.shutdown()
+            except Exception:
+                pass
             try:
                 self.desktop.close("daemon exit")
             finally:
@@ -315,7 +424,10 @@ class Daemon:
                 "layout_group": self.keymap.current_group(),
                 "perf": self.perf is not None, "perf_error": _perf_import_error,
                 "config_error": self.cfg.get("_config_error"),
-                "idle_close_s": self.cfg["idle_close_s"]}
+                "idle_close_s": self.cfg["idle_close_s"], "overlay": self.overlay.status(),
+                "recording": self.recorder.status()["active"],
+                "journal": {"enabled": self.journal.enabled, "text": self.journal.text,
+                            "path": self.journal.path, "failing": self.journal.failing}}
 
     def rpc_monitors(self):
         return self.desktop.monitors()
@@ -334,6 +446,22 @@ class Daemon:
     def rpc_shutdown(self):
         GLib.idle_add(self._quit)
         return {"ok": True}
+
+    def rpc_overlay(self, action="status", kind="claude", seconds=5):
+        """Preview or inspect the "agent at work" band (agents drive it implicitly through their requests)."""
+        ov = self.overlay
+        if action == "show":
+            if kind not in OVERLAY_KINDS:
+                raise UserError(f"kind must be one of {', '.join(OVERLAY_KINDS)}")
+            if not ov.supported():
+                raise ShellUnavailable("the band needs the updated pcctl GNOME Shell extension, which loads "
+                                       "at the next logout/login")
+            ov.manual(kind, seconds)
+        elif action == "hide":
+            ov.manual(None)
+        elif action != "status":
+            raise UserError("action must be show, hide or status")
+        return ov.status()
 
     # ------------------------------------------------------------------ RPC: screen
     def rpc_screenshot(self, monitor=None, region=None, max_side=None, max_pixels=None, format="auto",
@@ -366,6 +494,46 @@ class Daemon:
                                                            "width", "height")}
         return out
 
+    # ------------------------------------------------------------------ RPC: screen recording
+    def rpc_record(self, action="status", monitor=None, fps=None, seconds=None, max_side=None, path=None,
+                   id=None, frames=0, client=None):
+        """Record a monitor to a WebM file: start | stop | status, and `frames` for stills out of a recording."""
+        r = self.recorder
+        who = getattr(self.ctx, "agent", None)
+        who = {"kind": str(who.get("kind") or "other")[:32], "key": str(who.get("key") or "")[:64]} if who else None
+        if action == "start":
+            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client)
+            if who:                    # the band stays on for as long as the screen is being recorded
+                self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10)
+            return info
+        if action == "stop":
+            info = r.stop(id, by=types.SimpleNamespace(agent=who, client=client,
+                                                       peer=getattr(self.ctx, "peer", None),
+                                                       req=getattr(self.ctx, "req", 0)))
+            if frames:
+                info["stills"] = self._stills(info["path"], frames, max_side)
+            return info
+        if action == "frames":
+            return self._stills(path or r.find(id).path, frames or 6, max_side)
+        if action == "status":
+            return r.status()
+        raise UserError("action must be start, stop, status or frames")
+
+    def _stills(self, path, count, max_side=None):
+        out = video_frames(path, int(count), int(max_side) if max_side else 1024)
+        for f in out["frames"]:
+            f["data"] = base64.b64encode(f["data"]).decode("ascii")
+        return out
+
+    def _recording_finished(self, rec):
+        """Called by the recorder when a recording ends, however it ended."""
+        self.overlay.unpin(f"record:{rec.id}")
+        info = rec.info()
+        detail = {"action": "stop", **{k: info[k] for k in ("id", "monitor", "path", "seconds", "frames", "bytes")},
+                  "reason": rec.reason}
+        origin = rec.stopped_by or types.SimpleNamespace(agent=rec.who, client=rec.client, peer=None, req=0)
+        self.record("record", detail, error=rec.error, origin=origin)
+
     # ------------------------------------------------------------------ RPC: input
     def _where(self, step):
         """Resolve a step's target to (monitor index, x, y) in that monitor's pixels."""
@@ -385,20 +553,25 @@ class Daemon:
         last_monitor = None
         for i, step in enumerate(steps):
             op = step.get("op")
+            info = {}                            # what the activity journal will say about this step
+            focus = self._focus() if op in journal.KEYBOARD_OPS else None
+            t0 = time.monotonic()
             try:
                 res = {"op": op}
                 if op == "move":
                     mon, x, y = self._where(step)
+                    info.update(monitor=mon or 0, x=round(x), y=round(y))
                     d.move(mon, x, y, smooth=bool(step.get("smooth")), duration_ms=step.get("duration_ms", 150))
                     last_monitor = mon
-                    self.audit(client, f"move m{mon or 0} {x:.0f},{y:.0f}")
                 elif op == "click":
                     mon, x, y = self._where(step)
+                    info.update(monitor=mon or 0, x=round(x), y=round(y), button=step.get("button", "left"),
+                                count=step.get("count", 1))
+                    if step.get("mods"):
+                        info["mods"] = step["mods"]
                     d.click(mon, x, y, step.get("button", "left"), step.get("count", 1), step.get("mods"),
                             step.get("hold_ms", 40))
                     last_monitor = mon
-                    self.audit(client, f"click {step.get('button', 'left')} x{step.get('count', 1)} "
-                                       f"m{mon or 0} {x:.0f},{y:.0f} mods={step.get('mods') or ''}")
                 elif op == "drag":
                     pts = step.get("path") or []
                     path, mon = [], step.get("monitor")
@@ -409,38 +582,52 @@ class Daemon:
                             path.append((px, py))
                         else:
                             path.append((float(p[0]), float(p[1])))
+                    info.update(monitor=mon or 0, button=step.get("button", "left"))
+                    if path:
+                        info.update({"from": [round(v) for v in path[0]], "to": [round(v) for v in path[-1]]})
+                    if step.get("mods"):
+                        info["mods"] = step["mods"]
                     d.drag(mon, path, step.get("button", "left"), step.get("duration_ms", 500), step.get("mods"))
                     last_monitor = mon
-                    self.audit(client, f"drag m{mon or 0} {path[0]} -> {path[-1]}")
                 elif op == "scroll":
                     mon = x = y = None
+                    info.update(dx=step.get("dx", 0), dy=step.get("dy", 0))
+                    if step.get("mods"):
+                        info["mods"] = step["mods"]
                     if step.get("x") is not None and step.get("y") is not None:
                         mon, x, y = self._where(step)
+                        info.update(monitor=mon or 0, x=round(x), y=round(y))
                         last_monitor = mon
                     d.scroll(mon, x, y, step.get("dx", 0), step.get("dy", 0), step.get("mods"))
-                    self.audit(client, f"scroll dx={step.get('dx', 0)} dy={step.get('dy', 0)}")
                 elif op == "key":
+                    info.update(keys=step.get("keys") or step.get("key") or "", repeat=step.get("repeat", 1))
                     d.key(step.get("keys") or step.get("key") or "", step.get("repeat", 1), step.get("hold_ms", 0))
-                    self.audit(client, f"key {step.get('keys') or step.get('key')} x{step.get('repeat', 1)}")
                 elif op == "type":
                     text = step.get("text") or ""
+                    info["chars"] = len(text)
+                    if self.journal.text:
+                        info["text"] = journal.clip(text)
                     res.update(d.type_text(text, step.get("delay_ms"), bool(step.get("paste")),
                                            step.get("paste_keys") or "ctrl+v"))
-                    self.audit(client, f"type {len(text)} chars")
+                    if res.get("pasted"):
+                        info["pasted"] = res["pasted"]
                 elif op == "wait":
                     time.sleep(min(float(step.get("ms", 0)), 60_000) / 1000)
                 elif op in ("keydown", "keyup"):
+                    info["key"] = step.get("key") or ""
                     d.key_state(step.get("key") or "", op == "keydown")
-                    self.audit(client, f"{op} {step.get('key')}")
                 elif op in ("mousedown", "mouseup"):
+                    info["button"] = step.get("button", "left")
                     d.button(step.get("button", "left"), op == "mousedown")
-                    self.audit(client, f"{op} {step.get('button', 'left')}")
                 elif op == "release_all":
                     d.release_all()
                 else:
                     raise UserError(f"unknown op {op!r}")
                 results.append(res)
+                if op != "wait":
+                    self.record(op, info, t0, focus or (self._focus() if op in journal.POINTER_OPS else None))
             except Exception as e:
+                self.record(op, info, t0, focus, error=e)
                 d.release_all()
                 if isinstance(e, (UserError, DesktopError, KeyError_, ValueError)):
                     raise UserError(f"step {i + 1} ({op}): {e}" + (f" — {i} earlier step(s) were executed" if i else ""))
@@ -456,7 +643,6 @@ class Daemon:
 
     def rpc_clipboard_set(self, text, client=None):
         n = self.desktop.clipboard_set(str(text))
-        self.audit(client, f"clipboard set {n} bytes")
         return {"bytes": n, "held_for_s": self.cfg["clipboard_hold_s"]}
 
     # ------------------------------------------------------------------ RPC: windows (shell extension)
@@ -492,7 +678,6 @@ class Daemon:
             ok = sh.set_state(wid, state)
         else:
             raise UserError(f"unknown window action {action!r}")
-        self.audit(client, f"window {action} {wid} {win.get('title')!r}")
         time.sleep(0.15)
         after = next((w for w in sh.windows() if w.get("id") == wid), None)
         return {"ok": bool(ok), "window": after or win, "note": note}

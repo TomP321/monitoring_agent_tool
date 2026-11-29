@@ -359,8 +359,11 @@ class Desktop:
         return [m.info() for m in mons]
 
     def monitor(self, sel=None):
-        s = self.ensure_open()
-        mons = s["mons"]
+        return self.pick(self.ensure_open()["mons"], sel)
+
+    @staticmethod
+    def pick(mons, sel=None):
+        """The monitor meant by an index, a connector or a display name (default: the primary one)."""
         if sel is None or sel == "":
             return mons[0]
         if isinstance(sel, str) and not sel.lstrip("-").isdigit():

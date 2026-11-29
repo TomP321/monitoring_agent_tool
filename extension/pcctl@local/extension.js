@@ -1,14 +1,17 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
-const VERSION = 1;
+const VERSION = 3;
 const OBJECT_PATH = '/local/pcctl/Shell';
 const INTERFACE = `
 <node>
@@ -43,6 +46,10 @@ const INTERFACE = `
         </method>
         <method name="SetLayout">
             <arg name="index" type="u" direction="in"/>
+            <arg name="success" type="b" direction="out"/>
+        </method>
+        <method name="SetOverlay">
+            <arg name="options" type="s" direction="in"/>
             <arg name="success" type="b" direction="out"/>
         </method>
     </interface>
@@ -130,6 +137,240 @@ function setWindowState(window, action) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// "An agent is using this computer" band: a coloured line and glow along the edges of every monitor.
+// It sits on the stage above everything, never takes input, and is left out of screenshots and screen casts
+// that repaint the stage (which is how pcctl captures), so agents do not see their own indicator.
+
+// Solid line and soft glow (fading towards the centre of the screen), in logical pixels for a monitor of the
+// given height: 3 + 34 on a 1080p monitor, 4 + 45 on a 1440p one.
+const bandLine = height => Math.max(3, Math.round(height / 400));
+const bandGlow = height => Math.max(28, Math.round(height / 32));
+const BAND_FADE_MS = 220;
+const BAND_DEFAULT_TTL_MS = 8000;
+const HEX_COLOR = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
+
+const PcctlOverlay = GObject.registerClass(
+class PcctlOverlay extends St.Widget {
+    _init() {
+        super._init({name: 'pcctl-overlay', reactive: false, can_focus: false, visible: false, opacity: 0});
+        this.captureVisible = false;
+        this._armed = false;
+        this._stageIds = [];
+        this._blind = false;
+    }
+
+    // A monitor is painted inside the stage's `paint-view` emission; screenshots and screen casts paint the
+    // stage on their own, outside of it (or after the monitor's actors are done). So: `paint-view` arms the
+    // band, the first paint that follows draws it and disarms, and every other paint leaves it out.
+    // (Looking at the paint's framebuffer instead would be simpler, but a JavaScript reference to the
+    // one-off framebuffer of each captured frame keeps its texture alive until the next garbage collection:
+    // gigabytes of video memory within seconds.)
+    watchStage(watch) {
+        if (watch === (this._stageIds.length > 0))
+            return;
+        this._armed = false;
+        if (!watch) {
+            for (const id of this._stageIds)
+                global.stage.disconnect(id);
+            this._stageIds = [];
+            return;
+        }
+        try {
+            this._stageIds.push(global.stage.connect('paint-view', () => {
+                this._armed = true;
+            }));
+            this._stageIds.push(global.stage.connect_after('paint-view', () => {
+                this._armed = false;
+            }));
+            this._blind = false;
+        } catch (error) {
+            // Without the signal we cannot tell captures apart: better a band in screenshots than no band.
+            console.warn(`pcctl: cannot watch stage paints, the band will show in captures: ${error}`);
+            this._blind = true;
+        }
+    }
+
+    vfunc_paint(paintContext) {
+        if (!this.captureVisible && !this._blind) {
+            if (!this._armed)
+                return;
+            this._armed = false;
+        }
+        super.vfunc_paint(paintContext);
+    }
+
+    vfunc_pick(_pickContext) {
+        // Never a pointer target: everything underneath stays clickable.
+    }
+});
+
+function bandPieces(width, height) {
+    const line = bandLine(height), glow = bandGlow(height);
+    return [
+        // [x, y, width, height, kind]
+        [0, 0, width, glow, 'top'],
+        [0, height - glow, width, glow, 'bottom'],
+        [0, 0, glow, height, 'left'],
+        [width - glow, 0, glow, height, 'right'],
+        [0, 0, width, line, 'line'],
+        [0, height - line, width, line, 'line'],
+        [0, line, line, height - 2 * line, 'line'],
+        [width - line, line, line, height - 2 * line, 'line'],
+    ];
+}
+
+function bandStyle(kind, [red, green, blue]) {
+    const solid = `rgba(${red},${green},${blue},0.95)`;
+    const strong = `rgba(${red},${green},${blue},0.42)`;
+    const clear = `rgba(${red},${green},${blue},0)`;
+    if (kind === 'line')
+        return `background-color: ${solid};`;
+    const vertical = kind === 'top' || kind === 'bottom';
+    const outerFirst = kind === 'top' || kind === 'left';
+    return `background-gradient-direction: ${vertical ? 'vertical' : 'horizontal'}; ` +
+        `background-gradient-start: ${outerFirst ? strong : clear}; ` +
+        `background-gradient-end: ${outerFirst ? clear : strong};`;
+}
+
+class Band {
+    constructor() {
+        this._root = new PcctlOverlay();
+        this._root.add_constraint(new Clutter.BindConstraint({
+            source: global.stage,
+            coordinate: Clutter.BindCoordinate.ALL,
+        }));
+        global.stage.add_child(this._root);
+        this._pieces = [];
+        this._rgb = null;
+        this._shown = false;
+        this._unredirectDisabled = false;
+        this._timeoutId = 0;
+        this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => this._rebuild());
+        this._rebuild();
+    }
+
+    get state() {
+        return {
+            visible: this._shown,
+            color: this._rgb ? `#${this._rgb.map(v => v.toString(16).padStart(2, '0')).join('')}` : null,
+            capture_visible: this._root.captureVisible,
+        };
+    }
+
+    _rebuild() {
+        this._root.destroy_all_children();
+        this._pieces = [];
+        for (const monitor of Main.layoutManager.monitors) {
+            const frame = new Clutter.Actor({
+                x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, reactive: false,
+            });
+            for (const [x, y, width, height, kind] of bandPieces(monitor.width, monitor.height)) {
+                const piece = new St.Widget({x, y, width, height, reactive: false});
+                frame.add_child(piece);
+                this._pieces.push([piece, kind]);
+            }
+            this._root.add_child(frame);
+        }
+        this._restyle();
+    }
+
+    _restyle() {
+        if (!this._rgb)
+            return;
+        for (const [piece, kind] of this._pieces)
+            piece.set_style(bandStyle(kind, this._rgb));
+    }
+
+    _setUnredirect(disabled) {
+        if (disabled === this._unredirectDisabled)
+            return;
+        this._unredirectDisabled = disabled;
+        // A full-screen window that is scanned out directly would hide the band.
+        try {
+            if (typeof global.compositor?.disable_unredirect === 'function') {
+                if (disabled)
+                    global.compositor.disable_unredirect();
+                else
+                    global.compositor.enable_unredirect();
+            } else if (disabled) {
+                Meta.disable_unredirect_for_display(global.display);
+            } else {
+                Meta.enable_unredirect_for_display(global.display);
+            }
+        } catch (error) {
+            console.warn(`pcctl: cannot change unredirection: ${error}`);
+        }
+    }
+
+    _clearTimeout() {
+        if (this._timeoutId) {
+            GLib.source_remove(this._timeoutId);
+            this._timeoutId = 0;
+        }
+    }
+
+    show(rgb, ttlMs, captureVisible) {
+        if (!this._rgb || rgb.some((value, index) => value !== this._rgb[index])) {
+            this._rgb = rgb;
+            this._restyle();
+        }
+        if (this._root.captureVisible !== captureVisible) {
+            this._root.captureVisible = captureVisible;
+            this._root.queue_redraw();
+        }
+        // Whoever asked may die without saying goodbye: the band never outlives its time to live.
+        this._clearTimeout();
+        this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttlMs, () => {
+            this._timeoutId = 0;
+            this.hide();
+            return GLib.SOURCE_REMOVE;
+        });
+        if (global.stage.get_last_child() !== this._root)
+            global.stage.set_child_above_sibling(this._root, null);
+        if (this._shown)
+            return;
+        this._shown = true;
+        this._setUnredirect(true);
+        this._root.watchStage(true);
+        this._root.show();
+        this._root.ease({
+            opacity: 255,
+            duration: BAND_FADE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    hide() {
+        this._clearTimeout();
+        if (!this._shown)
+            return;
+        this._shown = false;
+        this._root.ease({
+            opacity: 0,
+            duration: BAND_FADE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: finished => {
+                if (!finished || this._shown)
+                    return;
+                this._root.hide();
+                this._root.watchStage(false);
+                this._setUnredirect(false);
+            },
+        });
+    }
+
+    destroy() {
+        this._clearTimeout();
+        Main.layoutManager.disconnect(this._monitorsChangedId);
+        this._shown = false;
+        this._root.remove_all_transitions();
+        this._root.watchStage(false);
+        this._setUnredirect(false);
+        this._root.destroy();
+    }
+}
+
 export default class PcctlBridge extends Extension {
     enable() {
         const dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this);
@@ -140,6 +381,8 @@ export default class PcctlBridge extends Extension {
     disable() {
         this._dbus?.unexport();
         this._dbus = null;
+        this._band?.destroy();
+        this._band = null;
     }
 
     get Version() {
@@ -226,6 +469,7 @@ export default class PcctlBridge extends Extension {
                 overview: Main.overview.visible,
                 locked: !!Main.screenShield?.locked,
                 monitors,
+                overlay: this._band?.state ?? {visible: false, color: null, capture_visible: false},
                 shell_version: PACKAGE_VERSION,
             });
         });
@@ -275,6 +519,36 @@ export default class PcctlBridge extends Extension {
                 return false;
 
             source.activate(true);
+            return true;
+        });
+    }
+
+    SetOverlayAsync([json], invocation) {
+        reply(invocation, '(b)', () => {
+            let options;
+            try {
+                options = JSON.parse(json);
+            } catch (_error) {
+                throw invalidArgs('Options must be a JSON object');
+            }
+            if (options === null || typeof options !== 'object')
+                throw invalidArgs('Options must be a JSON object');
+
+            if (!options.visible) {
+                this._band?.hide();
+                return true;
+            }
+
+            const match = HEX_COLOR.exec(String(options.color ?? ''));
+            if (!match)
+                throw invalidArgs('color must look like #rrggbb');
+            const ttl = Number(options.ttl_ms ?? BAND_DEFAULT_TTL_MS);
+            if (!Number.isFinite(ttl) || ttl < 100 || ttl > 600000)
+                throw invalidArgs('ttl_ms must be between 100 and 600000');
+
+            this._band ??= new Band();
+            this._band.show(match.slice(1).map(part => parseInt(part, 16)), Math.round(ttl),
+                !!options.capture_visible);
             return true;
         });
     }

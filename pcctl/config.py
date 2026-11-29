@@ -35,6 +35,24 @@ DEFAULTS = {
     "perf_thresholds": {},
     # Post-action screenshot returned by MCP input tools unless the call says otherwise.
     "feedback_screenshot": True,
+    # Coloured band around every monitor while an agent watches or controls the desktop (orange = Claude,
+    # grey = Codex, blue = any other agent). An agent that goes silent loses the band after overlay_hold_s.
+    "overlay": True,
+    "overlay_hold_s": 45,
+    "overlay_colors": {},          # e.g. {"codex": "#7A7A7A"}; keys: claude, codex, other
+    "overlay_in_screenshots": False,   # True = agents see the band in their own screenshots
+    # Activity journal (~/.local/state/pcctl/activity.jsonl, read with `pcctl log`): one line per operation.
+    "journal": True,
+    "journal_text": True,          # False = record only the length of typed / clipboard text, not the text
+    "journal_max_mb": 5,           # size at which the file is rotated...
+    "journal_keep": 4,             # ...and how many rotated files are kept besides the current one
+    # Screen recording (`record` tool / `pcctl record`): WebM files, by default in <Videos>/pcctl.
+    "record_dir": "",
+    "record_fps": 30,
+    "record_max_s": 1800,          # a recording nobody stops ends by itself after this many seconds
+    "record_max_side": 0,          # longest side of the video in pixels; 0 = the monitor's resolution
+    "record_quantizer": 30,        # 4..63, lower = better picture and bigger files (GNOME's recorder uses 17);
+                                   # at 30 a monitor full of moving video takes about 1 MB per second
 }
 
 

@@ -24,12 +24,42 @@ examples:
   pcctl windows focus --match firefox
   pcctl clipboard get | pcctl clipboard set 'text'
   pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes
+  pcctl overlay show codex -s 8              preview the "agent at work" band (orange Claude, grey Codex)
+  pcctl record start -t 20 | stop | status   record a monitor to a WebM video (see `pcctl record -h`)
+  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC through pcctl (see `pcctl log -h`)
   pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex
   pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension
 
 Coordinates are pixels of the chosen monitor (-m, default 0 = primary) unless --global is given.
-MCP clients get the same features as tools named screenshot, click, move, drag, scroll, type, key, actions,
-clipboard, windows and perf (server name: pc)."""
+MCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,
+actions, clipboard, windows and perf (server name: pc)."""
+
+
+RECORD_EPILOG = """\
+examples:
+  pcctl record start                    record the primary monitor until `pcctl record stop` (or the time limit)
+  pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready
+  pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video
+  pcctl record stop                     end it: prints the file, its duration and size
+  pcctl record status                   what is being recorded, what was recorded lately, where files go
+  pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files
+
+Files are WebM (VP8), by default in <Videos>/pcctl. Only what changes on screen is encoded, so a still screen
+costs almost nothing. A recording nobody stops ends by itself after "record_max_s" (default 1800 s)."""
+
+LOG_EPILOG = """\
+examples:
+  pcctl log                          the latest 40 operations
+  pcctl log -f                       watch live what agents are doing
+  pcctl log -a --since today         everything done to the desktop today, without the screenshots
+  pcctl log --summary --since 7d     sessions of the last week: who, when, how much, in which applications
+  pcctl log --agent codex -e         operations by Codex that failed
+  pcctl log -g firefox --since 2h    whatever touched Firefox in the last two hours
+  pcctl log --json --since 1h | jq 'select(.op == "type") | .d.text'
+
+Each line: time, who (agent:pid of the agent process, or "manual" for a command no agent ran), what, the
+focused window, and the error if it failed. Typed text is recorded unless "journal_text": false is set in
+~/.config/pcctl/config.json; "journal": false switches the journal off."""
 
 
 def build_parser():
@@ -103,6 +133,21 @@ def build_parser():
     s.add_argument("--history", type=int, metavar="SECONDS"), s.add_argument("--events", action="store_true")
     s.add_argument("--top", type=int, default=5)
 
+    s = sub.add_parser("record", help="record a monitor to a video file: start | stop | status | frames",
+                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=RECORD_EPILOG)
+    s.add_argument("action", choices=["start", "stop", "status", "frames"])
+    s.add_argument("target", nargs="?", help="stop: recording id (default: the one running); "
+                                             "frames: video file or recording id (default: the latest)")
+    s.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default 0)")
+    s.add_argument("-t", "--seconds", type=float, default=None, help="stop by itself after this many seconds")
+    s.add_argument("--fps", type=int, default=None, help="frames per second at most (default 30)")
+    s.add_argument("--max-side", type=int, default=None,
+                   help="longest side in pixels: of the video for start (default native), of the stills for frames")
+    s.add_argument("-o", "--output", help="start: video file to write; frames: folder for the stills")
+    s.add_argument("-n", "--frames", type=int, default=None, help="frames: how many stills (default 6)")
+    s.add_argument("--wait", action="store_true", help="start: return only when the recording has ended "
+                                                       "(Ctrl+C stops it)")
+
     sub.add_parser("monitors", help="list monitors")
     sub.add_parser("status", help="daemon and session status (JSON)")
     s = sub.add_parser("session", help="open/close the desktop session, or release stuck keys")
@@ -116,7 +161,35 @@ def build_parser():
     sub.add_parser("mcp", help="run the MCP server on stdio (used by Claude Code / Codex)")
     sub.add_parser("daemon", help="run the daemon in the foreground")
     sub.add_parser("stop", help="stop the daemon")
-    sub.add_parser("hook", help="agent hook entry point (session-start | prompt | post-tool)")
+    s = sub.add_parser("overlay", help="preview the band shown while an agent uses the PC: show|hide|status")
+    s.add_argument("action", nargs="?", choices=["show", "hide", "status"], default="status")
+    s.add_argument("kind", nargs="?", choices=["claude", "codex", "other"], default="claude")
+    s.add_argument("-s", "--seconds", type=float, default=5.0, help="how long to show it (default 5)")
+    sub.add_parser("hook", help="agent hook entry point (session-start | prompt | post-tool | stop)")
+    s = sub.add_parser("log", help="activity journal: what agents did on this PC through pcctl",
+                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=LOG_EPILOG,
+                       description="Show the activity journal: every screenshot, click, key press, typed text, "
+                                   "clipboard access and window action that went through pcctl, with the agent "
+                                   "that asked for it and the window it landed in.")
+    s.add_argument("-n", "--lines", type=int, default=None, metavar="N",
+                   help="show the newest N operations (default 40; everything when a period is given; 0 = all)")
+    s.add_argument("-f", "--follow", action="store_true", help="keep running and print operations as they happen")
+    s.add_argument("--since", metavar="WHEN", help="from this moment: 30m, 2h, 3d, today, yesterday, 16:30, "
+                                                   "2026-11-28, '2026-11-28 16:30'")
+    s.add_argument("--until", metavar="WHEN", help="up to this moment (same formats)")
+    s.add_argument("--agent", metavar="WHO", help="claude, codex, other, manual, or one session such as "
+                                                  "claude:4821")
+    s.add_argument("--op", metavar="OPS", help="only these operations, comma separated: screenshot, click, move, "
+                                               "drag, scroll, key, type, clipboard_get, clipboard_set, windows, "
+                                               "window, session")
+    s.add_argument("-a", "--acts", action="store_true",
+                   help="only operations that act on the desktop (hide screenshots, window lists, clipboard reads)")
+    s.add_argument("-e", "--errors", action="store_true", help="only operations that failed")
+    s.add_argument("-g", "--grep", metavar="TEXT", help="only lines containing TEXT (case-insensitive)")
+    s.add_argument("--summary", action="store_true", help="one block per agent session instead of one line per "
+                                                          "operation")
+    s.add_argument("--json", action="store_true", help="raw journal lines (JSON), e.g. for jq")
+    s.add_argument("--path", action="store_true", help="print where the journal file is and exit")
     return p
 
 
@@ -153,6 +226,12 @@ def main(argv):
     if cmd == "doctor":
         from .ensure import doctor
         return doctor()
+    if cmd == "log":
+        from . import journal
+        try:
+            return journal.main(args)
+        except BrokenPipeError:
+            return 0
     if cmd == "selftest":
         from .selftest import main as selftest_main
         return selftest_main(args.monitor)
@@ -165,8 +244,44 @@ def main(argv):
         return 0
 
 
+def record(c, args, out):
+    if args.action == "start":
+        info = c.call("record", action="start", monitor=_mon(args), fps=args.fps, seconds=args.seconds,
+                      max_side=args.max_side, path=os.path.abspath(args.output) if args.output else None)
+        if not args.wait:
+            out(info)
+            return 0
+        print(f"recording {info['id']} -> {info['path']} (Ctrl+C to stop)", file=sys.stderr)
+        try:
+            while any(r["id"] == info["id"] for r in c.call("record", action="status")["active"]):
+                time.sleep(0.25)
+        except KeyboardInterrupt:
+            pass
+        out(c.call("record", action="stop", id=info["id"]))
+    elif args.action == "stop":
+        out(c.call("record", action="stop", id=args.target))
+    elif args.action == "status":
+        out(c.call("record", action="status"))
+    else:
+        target = args.target
+        is_file = bool(target) and os.path.exists(target)
+        r = c.call("record", action="frames", frames=args.frames or 6, max_side=args.max_side,
+                   path=os.path.abspath(target) if is_file else None, id=None if is_file else target)
+        folder = args.output or os.path.join(config.RUNTIME_DIR, f"frames-{time.strftime('%H%M%S')}-{os.getpid()}")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        for i, f in enumerate(r["frames"], 1):
+            name = os.path.join(folder, f"frame-{i:02d}-{f['t']:07.2f}s.jpg")
+            with open(name, "wb") as fh:
+                fh.write(base64.b64decode(f["data"]))
+            print(name)
+    return 0
+
+
 def run(cmd, args):
     c = Client("cli", autostart=cmd != "stop")
+    if cmd not in ("overlay", "status", "stop"):
+        from . import agent
+        c.agent = agent.detect()       # set when an agent runs this command: the band shows its colour
     out = lambda o: print(json.dumps(o, indent=2, ensure_ascii=False))  # noqa: E731
     if cmd in ("screenshot", "shot"):
         path = args.output
@@ -258,12 +373,16 @@ def run(cmd, args):
                     break
                 time.sleep(2)
                 print()
+    elif cmd == "record":
+        return record(c, args, out)
     elif cmd == "monitors":
         out(c.call("monitors"))
     elif cmd == "status":
         out(c.call("status"))
     elif cmd == "session":
         out(c.call("session", action=args.action))
+    elif cmd == "overlay":
+        out(c.call("overlay", action=args.action, kind=args.kind, seconds=args.seconds))
     elif cmd == "stop":
         try:
             c.call("shutdown")

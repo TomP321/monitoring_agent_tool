@@ -55,14 +55,15 @@ NOTE = f"""{MD_BEGIN}
 
 This machine has `pcctl` installed: it lets you see the screen, use mouse and keyboard, manage windows, read
 the clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.
-- Use the MCP server `pc` (tools: screenshot, click, move, drag, scroll, type, key, actions, clipboard,
-  windows, perf). Screenshot first, then act using pixel coordinates of the returned image.
+- Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,
+  clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.
 - The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).
 - Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.
 - If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.
 {MD_END}"""
 
-HOOKS = {"SessionStart": ("session-start", 8), "UserPromptSubmit": ("prompt", 4), "PostToolUse": ("post-tool", 4)}
+HOOKS = {"SessionStart": ("session-start", 8), "UserPromptSubmit": ("prompt", 4), "PostToolUse": ("post-tool", 4),
+         "Stop": ("stop", 4)}
 
 
 class Report:
@@ -139,7 +140,7 @@ def _hook_cmd(arg):
 
 
 def _merge_hooks(doc):
-    """Insert/refresh our three hooks inside a Claude/Codex style hooks mapping. Returns True if changed."""
+    """Insert/refresh our hooks inside a Claude/Codex style hooks mapping. Returns True if changed."""
     hooks = doc.get("hooks")
     if not isinstance(hooks, dict):
         hooks = {}
@@ -323,7 +324,13 @@ def ensure_extension(rep):
                       "/local/pcctl/Shell", "--method", "org.freedesktop.DBus.Properties.Get",
                       "local.pcctl.Shell", "Version"], timeout=5)
     if code == 0:
-        rep.ok("extension: loaded in the running shell")
+        loaded = re.search(r"uint32 (\d+)", out)
+        current = re.search(r"^const VERSION = (\d+);", _read(os.path.join(src, "extension.js")) or "", re.M)
+        if loaded and current and int(loaded.group(1)) < int(current.group(1)):
+            rep.note(f"extension: the running shell still has version {loaded.group(1)}; version "
+                     f"{current.group(1)} (adds the \"agent at work\" band) loads at the next logout/login")
+        else:
+            rep.ok("extension: loaded in the running shell")
     else:
         rep.note("extension: installed, becomes active after the next logout/login "
                  "(until then `windows` is unavailable; everything else works)")
@@ -394,7 +401,7 @@ def ensure_claude(rep):
             st["permissions"] = perms
             changed.append("permission to use the pc tools without prompts")
         if _merge_hooks(st):
-            changed.append("hooks (session start, prompt, post-tool)")
+            changed.append("hooks (session start, prompt, post-tool, stop)")
         if changed:
             rep.change("Claude Code: " + " and ".join(changed))
             if not rep.check:
@@ -477,7 +484,8 @@ def ensure_codex(rep):
         doc = None
     if doc is not None:
         if _merge_hooks(doc):
-            rep.change("Codex: hooks.json (performance notes; Codex asks you to trust them once via /hooks)")
+            rep.change("Codex: hooks.json (performance notes, end-of-turn signal for the band; Codex asks "
+                       "you to trust them once via /hooks)")
             if not rep.check:
                 _write(CODEX_HOOKS, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         else:
@@ -571,6 +579,26 @@ def doctor():
         else:
             print(f"[PROBLEM] performance sampler not running: {st.get('perf_error')}")
             rep.problems.append("perf")
+        ov = st.get("overlay") or {}
+        if not ov.get("enabled"):
+            print("[note] band: switched off in the configuration (overlay: false)")
+        elif ov.get("in_screenshots_until_login"):
+            print("[note] band: working; until the next logout/login (which loads the newer extension) "
+                  "agents also see it in their screenshots")
+        elif ov.get("supported"):
+            print(f"[ok] band: ready ({', '.join(f'{k} {v}' for k, v in ov['colors'].items())}; "
+                  f"try `pcctl overlay show`)")
+        else:
+            print("[note] band: needs the updated GNOME extension, active after the next logout/login")
+        jr = st.get("journal") or {}
+        if jr.get("failing"):
+            print(f"[PROBLEM] activity journal: cannot write {jr.get('path')}; operations are not being recorded")
+            rep.problems.append("journal")
+        elif jr.get("enabled"):
+            print(f"[ok] activity journal: {jr.get('path')} (read it with `pcctl log`"
+                  f"{'' if jr.get('text') else '; typed text is not recorded'})")
+        else:
+            print("[note] activity journal: switched off in the configuration (journal: false)")
         if st.get("config_error"):
             print(f"[PROBLEM] config: {st['config_error']}")
     except Exception as e:

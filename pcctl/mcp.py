@@ -9,7 +9,7 @@ import os
 import sys
 import threading
 
-from . import __version__, config
+from . import __version__, agent, config
 from .client import Client, DaemonError, DaemonUnavailable
 
 PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -32,13 +32,18 @@ Keyboard: `key` takes combos like "ctrl+s", "alt+F4", "super", "ctrl+shift+t" (s
 Shortcuts are usually faster and more reliable than clicking through menus. Apps are best launched from your \
 shell (e.g. `gtk-launch firefox`, `xdg-open file`), then driven here; `windows` lists/focuses/moves windows.
 
+Video: `record` captures a monitor to a WebM file while you keep working (action=start, later action=stop); \
+you cannot play a video, so ask `stop` for `frames` to get stills spread over it. Use it for things that happen \
+over time (an animation, a transition, a demo of what you did); for one moment `screenshot` is the tool.
+
 Telemetry: `perf` reports CPU, RAM, GPU, VRAM, temperatures and top processes. When load, memory or \
 temperatures change substantially, a "PERF CHANGE" note is appended to tool results; take it into account \
 (e.g. before starting something heavy, or if your own job is the cause).
 
-The user sees everything you do on their screen and shares the same mouse and keyboard; GNOME shows an orange \
-indicator while you are watching or controlling. Do not act on windows unrelated to the task. The same features \
-are available from a shell as the `pcctl` command (`pcctl --help`)."""
+The user sees everything you do on their screen and shares the same mouse and keyboard; while you are watching \
+or controlling, a coloured band frames their monitors (it is not part of your screenshots) and GNOME shows its \
+orange indicator. Do not act on windows unrelated to the task. The same features are available from a shell as \
+the `pcctl` command (`pcctl --help`)."""
 
 
 def _schema(props, required=()):
@@ -85,6 +90,30 @@ TOOLS = [
                                                         "0 = native resolution)."},
      }),
      "annotations": {"title": "Screenshot", "readOnlyHint": True}},
+    {"name": "record",
+     "description": "Record a monitor to a video file (WebM). action=start begins and returns at once: keep "
+                    "working with the other tools, then action=stop ends it and returns the file path, duration "
+                    "and size (it also stops by itself after `seconds`, or after the configured limit). You "
+                    "cannot play a video: pass `frames` to stop, or use action=frames later, to receive that "
+                    "many stills spread evenly over the recording. action=status lists recordings. Use it for "
+                    "what happens over time (animations, transitions, a demo of your work, a glitch that "
+                    "flashes by); for a single moment use `screenshot`.",
+     "inputSchema": _schema({
+         "action": {"type": "string", "enum": ["start", "stop", "status", "frames"]},
+         "monitor": MONITOR,
+         "seconds": {"type": "number", "description": "start: stop automatically after this many seconds."},
+         "fps": {"type": "integer", "description": "start: frames per second at most (default 30)."},
+         "max_side": {"type": "integer", "description": "start: longest side of the video in pixels (default: "
+                                                        "the monitor's resolution). frames: longest side of "
+                                                        "the stills (default 1024)."},
+         "path": {"type": "string", "description": "start: file to write (default: a new file in the user's "
+                                                   "Videos/pcctl folder). frames: video file to read."},
+         "id": {"type": "string", "description": "stop / frames: recording id (default: the running or latest "
+                                                 "one)."},
+         "frames": {"type": "integer", "description": "stop / frames: number of stills to return (frames: "
+                                                      "default 6, at most 12)."},
+     }, ("action",)),
+     "annotations": {"title": "Record screen"}},
     {"name": "click",
      "description": "Move the pointer to (x, y) and click. Returns a screenshot of the result.",
      "inputSchema": _schema({**XY, "button": STEP_PROPS["button"], "count": STEP_PROPS["count"],
@@ -175,6 +204,7 @@ class Server:
         self.cfg = config.load()
         self.client_name = f"mcp:{os.getpid()}"
         self.daemon = Client(self.client_name)
+        self.daemon.agent = agent.detect(fallback="other")
         self.views = {}
         self.view_order = []
         self.view_n = 0
@@ -213,6 +243,7 @@ class Server:
                 if info.get("name"):
                     self.client_name = f"mcp:{info['name']}:{os.getpid()}"
                     self.daemon.name = self.client_name
+                    self.daemon.agent = agent.detect(hint=info["name"], fallback="other")
                 result = {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                           "capabilities": {"tools": {"listChanged": False}},
                           "serverInfo": {"name": "pc", "title": "pcctl desktop control", "version": __version__},
@@ -545,6 +576,44 @@ class Server:
         content += self.after_shot(a, mon, full=True)
         return content
 
+    def tool_record(self, a):
+        action = a.get("action")
+        if action == "start":
+            r = self.daemon.call("record", action="start", **{k: a[k] for k in ("monitor", "seconds", "fps",
+                                                                               "max_side", "path")
+                                                              if a.get(k) is not None})
+            return [{"type": "text", "text":
+                     f"Recording {r['id']} started: monitor {r['monitor']} ({r['connector']}) as "
+                     f"{r['width']}x{r['height']} at up to {r['fps']} fps -> {r['path']}\nIt is running in the "
+                     f"background and stops by itself after {r['limit_s']:g} s; call record with action=stop "
+                     "when you are done (add frames=N to see stills of it)."}]
+        if action == "stop":
+            n = max(0, min(int(a.get("frames") or 0), 12))
+            r = self.daemon.call("record", action="stop", id=a.get("id"), frames=n, max_side=a.get("max_side"))
+            return [{"type": "text", "text": format_recording(r)}] + self._stills(r.get("stills"))
+        if action == "frames":
+            n = max(1, min(int(a.get("frames") or 6), 12))
+            r = self.daemon.call("record", action="frames", id=a.get("id"), path=a.get("path"), frames=n,
+                                 max_side=a.get("max_side"))
+            return self._stills(r)
+        if action in (None, "status"):
+            r = self.daemon.call("record", action="status")
+            lines = [format_recording(x) for x in r["active"]] or ["Nothing is being recorded."]
+            if r["finished"]:
+                lines += ["Recent recordings:"] + ["  " + format_recording(x) for x in r["finished"][-5:]]
+            return [{"type": "text", "text": "\n".join(lines) + f"\nNew recordings go to {r['directory']}."}]
+        raise ToolError("action must be start, stop, status or frames")
+
+    def _stills(self, r):
+        if not r:
+            return []
+        content = [{"type": "text", "text": f"{len(r['frames'])} still(s) of {r['path']} "
+                                            f"({r['duration']:g} s), in order:"}]
+        for f in r["frames"]:
+            content += [{"type": "text", "text": f"at {f['t']:g} s:"},
+                        {"type": "image", "data": f["data"], "mimeType": "image/jpeg"}]
+        return content
+
     def tool_perf(self, a):
         detail = a.get("detail") or "now"
         if detail == "now":
@@ -560,6 +629,17 @@ class Server:
         import time
         return [{"type": "text", "text": "\n".join(
             f"{time.strftime('%H:%M:%S', time.localtime(e['ts']))} {e['text']}" for e in ev[-30:])}]
+
+
+def format_recording(r):
+    if r.get("active"):
+        return (f"Recording {r['id']} is running: monitor {r['monitor']}, {r['seconds']:g} s so far of at most "
+                f"{r['limit_s']:g} s, {r['frames']} frames, {r['bytes'] / 1e6:.1f} MB -> {r['path']}")
+    why = r.get("reason") or "stopped"
+    text = (f"Recording {r['id']} {'had already ended' if r.get('already_stopped') else 'ended'} ({why}): "
+            f"{r['seconds']:g} s of monitor {r['monitor']}, {r['width']}x{r['height']}, {r['frames']} frames, "
+            f"{r['bytes'] / 1e6:.1f} MB -> {r['path']}")
+    return text + (f"\nError: {r['error']}" if r.get("error") else "")
 
 
 def format_windows(wins, state=None):

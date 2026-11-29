@@ -61,3 +61,19 @@ If you truly cannot get a nested shell to run, say so explicitly and at least sy
 `gjs -m`-compatible tooling; do not claim it was tested.
 
 Finish with a short summary: what was tested and how, real sample outputs, and any GNOME 50 API quirks.
+
+## Addendum (version 2): the "agent at work" band
+
+```
+SetOverlay(s options) -> b   // JSON {visible, color: "#rrggbb", ttl_ms (100..600000, default 8000),
+                             //       capture_visible (default false)}
+```
+Draws a line and glow in `color` along the edges of every monitor, on the stage above everything, without
+taking input, until `visible: false` arrives or `ttl_ms` passes without another call. Unless `capture_visible`
+is set, the band is painted only while a monitor is being painted (the first paint after the stage's
+`paint-view` signal), so it is absent from screenshots and from screen casts that repaint the stage. Do not
+tell the two apart by `paintContext.get_framebuffer()`: version 2 did, and the JavaScript reference to each
+capture's one-off framebuffer kept its texture alive until the next garbage collection (gigabytes of video
+memory in seconds while a screen cast was running). `GetState()` gained
+`overlay: {visible, color, capture_visible}`; `Version` is 3. A running shell keeps the extension code it loaded at login, so a new version becomes active
+at the next logout/login.

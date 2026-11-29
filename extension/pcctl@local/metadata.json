@@ -1,6 +1,6 @@
 {
     "uuid": "pcctl@local",
     "name": "pcctl bridge",
-    "description": "Expose GNOME Shell window and session controls over D-Bus.",
+    "description": "Expose GNOME Shell window and session controls over D-Bus; draw the band shown while an AI agent uses the desktop.",
     "shell-version": ["48", "49", "50", "51"]
 }
