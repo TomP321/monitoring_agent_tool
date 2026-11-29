@@ -188,7 +188,9 @@ class Daemon:
         os.makedirs(config.STATE_DIR, mode=0o700, exist_ok=True)
         self.desktop = Desktop(self.cfg, log)
         self.shell = Shell(self.desktop.bus)
-        self.overlay = Overlay(self.cfg, self.shell, log)
+        self.overlay = Overlay(self.cfg, self.shell, log, layout=self._layout,
+                               default=lambda: self.desktop.choose(self._layout()).index)
+        self._layout_cache = (0.0, [])
         self.keymap = Keymap(self.shell)
         self.desktop.keymap_fn = self.keymap.groups
         self.desktop.group_fn = self.keymap.current_group
@@ -263,6 +265,53 @@ class Daemon:
         except Exception:
             log(traceback.format_exc())
 
+    def _layout(self):
+        """The monitors, without opening a desktop session for it (asked of Mutter at most every few seconds)."""
+        if self.desktop.sess is not None:
+            return self.desktop.sess["mons"]
+        at, mons = self._layout_cache
+        if not mons or time.monotonic() - at > 5:
+            mons = self.desktop.read_layout()
+            self._layout_cache = (time.monotonic(), mons)
+        return mons
+
+    def _monitors_of(self, method, params):
+        """Indices of the monitors a request looks at or acts on, for the band; None when it is not tied to
+        one (the keyboard, the clipboard, a window action)."""
+        try:
+            d, mons = self.desktop, self._layout()
+            if method in ("screenshot", "record"):
+                if method == "record" and params.get("action") != "start":
+                    return None
+                if params.get("monitor") == "all":
+                    return {m.index for m in mons}
+                return {d.choose(mons, params.get("monitor")).index}
+            if method != "actions" or not isinstance(params.get("steps"), list):
+                return None
+            found = set()
+            for step in params["steps"]:
+                if not isinstance(step, dict) or step.get("op") not in journal.POINTER_OPS + ("move",):
+                    continue
+                if step.get("global") and step.get("x") is not None and step.get("y") is not None:
+                    gx, gy = float(step["x"]), float(step["y"])
+                    inside = [m for m in mons if m.x <= gx < m.x + m.w and m.y <= gy < m.y + m.h]
+                    found.add((inside[0] if inside else d.choose(mons)).index)
+                elif step.get("x") is not None or step.get("path") or step.get("monitor") is not None:
+                    found.add(d.choose(mons, step.get("monitor")).index)
+            return found or None
+        except Exception:
+            return None
+
+    def _pointer_now(self):
+        """(monitor index, x, y) of the pointer as the shell sees it, or None: the user may have moved it."""
+        try:
+            st = self.shell.state()
+            gx, gy = st["pointer"][0], st["pointer"][1]
+            m, x, y = self.desktop.monitor_at(float(gx), float(gy))
+            return m.index, x, y
+        except Exception:
+            return None
+
     def _agent_cwd(self, key):
         """Working directory of the agent process named by a key such as `claude:4821` (its project)."""
         if key not in self.agent_cwd:
@@ -322,7 +371,7 @@ class Daemon:
             agent = params.pop("agent", None)
             if agent is not None:
                 try:                      # show the band before the pointer moves
-                    self.overlay.note(req.get("method"), agent, params)
+                    self.overlay.note(req.get("method"), agent, params, self._monitors_of(req.get("method"), params))
                 except Exception:
                     log(traceback.format_exc())
             return {"id": rid, "result": fn(**params)}
@@ -488,7 +537,7 @@ class Daemon:
         GLib.idle_add(self._quit)
         return {"ok": True}
 
-    def rpc_overlay(self, action="status", kind="claude", seconds=5):
+    def rpc_overlay(self, action="status", kind="claude", seconds=5, monitor=None):
         """Preview or inspect the "agent at work" band (agents drive it implicitly through their requests)."""
         ov = self.overlay
         if action == "show":
@@ -497,7 +546,8 @@ class Daemon:
             if not ov.supported():
                 raise ShellUnavailable("the band needs the updated pcctl GNOME Shell extension, which loads "
                                        "at the next logout/login")
-            ov.manual(kind, seconds)
+            ov.manual(kind, seconds, None if monitor in (None, "", "all")
+                      else [self.desktop.choose(self._layout(), monitor).index])
         elif action == "hide":
             ov.manual(None)
         elif action != "status":
@@ -545,7 +595,7 @@ class Daemon:
         if action == "start":
             info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client, format=format)
             if who:                    # the band stays on for as long as the screen is being recorded
-                self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10)
+                self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10, [info["monitor"]])
             return info
         if action == "stop":
             info = r.stop(id, by=types.SimpleNamespace(agent=who, client=client,
@@ -601,12 +651,15 @@ class Daemon:
                 res = {"op": op}
                 if op == "move":
                     mon, x, y = self._where(step)
-                    info.update(monitor=mon or 0, x=round(x), y=round(y))
-                    d.move(mon, x, y, smooth=bool(step.get("smooth")), duration_ms=step.get("duration_ms", 150))
+                    info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y))
+                    glide = max(0, min(int(step.get("duration_ms") or 0), 30000)) if step.get("smooth") else 0
+                    if glide:
+                        info["glide_ms"] = glide
+                    d.move(mon, x, y, smooth=bool(glide), duration_ms=glide, start=self._pointer_now() if glide else None)
                     last_monitor = mon
                 elif op == "click":
                     mon, x, y = self._where(step)
-                    info.update(monitor=mon or 0, x=round(x), y=round(y), button=step.get("button", "left"),
+                    info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y), button=step.get("button", "left"),
                                 count=step.get("count", 1))
                     if step.get("mods"):
                         info["mods"] = step["mods"]
@@ -623,7 +676,7 @@ class Daemon:
                             path.append((px, py))
                         else:
                             path.append((float(p[0]), float(p[1])))
-                    info.update(monitor=mon or 0, button=step.get("button", "left"))
+                    info.update(monitor=d.monitor(mon).index, button=step.get("button", "left"))
                     if path:
                         info.update({"from": [round(v) for v in path[0]], "to": [round(v) for v in path[-1]]})
                     if step.get("mods"):
@@ -637,7 +690,7 @@ class Daemon:
                         info["mods"] = step["mods"]
                     if step.get("x") is not None and step.get("y") is not None:
                         mon, x, y = self._where(step)
-                        info.update(monitor=mon or 0, x=round(x), y=round(y))
+                        info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y))
                         last_monitor = mon
                     d.scroll(mon, x, y, step.get("dx", 0), step.get("dy", 0), step.get("mods"))
                 elif op == "key":

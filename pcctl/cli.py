@@ -12,9 +12,10 @@ from .client import Client, DaemonError, DaemonUnavailable
 
 EPILOG = """\
 examples:
-  pcctl screenshot -o /tmp/s.png             capture the primary monitor (downscaled for models)
+  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)
+  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half
   pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution
-  pcctl click 1200 640                       click at pixel (1200,640) of monitor 0
+  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0
   pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors
   pcctl type 'ciao è €' --enter              type text in the active layout
   pcctl key ctrl+shift+t alt+1               press shortcuts in sequence
@@ -33,14 +34,15 @@ examples:
   pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex
   pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension
 
-Coordinates are pixels of the chosen monitor (-m, default 0 = primary) unless --global is given.
+Coordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, "default_monitor"
+in the configuration, normally the second one) unless --global is given.
 MCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,
 actions, clipboard, windows and perf (server name: pc)."""
 
 
 RECORD_EPILOG = """\
 examples:
-  pcctl record start                    record the primary monitor until `pcctl record stop` (or the time limit)
+  pcctl record start                    record the agents' monitor until `pcctl record stop` (or the time limit)
   pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready
   pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video
   pcctl record start -o demo.mp4        MP4 (H.264) instead of WebM: plays everywhere, easy to share
@@ -81,7 +83,7 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", metavar="command")
 
     def pos(sp):
-        sp.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default 0)")
+        sp.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default: the agents' one)")
         sp.add_argument("--global", dest="glob", action="store_true", help="x/y are desktop coordinates")
 
     s = sub.add_parser("screenshot", aliases=["shot"], help="capture the screen to a file")
@@ -103,6 +105,8 @@ def build_parser():
 
     s = sub.add_parser("move", help="move the pointer to X Y")
     s.add_argument("x", type=float), s.add_argument("y", type=float)
+    s.add_argument("-d", "--duration", type=int, default=0, metavar="MS",
+                   help="glide there in MS milliseconds instead of jumping, so that it can be followed")
     pos(s)
 
     s = sub.add_parser("drag", help="drag from X1 Y1 to X2 Y2")
@@ -149,7 +153,7 @@ def build_parser():
     s.add_argument("action", choices=["start", "stop", "status", "list", "frames"])
     s.add_argument("target", nargs="?", help="stop: recording id (default: the one running); "
                                              "frames: video file or recording id (default: the latest)")
-    s.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default 0)")
+    s.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default: the agents' one)")
     s.add_argument("-t", "--seconds", type=float, default=None, help="stop by itself after this many seconds")
     s.add_argument("--fps", type=int, default=None, help="frames per second at most (default 30)")
     s.add_argument("--max-side", type=int, default=None,
@@ -180,6 +184,7 @@ def build_parser():
     s.add_argument("action", nargs="?", choices=["show", "hide", "status"], default="status")
     s.add_argument("kind", nargs="?", choices=["claude", "codex", "opencode", "other"], default="claude")
     s.add_argument("-s", "--seconds", type=float, default=5.0, help="how long to show it (default 5)")
+    s.add_argument("-m", "--monitor", default=None, help="only on this monitor (default: every monitor)")
     sub.add_parser("hook", help="agent hook entry point (session-start | prompt | pre-tool | post-tool | "
                                 "tool-failed | notify | stop | session-end)")
     s = sub.add_parser("agents", help="the agents running on this PC and what each one is doing right now")
@@ -339,7 +344,8 @@ def run(cmd, args):
         c.call("actions", steps=[{"op": "click", **_target(args, args.x, args.y), "button": args.button,
                                   "count": args.count, "mods": args.mods}])
     elif cmd == "move":
-        c.call("actions", steps=[{"op": "move", **_target(args, args.x, args.y)}])
+        c.call("actions", steps=[{"op": "move", **_target(args, args.x, args.y), "smooth": args.duration > 0,
+                                  "duration_ms": args.duration}])
     elif cmd == "drag":
         step = {"op": "drag", "path": [[args.x1, args.y1], [args.x2, args.y2]], "button": args.button,
                 "duration_ms": args.duration, "mods": args.mods}
@@ -432,7 +438,7 @@ def run(cmd, args):
     elif cmd == "session":
         out(c.call("session", action=args.action))
     elif cmd == "overlay":
-        out(c.call("overlay", action=args.action, kind=args.kind, seconds=args.seconds))
+        out(c.call("overlay", action=args.action, kind=args.kind, seconds=args.seconds, monitor=_mon(args)))
     elif cmd == "stop":
         try:
             c.call("shutdown")

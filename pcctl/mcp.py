@@ -25,12 +25,18 @@ pass `screenshot:false` when you do not need it, or use `actions` to run several
 Coordinates are pixels of the screenshot image you were shown (each image is a "view" with an id such as v3; \
 actions use the latest view unless you pass `view`). The image is downscaled from the real screen, so for small \
 text or precise targets zoom first: `screenshot` with `region:[x,y,width,height]` returns that area at full \
-resolution as a new view. There may be several monitors: pick one with `monitor`.
+resolution as a new view.
+
+Monitors: there may be several, and one of them is yours. Leave `monitor` out and you work on the monitor the \
+user set aside for agents (normally the second one); the other stays theirs, e.g. for the video they are \
+watching. Open and move the windows you need onto your monitor (`windows` with action `monitor:N`) rather than \
+working where the user is; name another monitor only when the task is there or the user says so.
 
 Keyboard: `key` takes combos like "ctrl+s", "alt+F4", "super", "ctrl+shift+t" (space-separated for a sequence); \
 `type` types text in the active keyboard layout (emoji/unusual characters are pasted through the clipboard). \
-Shortcuts are usually faster and more reliable than clicking through menus. Apps are best launched from your \
-shell (e.g. `gtk-launch firefox`, `xdg-open file`), then driven here; `windows` lists/focuses/moves windows.
+Shortcuts are usually faster and more reliable than clicking through menus. The pointer jumps to where you \
+`move` or `click`; when the user should SEE it travel, give `move` a `duration_ms` and it glides. Apps are best \
+launched from your shell (e.g. `gtk-launch firefox`, `xdg-open file`), then driven here; `windows` lists/focuses/moves windows.
 
 Video: `record` captures a monitor to a WebM file while you keep working (action=start, later action=stop); \
 you cannot play a video, so ask `stop` for `frames` to get stills spread over it. Use it for things that happen \
@@ -41,8 +47,8 @@ temperatures change substantially, a "PERF CHANGE" note is appended to tool resu
 (e.g. before starting something heavy, or if your own job is the cause).
 
 The user sees everything you do on their screen and shares the same mouse and keyboard; while you are watching \
-or controlling, a coloured band frames their monitors (it is not part of your screenshots) and GNOME shows its \
-orange indicator. Do not act on windows unrelated to the task. The same features are available from a shell as \
+or controlling a monitor, a coloured band frames that monitor (it is not part of your screenshots) and GNOME \
+shows its orange indicator. Do not act on windows unrelated to the task. The same features are available from a shell as \
 the `pcctl` command (`pcctl --help`)."""
 
 
@@ -52,7 +58,10 @@ def _schema(props, required=()):
 
 VIEW = {"type": "string", "description": "View id the coordinates refer to (default: the latest screenshot). "
                                          "Use \"screen\" for raw pixels of `monitor`."}
-MONITOR = {"type": ["integer", "string"], "description": "Monitor index (0 = primary) or connector name."}
+MONITOR = {"type": ["integer", "string"],
+           "description": "Monitor index (0 = primary) or connector name. Leave it out to work on the monitor the "
+                          "user set aside for agents (normally the second one, so the primary stays theirs): "
+                          "name another one only when the task is there."}
 SHOT = {"type": "boolean", "description": "Return a screenshot after the action (default true)."}
 WAIT = {"type": "integer", "description": "Extra milliseconds to wait before the post-action screenshot "
                                           "(e.g. 1500 when something slow was triggered)."}
@@ -67,6 +76,8 @@ STEP_PROPS = {
     "count": {"type": "integer", "description": "1 = click, 2 = double click, 3 = triple click."},
     "modifiers": MODS,
     "to_x": {"type": "number"}, "to_y": {"type": "number"},
+    "duration_ms": {"type": "integer", "description": "move: glide to the point in this many milliseconds instead "
+                                                      "of jumping. drag: duration of the drag (default 500)."},
     "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
     "amount": {"type": "integer", "description": "Scroll notches (default 3)."},
     "text": {"type": "string"}, "enter": {"type": "boolean"}, "paste": {"type": "boolean"},
@@ -126,8 +137,13 @@ TOOLS = [
                              "modifiers": MODS, "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y")),
      "annotations": {"title": "Click"}},
     {"name": "move",
-     "description": "Move the pointer to (x, y) without clicking (hover: tooltips, menus).",
-     "inputSchema": _schema({**XY, "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y")),
+     "description": "Move the pointer to (x, y) without clicking (hover: tooltips, menus). It jumps there; "
+                    "with duration_ms it glides along a straight line so that the user can follow it: use "
+                    "that whenever the user wants to SEE the pointer move (e.g. 800 for a short hop, 2000 "
+                    "across the screen; several moves in `actions` draw a path).",
+     "inputSchema": _schema({**XY, "duration_ms": {"type": "integer", "description": "Glide there in this many "
+                             "milliseconds (0 or absent = jump). At most 30000."},
+                             "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y")),
      "annotations": {"title": "Move pointer"}},
     {"name": "drag",
      "description": "Press at (x, y), drag to (to_x, to_y) and release (move windows, select text, sliders, "
@@ -306,7 +322,7 @@ class Server:
     def to_monitor(self, args, x, y):
         """(monitor, px, py) for a coordinate given in the caller's chosen view."""
         if args.get("view") == "screen":
-            return args.get("monitor", 0), float(x), float(y)
+            return args.get("monitor"), float(x), float(y)
         v = self.get_view(args.get("view"))
         if not (-2 <= x <= v["w"] + 2 and -2 <= y <= v["h"] + 2):
             raise ToolError(f"({x}, {y}) is outside view {v['id']} ({v['w']}x{v['h']} px). Coordinates must be "
@@ -393,7 +409,7 @@ class Server:
     # ------------------------------------------------------------------ steps
     def build_step(self, action, a, outer):
         """Translate one user-level action into a daemon step. Returns (step, monitor, summary)."""
-        ctx = {"view": a.get("view", outer.get("view")), "monitor": a.get("monitor", outer.get("monitor", 0))}
+        ctx = {"view": a.get("view", outer.get("view")), "monitor": a.get("monitor", outer.get("monitor"))}
         if action in ("click", "move"):
             if a.get("x") is None or a.get("y") is None:
                 raise ToolError(f"{action} needs x and y")
@@ -406,7 +422,10 @@ class Server:
                 if a.get("modifiers"):
                     summary += f" holding {a['modifiers']}"
             else:
-                summary = f"moved pointer to ({a['x']:g}, {a['y']:g})"
+                glide = max(0, min(int(a.get("duration_ms") or 0), 30000))
+                if glide:
+                    step.update(smooth=True, duration_ms=glide)
+                summary = f"moved pointer to ({a['x']:g}, {a['y']:g})" + (f" in {glide} ms" if glide else "")
             return step, mon, summary
         if action == "drag":
             for k in ("x", "y", "to_x", "to_y"):

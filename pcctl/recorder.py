@@ -139,7 +139,7 @@ class Recorder:
               format=None):
         d = self.desktop
         mons = d.sess["mons"] if d.sess is not None else d.read_layout()
-        m = d.pick(mons, monitor)
+        m = d.choose(mons, monitor) if hasattr(d, "choose") else d.pick(mons, monitor)
         try:
             fps = int(fps) if fps else int(self.cfg.get("record_fps") or 30)
             limit = float(self.cfg.get("record_max_s") or 1800)

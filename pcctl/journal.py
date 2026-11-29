@@ -422,7 +422,8 @@ def describe(e):
         button = "" if d.get("button", "left") == "left" else f"{d['button']} "
         return f"{button}{name} at {_xy(d)}{_mon(d)}{mods}"
     if op == "move":
-        return f"move pointer to {_xy(d)}{_mon(d)}"
+        glide = f" (gliding for {d['glide_ms']} ms)" if d.get("glide_ms") else ""
+        return f"move pointer to {_xy(d)}{_mon(d)}{glide}"
     if op == "drag":
         button = "" if d.get("button", "left") == "left" else f" with {d['button']} button"
         a, b = d.get("from") or ["?", "?"], d.get("to") or ["?", "?"]

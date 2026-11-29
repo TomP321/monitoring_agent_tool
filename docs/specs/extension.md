@@ -77,3 +77,11 @@ capture's one-off framebuffer kept its texture alive until the next garbage coll
 memory in seconds while a screen cast was running). `GetState()` gained
 `overlay: {visible, color, capture_visible}`; `Version` is 3. A running shell keeps the extension code it loaded at login, so a new version becomes active
 at the next logout/login.
+
+## Addendum (version 4): the band on some monitors only
+
+`SetOverlay` takes one more optional key: `"monitors": [[x, y], [x, y, "#rrggbb"], ...]`, the origin on the
+desktop (logical pixels, as in `GetState().monitors`) of each monitor to frame, with the colour for that monitor
+when it differs from `color`. Without the key every monitor is framed, as before. `GetState().overlay` gains
+`monitors`: the `[x, y, colour]` of the monitors framed right now. A monitor named that does not exist is
+ignored; when the layout changes the frames are rebuilt and the same choice is applied again.

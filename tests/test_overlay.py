@@ -174,6 +174,74 @@ class OverlayTest(unittest.TestCase):
         self.ov.note("record", self.claude, {"action": "frames"})
         self.assertEqual(self.shell.bus.calls, [])
 
+    # ---------------------------------------------------------------- one monitor, not all of them
+    def per_monitor(self, version=4, default=1):
+        from types import SimpleNamespace as M
+        self.shell.version = version
+        self.ov.layout = lambda: [M(index=0, x=0, y=0), M(index=1, x=2560, y=0)]
+        self.ov.default = lambda: default
+
+    def test_only_the_monitor_in_use_is_framed(self):
+        self.per_monitor()
+        self.ov.note("screenshot", self.claude, {}, {1})
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+        self.assertEqual((self.ov.shown, self.ov.shown_areas), ("claude", {1: "claude"}))
+
+    def test_what_is_not_tied_to_a_monitor_counts_for_the_last_one_or_the_default(self):
+        self.per_monitor()
+        self.ov.note("clipboard_set", self.claude, {"text": "x"})            # nothing used yet: the default
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+        self.clock.t += 1
+        self.ov.note("screenshot", self.claude, {}, {0})
+        self.clock.t += 1
+        self.ov.note("actions", self.claude, {"steps": [{"op": "key", "keys": "a"}]})   # the keyboard: where it was
+        self.assertEqual([m[:2] for m in self.last()["monitors"]], [[0, 0], [2560, 0]])
+        self.assertEqual(self.ov.status()["agents"][0]["monitors"], [0, 1])
+
+    def test_a_monitor_left_behind_loses_the_band_but_the_last_one_keeps_it(self):
+        self.per_monitor()
+        self.ov.note("screenshot", self.claude, {}, {0})
+        self.clock.t += 10
+        self.ov.note("screenshot", self.claude, {}, {1})
+        self.assertEqual(len(self.last()["monitors"]), 2)
+        for _ in range(5):                         # it keeps working on monitor 1 only
+            self.clock.t += 10
+            self.ov.note("actions", self.claude, {"steps": []}, {1})
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+        for _ in range(8):                         # ...then only its hooks say it is alive: monitor 1 stays
+            self.clock.t += 10
+            self.ov.note("hook", dict(self.claude, event="alive"), {})
+            self.ov.tick()
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+
+    def test_two_agents_two_monitors_two_colours(self):
+        self.per_monitor()
+        self.ov.note("screenshot", self.claude, {}, {1})
+        self.clock.t += 1
+        self.ov.note("screenshot", self.codex, {}, {0})
+        self.assertEqual(self.last()["monitors"], [[0, 0, "#101010"], [2560, 0, "#D97757"]])
+        self.clock.t += 1
+        self.ov.note("actions", self.codex, {"steps": []}, {1})          # the same monitor: the latest user's colour
+        self.assertEqual(self.last()["monitors"], [[0, 0, "#101010"], [2560, 0, "#101010"]])
+        self.ov.note("hook", dict(self.codex, event="end"), {})
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+
+    def test_an_extension_that_cannot_choose_frames_every_monitor(self):
+        self.per_monitor(version=3)
+        self.ov.note("screenshot", self.claude, {}, {1})
+        self.assertNotIn("monitors", self.last())
+        self.assertFalse(self.ov.status()["per_monitor"])
+
+    def test_recording_and_preview_on_a_monitor(self):
+        self.per_monitor()
+        self.ov.pin("record:r1", "codex", 30, [0])
+        self.assertEqual(self.last()["monitors"], [[0, 0, "#101010"]])
+        self.ov.unpin("record:r1")
+        self.ov.manual("claude", 5)                                       # a preview: every monitor
+        self.assertNotIn("monitors", self.last())
+        self.ov.manual("claude", 5, [1])
+        self.assertEqual(self.last()["monitors"], [[2560, 0, "#D97757"]])
+
     def test_manual_preview(self):
         self.ov.manual("codex", 3)
         self.assertEqual(self.last()["color"], "#101010")

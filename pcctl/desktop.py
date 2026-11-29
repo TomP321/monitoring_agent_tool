@@ -358,12 +358,24 @@ class Desktop:
         mons = s["mons"] if s else self.read_layout()
         return [m.info() for m in mons]
 
+    def choose(self, mons, sel=None):
+        """The monitor meant by `sel`; when none is named, the one set aside for agents (`default_monitor` in the
+        configuration: an index or a connector), or the primary one if that does not exist."""
+        if sel not in (None, ""):
+            return self.pick(mons, sel)
+        want = self.cfg.get("default_monitor")
+        try:
+            return self.pick(mons, want) if want not in (None, "") else mons[0]
+        except (DesktopError, ValueError, TypeError):
+            return mons[0]
+
     def monitor(self, sel=None):
-        return self.pick(self.ensure_open()["mons"], sel)
+        return self.choose(self.ensure_open()["mons"], sel)
 
     @staticmethod
     def pick(mons, sel=None):
-        """The monitor meant by an index, a connector or a display name (default: the primary one)."""
+        """The monitor meant by an index, a connector or a display name (none named: the primary one; see
+        `choose` for the monitor agents get by default)."""
         if sel is None or sel == "":
             return mons[0]
         if isinstance(sel, str) and not sel.lstrip("-").isdigit():
@@ -514,16 +526,29 @@ class Desktop:
     def _mon(self, idx):
         return self.sess["mons"][idx]
 
-    def move(self, monitor, x, y, smooth=False, duration_ms=150):
+    def move(self, monitor, x, y, smooth=False, duration_ms=150, start=None):
+        """Put the pointer at (x, y) of a monitor. With `smooth` it glides there in `duration_ms` along a straight
+        line, eased at both ends, about 120 positions a second, so that a person can follow it; the path may
+        cross from one monitor to the next. `start` = (monitor index, x, y): where the pointer is now, when it
+        is known better than from our own last move (the user may have moved the mouse)."""
         def go():
             m = self.monitor(monitor)
-            if smooth and self.pointer and self.pointer[0] == m.index:
-                _i, x0, y0 = self.pointer
-                steps = max(2, min(60, int(duration_ms / 8)))
+            origin = start or self.pointer
+            if smooth and duration_ms and duration_ms > 0 and origin:
+                mons = self.sess["mons"]
+                m0 = next((mm for mm in mons if mm.index == origin[0]), m)
+                gx0, gy0 = m0.x + origin[1] / m0.scale, m0.y + origin[2] / m0.scale     # desktop coordinates
+                gx1, gy1 = m.x + x / m.scale, m.y + y / m.scale
+                steps = max(2, min(3000, int(duration_ms / 8)))
+                t0 = time.monotonic()
                 for i in range(1, steps):
                     k = i / steps
-                    self._abs(m, x0 + (x - x0) * k, y0 + (y - y0) * k)
-                    time.sleep(duration_ms / 1000 / steps)
+                    k = k * k * (3 - 2 * k)
+                    at, px, py = self.monitor_at(gx0 + (gx1 - gx0) * k, gy0 + (gy1 - gy0) * k)
+                    self._abs(at, px, py)
+                    wait = t0 + duration_ms / 1000 * i / steps - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
             self._abs(m, x, y)
         self._retry(go)
 

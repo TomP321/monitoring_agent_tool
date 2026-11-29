@@ -11,7 +11,7 @@ import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
-const VERSION = 3;
+const VERSION = 4;
 const OBJECT_PATH = '/local/pcctl/Shell';
 const INTERFACE = `
 <node>
@@ -138,7 +138,8 @@ function setWindowState(window, action) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// "An agent is using this computer" band: a coloured line and glow along the edges of every monitor.
+// "An agent is using this computer" band: a coloured line and glow along the edges of the monitors an agent is
+// watching or controlling (each in the colour of the agent using it), or of every monitor when none is named.
 // It sits on the stage above everything, never takes input, and is left out of screenshots and screen casts
 // that repaint the stage (which is how pcctl captures), so agents do not see their own indicator.
 
@@ -241,7 +242,8 @@ class Band {
             coordinate: Clutter.BindCoordinate.ALL,
         }));
         global.stage.add_child(this._root);
-        this._pieces = [];
+        this._frames = [];
+        this._areas = null;
         this._rgb = null;
         this._shown = false;
         this._unredirectDisabled = false;
@@ -251,35 +253,52 @@ class Band {
     }
 
     get state() {
+        const hex = rgb => rgb ? `#${rgb.map(v => v.toString(16).padStart(2, '0')).join('')}` : null;
         return {
             visible: this._shown,
-            color: this._rgb ? `#${this._rgb.map(v => v.toString(16).padStart(2, '0')).join('')}` : null,
+            color: hex(this._rgb),
             capture_visible: this._root.captureVisible,
+            // the monitors framed right now: [x, y, colour] of each
+            monitors: this._shown
+                ? this._frames.filter(f => f.actor.visible).map(f => [f.x, f.y, hex(f.rgb ?? this._rgb)])
+                : [],
         };
     }
 
     _rebuild() {
         this._root.destroy_all_children();
-        this._pieces = [];
+        this._frames = [];
         for (const monitor of Main.layoutManager.monitors) {
-            const frame = new Clutter.Actor({
+            const actor = new Clutter.Actor({
                 x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, reactive: false,
             });
+            const pieces = [];
             for (const [x, y, width, height, kind] of bandPieces(monitor.width, monitor.height)) {
                 const piece = new St.Widget({x, y, width, height, reactive: false});
-                frame.add_child(piece);
-                this._pieces.push([piece, kind]);
+                actor.add_child(piece);
+                pieces.push([piece, kind]);
             }
-            this._root.add_child(frame);
+            this._root.add_child(actor);
+            this._frames.push({actor, pieces, x: monitor.x, y: monitor.y, rgb: null, styled: null});
         }
-        this._restyle();
+        this._apply();
     }
 
-    _restyle() {
-        if (!this._rgb)
-            return;
-        for (const [piece, kind] of this._pieces)
-            piece.set_style(bandStyle(kind, this._rgb));
+    // Which monitors are framed and in which colour. `this._areas` is null (every monitor, one colour) or a
+    // list of [x, y, rgb]: the origin of a monitor on the desktop and the colour of the agent using it.
+    _apply() {
+        for (const frame of this._frames) {
+            const area = this._areas?.find(a => a[0] === frame.x && a[1] === frame.y);
+            frame.actor.visible = this._areas ? !!area : true;
+            frame.rgb = area?.[2] ?? null;
+            const rgb = frame.rgb ?? this._rgb;
+            const key = rgb ? rgb.join(',') : null;
+            if (rgb && key !== frame.styled) {
+                frame.styled = key;
+                for (const [piece, kind] of frame.pieces)
+                    piece.set_style(bandStyle(kind, rgb));
+            }
+        }
     }
 
     _setUnredirect(disabled) {
@@ -310,11 +329,10 @@ class Band {
         }
     }
 
-    show(rgb, ttlMs, captureVisible) {
-        if (!this._rgb || rgb.some((value, index) => value !== this._rgb[index])) {
-            this._rgb = rgb;
-            this._restyle();
-        }
+    show(rgb, ttlMs, captureVisible, areas = null) {
+        this._rgb = rgb;
+        this._areas = areas;
+        this._apply();
         if (this._root.captureVisible !== captureVisible) {
             this._root.captureVisible = captureVisible;
             this._root.queue_redraw();
@@ -546,9 +564,21 @@ export default class PcctlBridge extends Extension {
             if (!Number.isFinite(ttl) || ttl < 100 || ttl > 600000)
                 throw invalidArgs('ttl_ms must be between 100 and 600000');
 
+            // monitors: [[x, y] or [x, y, "#rrggbb"], ...] frames only those; without it, every monitor.
+            const rgbOf = text => HEX_COLOR.exec(String(text ?? ''))?.slice(1).map(part => parseInt(part, 16));
+            let areas = null;
+            if (Array.isArray(options.monitors)) {
+                areas = [];
+                for (const entry of options.monitors) {
+                    if (!Array.isArray(entry) || !Number.isFinite(entry[0]) || !Number.isFinite(entry[1]))
+                        throw invalidArgs('monitors must be a list of [x, y] or [x, y, "#rrggbb"]');
+                    areas.push([Math.round(entry[0]), Math.round(entry[1]), rgbOf(entry[2]) ?? null]);
+                }
+            }
+
             this._band ??= new Band();
             this._band.show(match.slice(1).map(part => parseInt(part, 16)), Math.round(ttl),
-                !!options.capture_visible);
+                !!options.capture_visible, areas);
             return true;
         });
     }

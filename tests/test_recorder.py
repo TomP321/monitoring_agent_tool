@@ -167,6 +167,40 @@ class Starting(unittest.TestCase):
                          ("time limit", False, True, "codex:20"))
 
 
+class DefaultMonitor(unittest.TestCase):
+    """Which monitor an agent gets when it names none."""
+
+    def choose(self, default, sel=None, count=2):
+        d = Desktop.__new__(Desktop)
+        d.cfg = {"default_monitor": default}
+        return d.choose(FakeDesktop().read_layout()[:count], sel).index
+
+    def test_the_configured_one(self):
+        self.assertEqual(self.choose(1), 1)
+        self.assertEqual(self.choose("hdmi-1"), 1)
+        self.assertEqual(self.choose(0), 0)
+        self.assertEqual(self.choose(None), 0)
+
+    def test_a_named_monitor_wins(self):
+        self.assertEqual(self.choose(1, 0), 0)
+        self.assertEqual(self.choose(0, "HDMI-1"), 1)
+        with self.assertRaises(DesktopError):
+            self.choose(1, 7)
+
+    def test_a_default_that_does_not_exist_is_the_primary(self):
+        self.assertEqual(self.choose(1, count=1), 0)
+        self.assertEqual(self.choose("DP-9"), 0)
+        self.assertEqual(self.choose("nonsense"), 0)
+
+    def test_a_recording_without_a_monitor_goes_to_the_default(self):
+        with tempfile.TemporaryDirectory() as folder:
+            r = Launched({"record_dir": folder})
+            r.desktop.cfg = {"default_monitor": 1}
+            r.desktop.choose = lambda mons, sel=None: Desktop.choose(r.desktop, mons, sel)
+            self.assertEqual(r.start()["monitor"], 1)
+            self.assertEqual(r.start(monitor=0)["monitor"], 0)
+
+
 class Frames(unittest.TestCase):
     def test_missing_or_unreadable_file(self):
         with self.assertRaisesRegex(DesktopError, "no such file"):

@@ -62,6 +62,9 @@ This machine has `pcctl` installed: it lets you see the screen, use mouse and ke
 the clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.
 - Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,
   clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.
+- Work on the monitor set aside for agents: leave `monitor` out (it is the second monitor here) and move the
+  windows you need onto it; the user keeps the other one, and the coloured band frames only the monitor you
+  use. Touch another monitor only when the user asks or the task is there.
 - The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).
 - Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.
 - If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.
@@ -340,7 +343,7 @@ def ensure_extension(rep):
         current = re.search(r"^const VERSION = (\d+);", _read(os.path.join(src, "extension.js")) or "", re.M)
         if loaded and current and int(loaded.group(1)) < int(current.group(1)):
             rep.note(f"extension: the running shell still has version {loaded.group(1)}; version "
-                     f"{current.group(1)} (adds the \"agent at work\" band) loads at the next logout/login")
+                     f"{current.group(1)} (the band on the monitor in use only, not on all of them) loads at the next logout/login")
         else:
             rep.ok("extension: loaded in the running shell")
     else:
@@ -680,6 +683,9 @@ def doctor():
         elif ov.get("in_screenshots_until_login"):
             print("[note] band: working; until the next logout/login (which loads the newer extension) "
                   "agents also see it in their screenshots")
+        elif ov.get("supported") and not ov.get("per_monitor"):
+            print("[note] band: working, on every monitor at once; after the next logout/login (which loads the "
+                  "newer extension) only on the monitor an agent is using")
         elif ov.get("supported"):
             print(f"[ok] band: ready ({', '.join(f'{k} {v}' for k, v in ov['colors'].items())}; "
                   f"try `pcctl overlay show`)")

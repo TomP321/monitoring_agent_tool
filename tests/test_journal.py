@@ -272,6 +272,13 @@ class Filters(unittest.TestCase):
         self.assertEqual(pick(since=3, until=5), [3, 4, 5])
 
 
+class Glide(unittest.TestCase):
+    def test_a_gliding_move_says_so(self):
+        e = entry(1.0, op="move", d={"monitor": 1, "x": 900, "y": 500, "glide_ms": 1500})
+        self.assertEqual(journal.describe(e), "move pointer to 900,500 on monitor 1 (gliding for 1500 ms)")
+        self.assertEqual(journal.describe(entry(1.0, op="move", d={"monitor": 0, "x": 1, "y": 2})), "move pointer to 1,2")
+
+
 class Kinds(unittest.TestCase):
     def test_filter_by_kind_and_acts(self):
         ops = ["prompt", "shell", "edit", "read", "screenshot", "click", "tool", "turn_end", "window", "search"]

@@ -10,8 +10,10 @@ or can run a shell command) on this GNOME/Wayland desktop.
 - **Windows / clipboard**: list, focus, move, close windows; read and write the clipboard.
 - **Performance**: CPU, RAM, swap, GPU, VRAM, temperatures, top processes; substantial changes are pushed to
   the agent automatically.
-- **Visible**: while an agent watches or controls the desktop a coloured band frames every monitor
-  (orange = Claude, grey = Codex, green = OpenCode, blue = any other agent).
+- **Visible**: while an agent watches or controls a monitor a coloured band frames that monitor, and only that
+  one (orange = Claude, grey = Codex, green = OpenCode, blue = any other agent).
+- **Out of your way**: agents work on the monitor set aside for them (the second one, unless told otherwise);
+  the primary monitor stays yours.
 - **Accountable**: everything an agent does is written to an activity journal: what it did to the desktop, and
   also the shell commands it ran, the files it changed, what it read and searched, the prompts it received.
   `pcctl log` shows it, filters it, follows it live.
@@ -39,7 +41,7 @@ pcctl selftest    # 18 end-to-end checks in a temporary full-screen window (take
 ```
 
 `pcctl --help` lists everything. Coordinates on the command line are pixels of the chosen monitor
-(`-m`, default 0 = primary) or desktop coordinates with `--global`. MCP coordinates are pixels of the last
+(`-m`; without it, the agents' monitor, see below) or desktop coordinates with `--global`. MCP coordinates are pixels of the last
 screenshot image (a "view"); `region` zooms into an area at native resolution.
 
 ## How it works
@@ -70,10 +72,29 @@ panel ───────── pcctl panel ─────────┤   �
   calls from your own session. Without it everything works except `windows` and the band (the keyboard layout
   is then read from the accessibility tree).
 
+### The agents' monitor
+
+An agent that does not name a monitor gets `default_monitor` (configuration; default `1`, the second monitor,
+falling back to the primary where there is only one): screenshots, recordings and coordinates all go there,
+from the MCP tools and from the command line alike. The note in the agents' instruction files and the MCP
+server tell them to work there and to move the windows they need onto it (`windows` with `monitor:N`), so the
+primary monitor stays the user's. Naming another monitor (`monitor: 0`, `-m 0`) still works: it is a
+preference, not a fence.
+
+The pointer jumps to where an agent moves or clicks. `move` with `duration_ms` (`pcctl move X Y -d MS`) glides
+it there along a straight line, eased at both ends, about 120 positions a second, starting from where the
+pointer really is: for when a person should see it travel.
+
 ### The band
 
-`pcctl/overlay.py` decides when, the extension draws: a thin line and a soft glow along the edges of every
-monitor, above everything (full-screen windows included), never taking input.
+`pcctl/overlay.py` decides when and where, the extension draws: a thin line and a soft glow along the edges of
+the monitors in use, above everything (full-screen windows included), never taking input.
+
+- **Where**: the monitor an agent captures, records or points at. What is not tied to a monitor (the keyboard,
+  the clipboard, a window action) counts for the monitor the agent used last, or for its default one. A monitor
+  the agent has stopped using loses the band after `overlay_hold_s`; two agents on two monitors each get their
+  own colour. An extension older than version 4 cannot frame one monitor: with it (until the next
+  logout/login after an update) every monitor is framed, as before.
 
 - **On** the moment an agent captures the screen, injects input, touches the clipboard or acts on a window.
   The colour is the agent's: `pcctl/agent.py` finds the nearest `claude` / `codex` ancestor of the MCP server
@@ -241,6 +262,7 @@ itself and rolled back if rejected. The originals of the edited files were saved
 
 Optional `~/.config/pcctl/config.json` (defaults in `pcctl/config.py`), e.g.
 `{"idle_close_s": 600, "max_side": 1280, "feedback_screenshot": false, "disable_animations": true}`.
+`"default_monitor": 0` (or a connector such as `"DP-3"`) changes the monitor agents work on.
 The band: `"overlay": false` switches it off, `"overlay_hold_s": 45`, `"overlay_colors": {"codex": "#7A7A7A"}`
 (keys `claude`, `codex`, `other`), `"overlay_in_screenshots": true` lets agents see it.
 Restart with `systemctl --user restart pcctld`.

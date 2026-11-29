@@ -35,8 +35,12 @@ DEFAULTS = {
     "perf_thresholds": {},
     # Post-action screenshot returned by MCP input tools unless the call says otherwise.
     "feedback_screenshot": True,
-    # Coloured band around every monitor while an agent watches or controls the desktop (orange = Claude,
-    # grey = Codex, blue = any other agent). An agent that goes silent loses the band after overlay_hold_s.
+    # The monitor agents look at and act on when they do not name one: an index (as `pcctl monitors` lists
+    # them, 0 = primary) or a connector such as "HDMI-1". 1 = the second monitor, so that the primary one stays
+    # the user's; with a single monitor, or a wrong value, it is the primary.
+    "default_monitor": 1,
+    # Coloured band around the monitors an agent is watching or controlling (orange = Claude, grey = Codex,
+    # green = OpenCode, blue = any other agent). An agent that goes silent loses the band after overlay_hold_s.
     "overlay": True,
     "overlay_hold_s": 45,
     "overlay_colors": {},          # e.g. {"codex": "#7A7A7A"}; keys: claude, codex, other
