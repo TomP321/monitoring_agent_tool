@@ -83,6 +83,13 @@ class Overlay:
                 if entry:
                     entry["last"] = time.monotonic()
 
+    def using(self):
+        """Keys of the agents that are watching or controlling the desktop right now."""
+        now = time.monotonic()
+        with self.lock:
+            return {k for k, e in self.active.items()
+                    if now <= (e["until"] if e["until"] is not None else e["last"] + self.hold)}
+
     def pin(self, key, kind, seconds):
         """Keep the band on for something that outlives an agent's turn (a screen recording in progress),
         until `unpin` or `seconds` at the latest."""

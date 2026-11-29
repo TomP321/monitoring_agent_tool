@@ -32,8 +32,9 @@ class Launched(recorder.Recorder):
         super().__init__(FakeDesktop(), cfg, lambda msg: None)
         self.launched = []
 
-    def _launch(self, rec, scale, quantizer):
-        self.launched.append((rec, scale, quantizer))
+    def _launch(self, rec, scale, chains):
+        rec.codec = chains[0][0]
+        self.launched.append((rec, scale, chains))
 
     def _watch(self, rec):
         pass
@@ -49,10 +50,11 @@ class Starting(unittest.TestCase):
 
     def test_defaults(self):
         info = self.r.start()
-        rec, scale, quantizer = self.r.launched[0]
+        rec, scale, chains = self.r.launched[0]
         self.assertEqual((info["id"], info["monitor"], info["width"], info["height"], info["fps"], info["limit_s"]),
                          ("r1", 0, 2560, 1440, 30, 1800.0))
-        self.assertEqual((scale, quantizer), ("", 30))
+        self.assertEqual((scale, [c for c, _ in chains], info["format"], info["codec"]), ("", ["vp8"], "webm", "vp8"))
+        self.assertIn("vp8enc name=enc cpu-used=16 max-quantizer=30 ", chains[0][1])
         self.assertTrue(info["active"])
         self.assertEqual(os.path.dirname(info["path"]), self.dir.name)
         self.assertRegex(os.path.basename(info["path"]), r"^screen-\d{8}-\d{6}-m0\.webm$")
@@ -62,9 +64,43 @@ class Starting(unittest.TestCase):
         info = r.start(monitor="hdmi-1", fps=500, seconds=3600, max_side=1280)
         self.assertEqual((info["monitor"], info["fps"], info["limit_s"], info["width"], info["height"]),
                          (1, 60, 120.0, 1280, 720))
-        self.assertEqual(r.launched[0][1:], ("videoscale ! video/x-raw,width=1280,height=720 ! ", 63))
+        self.assertEqual(r.launched[0][1], "videoscale ! video/x-raw,width=1280,height=720 ! ")
+        self.assertIn("max-quantizer=63 ", r.launched[0][2][0][1])
         self.assertEqual(r.start(monitor=0, seconds=5, max_side=5000)["limit_s"], 5.0)    # never upscaled
         self.assertEqual(r.launched[1][1], "")
+
+    def test_mp4_by_name_by_request_and_by_setting(self):
+        a = self.r.start(path=os.path.join(self.dir.name, "demo.mp4"))
+        self.assertEqual((a["format"], a["path"]), ("mp4", os.path.join(self.dir.name, "demo.mp4")))
+        self.assertTrue(a["codec"].startswith("h264 ("))
+        b = self.r.start(monitor=1, format="mp4")
+        self.assertRegex(os.path.basename(b["path"]), r"^screen-\d{8}-\d{6}-m1\.mp4$")
+        r = Launched({"record_dir": self.dir.name, "record_format": "mp4"})
+        self.assertEqual(r.start()["format"], "mp4")
+        self.assertEqual(r.start(monitor=1, path=os.path.join(self.dir.name, "x.webm"))["format"], "webm")
+        with self.assertRaises(DesktopError):
+            Launched({"record_dir": self.dir.name}).start(format="avi")
+
+    def test_h264_encoders_in_order_of_preference(self):
+        chains = recorder.encoder_chains("mp4", 30, 8, 30, 23, 60, available=lambda name: True)
+        self.assertEqual([c for c, _ in chains], ["h264 (nvenc)", "h264 (openh264)"])
+        for _codec, chain in chains:            # a file that stays playable if the recording is cut short
+            self.assertIn("mp4mux reserved-max-duration=90000000000 reserved-moov-update-period=1000000000", chain)
+            self.assertIn(" name=enc ", chain)
+        self.assertIn("qp-const=23 gop-size=120", chains[0][1])
+        only = recorder.encoder_chains("mp4", 30, 8, 30, 23, 60, available=lambda name: name == "openh264enc")
+        self.assertEqual([c for c, _ in only], ["h264 (openh264)"])
+        forced = recorder.encoder_chains("mp4", 30, 8, 30, 23, 60, prefer="openh264", available=lambda name: True)
+        self.assertEqual([c for c, _ in forced], ["h264 (openh264)"])
+        with self.assertRaises(DesktopError):
+            recorder.encoder_chains("mp4", 30, 8, 30, 23, 60, available=lambda name: False)
+
+    def test_odd_sizes_are_made_even_for_h264(self):
+        r = Launched({"record_dir": self.dir.name})
+        r.desktop.read_layout = lambda: [Monitor(0, "X-1", "Odd", 0, 0, 1367, 769, 1.0, True)]
+        info = r.start(format="mp4")
+        self.assertEqual((info["width"], info["height"]), (1366, 768))
+        self.assertEqual(r.launched[0][1], "videoscale ! video/x-raw,width=1366,height=768 ! ")
 
     def test_one_recording_per_monitor(self):
         self.r.start(monitor=0)

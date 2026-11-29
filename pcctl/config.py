@@ -43,11 +43,17 @@ DEFAULTS = {
     "overlay_in_screenshots": False,   # True = agents see the band in their own screenshots
     # Activity journal (~/.local/state/pcctl/activity.jsonl, read with `pcctl log`): one line per operation.
     "journal": True,
-    "journal_text": True,          # False = record only the length of typed / clipboard text, not the text
+    "journal_text": True,          # False = record only the length of typed / clipboard text, commands and
+                                   # prompts, not the text
+    "journal_tools": True,         # also record what agents do outside pcctl (shell commands, file changes,
+                                   # reads, searches, prompts, end of turns), as reported by their hooks
     "journal_max_mb": 5,           # size at which the file is rotated...
     "journal_keep": 4,             # ...and how many rotated files are kept besides the current one
-    # Screen recording (`record` tool / `pcctl record`): WebM files, by default in <Videos>/pcctl.
+    # Screen recording (`record` tool / `pcctl record`): by default WebM files in <Videos>/pcctl.
     "record_dir": "",
+    "record_format": "webm",       # "webm" (VP8) or "mp4" (H.264) when the file name does not say
+    "record_h264_encoder": "auto", # "auto" = the graphics card's (nvenc) when it works, else "openh264"
+    "record_h264_qp": 23,          # 10..45, lower = better picture and bigger files
     "record_fps": 30,
     "record_max_s": 1800,          # a recording nobody stops ends by itself after this many seconds
     "record_max_side": 0,          # longest side of the video in pixels; 0 = the monitor's resolution

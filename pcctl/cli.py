@@ -25,8 +25,10 @@ examples:
   pcctl clipboard get | pcctl clipboard set 'text'
   pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes
   pcctl overlay show codex -s 8              preview the "agent at work" band (orange Claude, grey Codex)
-  pcctl record start -t 20 | stop | status   record a monitor to a WebM video (see `pcctl record -h`)
-  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC through pcctl (see `pcctl log -h`)
+  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)
+  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what
+  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load
+  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use
   pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex
   pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension
 
@@ -40,26 +42,33 @@ examples:
   pcctl record start                    record the primary monitor until `pcctl record stop` (or the time limit)
   pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready
   pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video
+  pcctl record start -o demo.mp4        MP4 (H.264) instead of WebM: plays everywhere, easy to share
+  pcctl record start --mp4 -t 20        the same, in the default folder
   pcctl record stop                     end it: prints the file, its duration and size
   pcctl record status                   what is being recorded, what was recorded lately, where files go
   pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files
 
-Files are WebM (VP8), by default in <Videos>/pcctl. Only what changes on screen is encoded, so a still screen
-costs almost nothing. A recording nobody stops ends by itself after "record_max_s" (default 1800 s)."""
+Files are WebM (VP8) or MP4 (H.264, encoded by the graphics card when it can), by default in <Videos>/pcctl;
+"record_format": "mp4" in ~/.config/pcctl/config.json makes MP4 the default. Only what changes on screen is
+encoded, so a still screen costs almost nothing. A recording nobody stops ends by itself after "record_max_s"
+(default 1800 s)."""
 
 LOG_EPILOG = """\
 examples:
   pcctl log                          the latest 40 operations
   pcctl log -f                       watch live what agents are doing
-  pcctl log -a --since today         everything done to the desktop today, without the screenshots
+  pcctl log -a --since today         everything that changed something today (no screenshots, reads, prompts)
+  pcctl log -k shell,file --since 2h commands run and files changed in the last two hours
   pcctl log --summary --since 7d     sessions of the last week: who, when, how much, in which applications
   pcctl log --agent codex -e         operations by Codex that failed
   pcctl log -g firefox --since 2h    whatever touched Firefox in the last two hours
   pcctl log --json --since 1h | jq 'select(.op == "type") | .d.text'
 
 Each line: time, who (agent:pid of the agent process, or "manual" for a command no agent ran), what, the
-focused window, and the error if it failed. Typed text is recorded unless "journal_text": false is set in
-~/.config/pcctl/config.json; "journal": false switches the journal off."""
+focused window, and the error if it failed. Desktop use is recorded by the daemon, everything else (shell
+commands, file changes, reads, searches, prompts, end of turns) is reported by the agents' hooks.
+Settings in ~/.config/pcctl/config.json: "journal_text": false keeps only the length of typed text, commands
+and prompts; "journal_tools": false records desktop use only; "journal": false switches the journal off."""
 
 
 def build_parser():
@@ -143,7 +152,11 @@ def build_parser():
     s.add_argument("--fps", type=int, default=None, help="frames per second at most (default 30)")
     s.add_argument("--max-side", type=int, default=None,
                    help="longest side in pixels: of the video for start (default native), of the stills for frames")
-    s.add_argument("-o", "--output", help="start: video file to write; frames: folder for the stills")
+    s.add_argument("-o", "--output", help="start: video file to write (.webm or .mp4); frames: folder for the "
+                                         "stills")
+    s.add_argument("--mp4", dest="format", action="store_const", const="mp4", default=None,
+                   help="start: record MP4 (H.264) instead of the default format")
+    s.add_argument("--webm", dest="format", action="store_const", const="webm", help="start: record WebM (VP8)")
     s.add_argument("-n", "--frames", type=int, default=None, help="frames: how many stills (default 6)")
     s.add_argument("--wait", action="store_true", help="start: return only when the recording has ended "
                                                        "(Ctrl+C stops it)")
@@ -165,12 +178,19 @@ def build_parser():
     s.add_argument("action", nargs="?", choices=["show", "hide", "status"], default="status")
     s.add_argument("kind", nargs="?", choices=["claude", "codex", "other"], default="claude")
     s.add_argument("-s", "--seconds", type=float, default=5.0, help="how long to show it (default 5)")
-    sub.add_parser("hook", help="agent hook entry point (session-start | prompt | post-tool | stop)")
-    s = sub.add_parser("log", help="activity journal: what agents did on this PC through pcctl",
+    sub.add_parser("hook", help="agent hook entry point (session-start | prompt | pre-tool | post-tool | "
+                                "tool-failed | notify | stop | session-end)")
+    s = sub.add_parser("agents", help="the agents running on this PC and what each one is doing right now")
+    s.add_argument("--json", action="store_true"), s.add_argument("-w", "--watch", action="store_true",
+                                                                  help="refresh every second (Ctrl+C to stop)")
+    s = sub.add_parser("panel", help="open the window that follows the agents live")
+    s.add_argument("--demo", action="store_true", help="show made-up agents and activity instead of the real ones")
+    s = sub.add_parser("log", help="activity journal: what agents did on this PC (commands, files, desktop)",
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=LOG_EPILOG,
-                       description="Show the activity journal: every screenshot, click, key press, typed text, "
-                                   "clipboard access and window action that went through pcctl, with the agent "
-                                   "that asked for it and the window it landed in.")
+                       description="Show the activity journal: every shell command, file change, read and search "
+                                   "an agent made, the prompts it received, and every screenshot, click, key "
+                                   "press, typed text, clipboard access and window action that went through "
+                                   "pcctl, with the agent behind it and the window it landed in.")
     s.add_argument("-n", "--lines", type=int, default=None, metavar="N",
                    help="show the newest N operations (default 40; everything when a period is given; 0 = all)")
     s.add_argument("-f", "--follow", action="store_true", help="keep running and print operations as they happen")
@@ -179,11 +199,15 @@ def build_parser():
     s.add_argument("--until", metavar="WHEN", help="up to this moment (same formats)")
     s.add_argument("--agent", metavar="WHO", help="claude, codex, other, manual, or one session such as "
                                                   "claude:4821")
-    s.add_argument("--op", metavar="OPS", help="only these operations, comma separated: screenshot, click, move, "
-                                               "drag, scroll, key, type, clipboard_get, clipboard_set, windows, "
-                                               "window, session")
+    s.add_argument("--op", metavar="OPS", help="only these operations, comma separated: shell, edit, read, search, "
+                                               "web, subagent, tool, prompt, turn_end, waiting, screenshot, click, "
+                                               "move, drag, scroll, key, type, clipboard_get, clipboard_set, "
+                                               "windows, window, record, session")
+    s.add_argument("-k", "--kind", metavar="KINDS",
+                   help="only these kinds, comma separated: desktop (input, clipboard, windows), shell (commands), "
+                        "file (changes), look (screenshots, reads, searches, web), agent (prompts, turns), other")
     s.add_argument("-a", "--acts", action="store_true",
-                   help="only operations that act on the desktop (hide screenshots, window lists, clipboard reads)")
+                   help="only operations that change something (hide screenshots, lists, reads, searches, prompts)")
     s.add_argument("-e", "--errors", action="store_true", help="only operations that failed")
     s.add_argument("-g", "--grep", metavar="TEXT", help="only lines containing TEXT (case-insensitive)")
     s.add_argument("--summary", action="store_true", help="one block per agent session instead of one line per "
@@ -232,6 +256,9 @@ def main(argv):
             return journal.main(args)
         except BrokenPipeError:
             return 0
+    if cmd == "panel":
+        from .panel import main as panel_main
+        return panel_main(["--demo"] if args.demo else [])
     if cmd == "selftest":
         from .selftest import main as selftest_main
         return selftest_main(args.monitor)
@@ -247,7 +274,8 @@ def main(argv):
 def record(c, args, out):
     if args.action == "start":
         info = c.call("record", action="start", monitor=_mon(args), fps=args.fps, seconds=args.seconds,
-                      max_side=args.max_side, path=os.path.abspath(args.output) if args.output else None)
+                      max_side=args.max_side, path=os.path.abspath(args.output) if args.output else None,
+                      format=args.format)
         if not args.wait:
             out(info)
             return 0
@@ -279,7 +307,7 @@ def record(c, args, out):
 
 def run(cmd, args):
     c = Client("cli", autostart=cmd != "stop")
-    if cmd not in ("overlay", "status", "stop"):
+    if cmd not in ("overlay", "status", "stop", "agents"):
         from . import agent
         c.agent = agent.detect()       # set when an agent runs this command: the band shows its colour
     out = lambda o: print(json.dumps(o, indent=2, ensure_ascii=False))  # noqa: E731
@@ -375,6 +403,20 @@ def run(cmd, args):
                 print()
     elif cmd == "record":
         return record(c, args, out)
+    elif cmd == "agents":
+        from . import agents
+        color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        try:
+            while True:
+                snap = c.call("agents")
+                text = json.dumps(snap, indent=2, ensure_ascii=False) if args.json else \
+                    agents.format_snapshot(snap, color=color)
+                print(("\033[H\033[J" if args.watch and color else "") + text, flush=True)
+                if not args.watch:
+                    break
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
     elif cmd == "monitors":
         out(c.call("monitors"))
     elif cmd == "status":

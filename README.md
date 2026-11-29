@@ -4,7 +4,7 @@ Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, any
 run a shell command) on this GNOME/Wayland desktop.
 
 - **Screen**: instant screenshots of any monitor or zoomed region, downscaled so models read coordinates 1:1.
-- **Video**: record a monitor to a WebM file while working, and get stills out of the recording.
+- **Video**: record a monitor to a WebM or MP4 (H.264) file while working, and get stills out of the recording.
 - **Input**: click, double click, drag, scroll, key combos, text typed in the active keyboard layout.
 - **Feedback**: every action returns a screenshot taken after the screen settled.
 - **Windows / clipboard**: list, focus, move, close windows; read and write the clipboard.
@@ -12,8 +12,11 @@ run a shell command) on this GNOME/Wayland desktop.
   the agent automatically.
 - **Visible**: while an agent watches or controls the desktop a coloured band frames every monitor
   (orange = Claude, grey = Codex, blue = any other agent).
-- **Accountable**: every operation is written to an activity journal, with the agent that asked for it and the
-  window it landed in; `pcctl log` shows it, filters it, follows it live.
+- **Accountable**: everything an agent does is written to an activity journal: what it did to the desktop, and
+  also the shell commands it ran, the files it changed, what it read and searched, the prompts it received.
+  `pcctl log` shows it, filters it, follows it live.
+- **Watchable**: `pcctl agents` and the panel (`pcctl panel`, "Agenti" in the applications menu) show which
+  agents are running, which one is working, idle or waiting for you, and what each is doing right now.
 - **Always there**: registration in Claude Code and Codex repairs itself after updates and reinstalls.
 
 No pip, no Node, no root: system Python 3 with PyGObject (part of the GNOME desktop) and nothing else.
@@ -29,8 +32,9 @@ pcctl key ctrl+shift+t                pcctl scroll down 5            pcctl drag 
 pcctl windows                         pcctl clipboard get            pcctl perf --watch
 pcctl doctor      # health of every layer        pcctl ensure     # install / repair
 pcctl overlay show codex -s 8     # preview the "agent at work" band     pcctl overlay status
+pcctl agents -w   # who is running, on what       pcctl panel      # the same in a window, with the live stream
 pcctl log -f      # watch what agents are doing    pcctl log --summary --since 7d
-pcctl record start -t 30          pcctl record stop              pcctl record frames video.webm -n 8
+pcctl record start -t 30 [--mp4]  pcctl record stop              pcctl record frames video.webm -n 8
 pcctl selftest    # 18 end-to-end checks in a temporary full-screen window (takes the mouse for ~10 s)
 ```
 
@@ -44,7 +48,8 @@ screenshot image (a "view"); `region` zooms into an area at native resolution.
 Claude Code ─┐                       ┌─ Mutter RemoteDesktop + ScreenCast (D-Bus) ── screen, mouse, keyboard,
 Codex ───────┼─ pcctl mcp (stdio) ─┐ │                                               clipboard
 shell/script ┴─ pcctl <command> ───┴─┤ pcctld  (systemd user service, Unix socket)
-hooks ───────── pcctl hook ──────────┤
+hooks ───────── pcctl hook ──────────┤   ├─ activity journal (JSON lines) ── pcctl log
+panel ───────── pcctl panel ─────────┤   └─ live state of the agents ────── pcctl agents, the panel
                                      ├─ /proc, hwmon, NVML ── performance sampler, change detection
                                      └─ pcctl@local GNOME Shell extension (D-Bus) ── windows, pointer, layout,
                                                                                     "agent at work" band
@@ -86,6 +91,7 @@ monitor, above everything (full-screen windows included), never taking input.
 pcctl record start                    record the primary monitor until `pcctl record stop` (or the time limit)
 pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds, return when the file is ready
 pcctl record start -o demo.webm --max-side 1280 --fps 15
+pcctl record start -o demo.mp4        MP4 (H.264): plays everywhere, the one to share     (or --mp4)
 pcctl record stop | status            end it (prints file, duration, size) | what is running, where files go
 pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files
 ```
@@ -97,54 +103,108 @@ other tools, `action=stop` ends it and returns the file. An agent cannot play a 
 - `pcctl/recorder.py`: each recording has its own Mutter ScreenCast stream, independent of the
   screenshot/input session, encoded with what the stock GNOME desktop ships (VP8 in WebM, the format of
   GNOME's own recorder; no ffmpeg, no extra packages). The pointer is in the picture, sound is not recorded.
+- **MP4**: a `.mp4` name, `--mp4` / `format=mp4`, or `"record_format": "mp4"` as the default. H.264 is encoded
+  by the graphics card when it can (NVIDIA `nvh264enc`: next to no CPU), by OpenH264 otherwise
+  (`record_h264_encoder`: `auto`, `nvenc`, `openh264`); quality is `record_h264_qp` (23; lower = sharper and
+  bigger). The index of the file is kept up to date every second while recording, so an MP4 cut short by a
+  crash still plays. Nothing to install: both encoders come with the GStreamer plugins of the desktop.
 - Frames are produced when the screen changes (at most `record_fps`, at least one per second): a still desktop
   takes a few tens of kB per second and hardly any CPU, a monitor full of moving video about 1 MB per second
   and half a core.
-- Files go to `<Videos>/pcctl/screen-<date>-<time>-m<monitor>.webm` unless a path is given; an existing file is
+- Files go to `<Videos>/pcctl/screen-<date>-<time>-m<monitor>.webm` (or `.mp4`) unless a path is given; an existing file is
   never overwritten. One recording per monitor at a time.
 - A recording ends when asked, after `seconds`, after `record_max_s` (default 1800) if nobody stops it, when
   less than 300 MB are left on the disk, or when the daemon stops. The file is finalised (duration, seek
   index) in every case.
 - While an agent's recording runs the band stays on, also after the agent's turn has ended, and GNOME shows
   its orange screen-sharing indicator. Start and stop are in the activity journal with file, duration and size.
-- Settings: `record_dir`, `record_fps` (30), `record_max_s` (1800), `record_max_side` (0 = native),
-  `record_quantizer` (30; lower = sharper and bigger, GNOME uses 17).
+- Settings: `record_dir`, `record_format` (`webm`), `record_fps` (30), `record_max_s` (1800), `record_max_side`
+  (0 = native), `record_quantizer` (WebM: 30; lower = sharper and bigger, GNOME uses 17), `record_h264_qp` (MP4).
 
 ## Activity journal
 
-The daemon is the only door to the screen, the pointer, the keyboard, the clipboard and the windows, so it is
-where everything is recorded, whoever asks: the MCP server of Claude Code or Codex, the `pcctl` command, a
-script talking to the socket. One JSON line per operation goes to `~/.local/state/pcctl/activity.jsonl`
-(mode 600; rotated at `journal_max_mb`, `journal_keep` old files kept):
+Two sources, one file. The daemon is the only door to the screen, the pointer, the keyboard, the clipboard and
+the windows, so it records every use of them, whoever asks: the MCP server of Claude Code or Codex, the `pcctl`
+command, a script talking to the socket. Everything else an agent does goes through its own tools, and the
+agent's hooks report it (`pcctl/activity.py`): the command it ran, the file it changed, the prompt it got.
+One JSON line per operation goes to `~/.local/state/pcctl/activity.jsonl` (mode 600; rotated at
+`journal_max_mb`, `journal_keep` old files kept):
 
 ```
 pcctl log                          the latest 40 operations
 pcctl log -f                       follow live
-pcctl log -a --since today         what was done to the desktop today (no screenshots / lists / clipboard reads)
-pcctl log --summary --since 7d     one block per agent session: when, how many operations, in which applications
+pcctl log -a --since today         what changed something today (no screenshots, lists, reads, searches, prompts)
+pcctl log -k shell,file --since 2h commands run and files changed (kinds: desktop, shell, file, look, agent, other)
+pcctl log --summary --since 7d     one block per agent session: when, how much, which files, which applications
 pcctl log --agent codex -e         Codex operations that failed        (also --op, --until, -g TEXT, -n N)
-pcctl log --json --since 1h | jq 'select(.op == "type") | .d.text'
+pcctl log --json --since 1h | jq 'select(.op == "shell") | .d.cmd'
 ```
 
 ```
-21:16:46  claude:131910  click at 150,320  · firefox — Mozilla Firefox
+21:16:40  claude:131910  prompt "fix the failing import test"
+21:16:44  claude:131910  $ python3 -m unittest tests.test_import (exit 1)  ✗ AssertionError: 3 != 4
+21:16:46  claude:131910  edit ~/project/importer.py (+3 −1)
 21:16:51  codex:118388   type "ciao\n"  · org.gnome.Terminal — Terminal
 21:16:53  codex:118388   window close: "New Tab" [Google-chrome]
 21:16:55  manual         click at 99999,99999 on monitor 7  ✗ monitor index 7 out of range (0..1)
+21:17:02  claude:131910  turn finished: "The import test passes now."
 ```
 
-- **What**: screenshots (monitor, region, size), screen recordings (start, stop, file), every input step (click, move, drag, scroll, key, typed text),
-  clipboard reads (kind and size only) and writes, window actions and lists, session open/close/release.
-  Failed operations are recorded with their error. Telemetry and hooks are not desktop use and are left out.
+- **What, on the desktop**: screenshots (monitor, region, size), screen recordings (start, stop, file), every
+  input step (click, move, drag, scroll, key, typed text), clipboard reads (kind and size only) and writes,
+  window actions and lists, session open/close/release. Failed operations are recorded with their error.
+- **What, everywhere else** (from the hooks): shell commands (with exit code and error when they fail, and
+  how long they took), file changes (path, lines added and removed; every file of a Codex patch), files read,
+  searches, web fetches and searches, subagents, any other tool by name; and what happens to the agent:
+  the prompts it receives, the end of each turn with its last message, session start and end, the moments it
+  stops to wait for you (a permission request). What looks like a credential in a command or a prompt
+  (tokens, `password=...`, `Authorization:` headers, passwords in URLs) is blanked before it is written.
+- **Limits**: a hook reports a tool call, not its effects: a file changed by a shell command (`sed -i`,
+  a build) appears as that command, not as a file change. Codex does not say whether a command failed, and
+  runs a hook only after you approved it once (`/hooks` in Codex; `pcctl doctor` lists the ones still
+  waiting): until then its calls are recorded when they end, not shown while they run. An agent started
+  with hooks disabled, or one pcctl does not know, leaves only its desktop use.
 - **Who**: `agent` and `key` (`claude:<pid of the agent process>`; one key = one agent session), its working
   directory (`cwd`), the client name and the peer `pid` as the kernel reports it. A client that does not say
   who it is gets identified by the daemon from its process tree; `manual` = no agent behind the command.
 - **Where**: `focus` is the focused window, taken before keyboard input (where the keys went) and after
   pointer input (what the click focused). It needs the shell extension.
 - Coordinates are real pixels of the monitor, not of the downscaled image the agent saw.
-- Typed and clipboard text is stored (first 500 characters): set `"journal_text": false` to keep only its
-  length, `"journal": false` to switch the journal off.
+- Typed and clipboard text, commands and prompts are stored (first 500 characters): set `"journal_text": false`
+  to keep only their length, `"journal_tools": false` to record desktop use only, `"journal": false` to switch
+  the journal off.
 - It is a record, not a lock: it lives in your home, so a process running as you could edit or delete it.
+
+## Agents and the panel
+
+The daemon keeps the live state of every agent (`pcctl/agents.py`), built from the same events that feed the
+journal plus the tool calls that are starting, and checked against the running processes: an agent is listed
+as soon as its process exists, even before it reports anything, and disappears two minutes after it exits.
+
+```
+$ pcctl agents            (-w refreshes every second, --json for scripts)
+claude:16511   WAITING FOR YOU for 1 min  ~/project
+    Claude needs your permission to use Bash
+    task  fix the tests that fail after the catalogue migration
+    12 commands, 4 file changes, 1 failed
+codex:22119    working for 3 min  ~/project · gpt-6.2-sol · started by claude:16511 · using the screen
+    now   $ npm test -- --watch  (42 s)
+    7 commands, 30 desktop actions
+```
+
+- **States**: `working` (a turn is in progress: from a prompt, or any tool call, to the end of the turn),
+  `waiting` (the agent stopped to ask you something: it will not go on by itself), `idle` (turn finished),
+  `no news yet` (the process is there but has not reported since the daemon started).
+- **Now / last**: the tool call in progress, with its age (needs the `PreToolUse` hook), else the last one.
+- **Started by**: an agent launched by another one (Codex run by Claude Code) names its parent.
+
+`pcctl panel` (or "Agenti" in the applications menu) is the same in a window, `pcctl/panel.py`, GTK 4 /
+libadwaita, read-only: the hardware load on top, one card per agent on the left (the one waiting for you
+stands out), the live activity stream on the right with filters (desktop, commands, files, errors, one
+agent, free text) and the details of the selected operation. While it is open (also in the background) it
+sends a desktop notification when an agent stops to wait for you, withdrawn when the agent goes on, and when
+a turn longer than a minute ends; the window menu switches them off. `pcctl panel --demo` shows it with
+made-up data.
 
 ## Persistence
 
@@ -154,8 +214,9 @@ pcctl log --json --since 1h | jq 'select(.op == "type") | .d.text'
 |---|---|
 | command | `~/.local/bin/pcctl` → this checkout |
 | daemon, config watcher, timer | `~/.config/systemd/user/pcctl*.{service,path,timer}` |
-| Claude Code | `mcpServers.pc` in `~/.claude.json`; `mcp__pc` allowed + 4 hooks in `~/.claude/settings.json`; note in `~/.claude/CLAUDE.md` |
-| Codex | `[mcp_servers.pc]` block in `~/.codex/config.toml`; `~/.codex/hooks.json`; note in `~/.codex/AGENTS.md` |
+| Claude Code | `mcpServers.pc` in `~/.claude.json`; `mcp__pc` allowed + 8 hooks in `~/.claude/settings.json` (session start/end, prompt, before and after each tool call, failed tool call, notification, stop); note in `~/.claude/CLAUDE.md` |
+| Codex | `[mcp_servers.pc]` block in `~/.codex/config.toml`; 6 hooks in `~/.codex/hooks.json` (approve them once with `/hooks`); note in `~/.codex/AGENTS.md` |
+| panel launcher | `~/.local/share/applications/local.pcctl.Panel.desktop` |
 | GNOME extension | `~/.local/share/gnome-shell/extensions/pcctl@local` (symlink), enabled |
 
 `pcctl-ensure.path` re-runs it whenever one of the agents' config files is created or rewritten, and
@@ -186,6 +247,7 @@ Restart with `systemctl --user restart pcctld`.
 ```
 systemctl --user disable --now pcctld.service pcctl-ensure.path pcctl-ensure.timer
 rm ~/.config/systemd/user/pcctl* ~/.local/bin/pcctl ~/.local/share/gnome-shell/extensions/pcctl@local
+rm ~/.local/share/applications/local.pcctl.Panel.desktop
 claude mcp remove pc -s user ; codex mcp remove pc
 ```
 then delete the `pcctl` hooks/permission from `~/.claude/settings.json`, `~/.codex/hooks.json`, and the marked
@@ -196,8 +258,10 @@ blocks from `CLAUDE.md` / `AGENTS.md`.
 ```
 python3 -m unittest tests.test_perf                      # performance sampler (17 tests)
 python3 -m unittest tests.test_overlay                   # band state machine, agent detection (18 tests)
-python3 -m unittest tests.test_journal                   # activity journal: writing, rotation, filters (20 tests)
-python3 -m unittest tests.test_recorder                  # screen recorder: files, limits, bookkeeping (12 tests)
+python3 -m unittest tests.test_journal                   # activity journal: writing, rotation, filters
+python3 -m unittest tests.test_activity                  # what hooks report, redaction, live state of the agents
+python3 -m unittest tests.test_recorder                  # screen recorder: files, formats, limits, bookkeeping
+python3 -m unittest tests.test_panel                     # panel logic that needs no display
 python3 tests/isolated_ensure_test.py "$(mktemp -d)"     # registration logic against a throw-away HOME
 pcctl selftest                                           # live end-to-end checks
 ```

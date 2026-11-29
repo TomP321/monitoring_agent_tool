@@ -118,6 +118,58 @@ class Writing(unittest.TestCase):
         self.assertEqual(seen, [float(i) for i in range(1, 201)])
 
 
+class Tailing(unittest.TestCase):
+    """The non-blocking reader used by the panel."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "activity.jsonl")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_only_what_is_appended_after_it_started(self):
+        j = journal.Journal({}, path=self.path)
+        j.write(entry(1.0))
+        tail = journal.Tailer(self.path)
+        self.assertEqual(tail.poll(), [])
+        j.write(entry(2.0, op="shell", d={"cmd": "ls"}))
+        j.write(entry(3.0, op="key"))
+        self.assertEqual([e["t"] for e in tail.poll()], [2.0, 3.0])
+        self.assertEqual(tail.poll(), [])
+        tail.close()
+
+    def test_half_written_lines_wait_for_their_end(self):
+        tail = journal.Tailer(self.path)                    # the file does not exist yet
+        self.assertEqual(tail.poll(), [])
+        line = json.dumps(entry(5.0))
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(line[:20])
+            f.flush()
+            self.assertEqual(tail.poll(), [])
+            f.write(line[20:] + "\nnot json\n")
+        self.assertEqual([e["t"] for e in tail.poll()], [5.0])
+        tail.close()
+
+    def test_rotation_loses_nothing(self):
+        j = journal.Journal({"journal_max_mb": 0.01, "journal_keep": 2}, path=self.path)
+        tail = journal.Tailer(self.path)
+        seen = []
+        for i in range(400):                                # about 30 kB through a 10 kB journal
+            j.write(entry(float(i), d={"text": "x" * 40}))
+            if i % 7 == 0:
+                seen += [e["t"] for e in tail.poll()]
+        seen += [e["t"] for e in tail.poll()]
+        tail.close()
+        self.assertEqual(seen, [float(i) for i in range(400)])
+
+    def test_from_start(self):
+        journal.Journal({}, path=self.path).write(entry(1.0))
+        tail = journal.Tailer(self.path, from_start=True)
+        self.assertEqual([e["t"] for e in tail.poll()], [1.0])
+        tail.close()
+
+
 class Requests(unittest.TestCase):
     def test_screenshot(self):
         res = {"monitor": 1, "region": [0, 0, 1920, 1080], "monitor_size": [1920, 1080], "width": 1568,
@@ -218,6 +270,38 @@ class Filters(unittest.TestCase):
         self.assertEqual(pick(grep="FIREFOX"), [2])
         self.assertEqual(pick(grep="hello"), [3])
         self.assertEqual(pick(since=3, until=5), [3, 4, 5])
+
+
+class Kinds(unittest.TestCase):
+    def test_filter_by_kind_and_acts(self):
+        ops = ["prompt", "shell", "edit", "read", "screenshot", "click", "tool", "turn_end", "window", "search"]
+        entries = [entry(float(i), op=op) for i, op in enumerate(ops)]
+
+        def kept(**kw):
+            return [e["op"] for e in entries if journal.make_filter(**kw)(e)]
+
+        self.assertEqual(kept(kinds="shell,file"), ["shell", "edit"])
+        self.assertEqual(kept(kinds=["desktop"]), ["click", "window"])
+        self.assertEqual(kept(kinds="look"), ["read", "screenshot", "search"])
+        self.assertEqual(kept(kinds="agent"), ["prompt", "turn_end"])
+        self.assertEqual(kept(acts=True), ["shell", "edit", "click", "tool", "window"])
+        self.assertEqual(kept(ops="shell", grep="LS"), [])
+
+    def test_summary_counts_work_not_prompts(self):
+        entries = [entry(0.0, op="prompt", d={"text": "go"}, cwd="/home/me/p"),
+                   entry(1.0, op="shell", d={"cmd": "make"}, err="exit code 2"),
+                   entry(2.0, op="edit", d={"path": "/home/me/p/a.py", "add": 1}),
+                   entry(3.0, op="edit", d={"path": "/home/me/p/a.py", "add": 2}),
+                   entry(4.0, op="edit", d={"path": "/home/me/p/b.py"}),
+                   entry(5.0, op="click", focus={"app": "firefox", "title": "x"}),
+                   entry(6.0, op="turn_end")]
+        run, = journal.sessions(entries)
+        self.assertEqual((run["total"], run["prompts"], run["errors"], run["end"]), (5, 1, 1, 6.0))
+        self.assertEqual(dict(run["files"]), {"/home/me/p/a.py": 2, "/home/me/p/b.py": 1})
+        text = journal.format_summary(entries)
+        self.assertIn("5 operations (1 acting on the desktop), 1 prompt(s): 3 edit, 1 shell, 1 click", text)
+        self.assertIn("changed 2 file(s): /home/me/p/a.py, /home/me/p/b.py", text)
+        self.assertIn("acted in: firefox (1)", text)
 
 
 class Rendering(unittest.TestCase):

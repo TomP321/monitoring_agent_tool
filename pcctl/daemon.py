@@ -21,7 +21,7 @@ import types
 import gi
 from gi.repository import Gio, GLib
 
-from . import __version__, agent as agent_mod, config, journal
+from . import __version__, activity, agent as agent_mod, agents as agents_mod, config, journal
 from .desktop import Desktop, DesktopError
 from .keys import KeyError_
 from .overlay import KINDS as OVERLAY_KINDS, Overlay
@@ -203,6 +203,12 @@ class Daemon:
             except Exception as e:
                 log(f"performance sampler failed to start: {e!r}")
         self.journal = journal.Journal(self.cfg, warn=log)
+        self.tracker = agents_mod.Tracker()
+        try:                                 # what the agents were doing before this daemon started
+            recent = time.time() - 6 * 3600
+            self.tracker.seed(journal.collect(lambda e: e["t"] >= recent, limit=4000, since=recent))
+        except Exception:
+            log(traceback.format_exc())
         self.recorder = Recorder(self.desktop, self.cfg, log, on_finish=self._recording_finished)
         self.ctx = threading.local()         # who is behind the request this thread is serving
         self.req_n = itertools.count(1)
@@ -245,7 +251,15 @@ class Daemon:
             if error is not None:
                 e["err"] = str(error)[:500]
                 ctx.failed = True
-            self.journal.write(e)
+            self._write(e)
+        except Exception:
+            log(traceback.format_exc())
+
+    def _write(self, entry):
+        """One more line in the journal, and the agents' live state follows."""
+        self.journal.write(entry)
+        try:
+            self.tracker.apply(entry)
         except Exception:
             log(traceback.format_exc())
 
@@ -427,7 +441,34 @@ class Daemon:
                 "idle_close_s": self.cfg["idle_close_s"], "overlay": self.overlay.status(),
                 "recording": self.recorder.status()["active"],
                 "journal": {"enabled": self.journal.enabled, "text": self.journal.text,
+                            "tools": bool(self.cfg.get("journal_tools", True)),
                             "path": self.journal.path, "failing": self.journal.failing}}
+
+    def rpc_agents(self):
+        """Live state of every agent on this PC (see agents.py)."""
+        return self.tracker.snapshot(desktop=self.overlay.using())
+
+    def rpc_hook(self, event, client=None, session=None, cwd=None, model=None, call=None, ops=None):
+        """An agent's hook reporting what the agent does outside pcctl (see hook.py, activity.py): the
+        operations go to the journal and the live state, the answer carries the performance note, if any."""
+        who = getattr(self.ctx, "agent", None)
+        if who and not who.get("key"):
+            who = None
+        ops = [o for o in ops if isinstance(o, dict) and o.get("op")][:50] if isinstance(ops, list) else []
+        if event == "pre-tool":
+            for o in ops[:1]:
+                self.tracker.begin(who, o["op"], journal.describe(o), session=session, cwd=cwd, call=call)
+            self.tracker.about(who, model=model)
+            return {}
+        if event in ("post-tool", "tool-failed"):
+            self.tracker.finish(who, call)
+        if who and self.cfg.get("journal_tools", True):
+            for o in ops:
+                self._write(activity.make_entry(o, who, client=client, session=session, cwd=cwd, model=model))
+            self.tracker.about(who, model=model)
+        if event in ("session-start", "prompt", "post-tool") and client:
+            return self.perf_changes(client, force=event == "session-start")
+        return {}
 
     def rpc_monitors(self):
         return self.desktop.monitors()
@@ -496,13 +537,13 @@ class Daemon:
 
     # ------------------------------------------------------------------ RPC: screen recording
     def rpc_record(self, action="status", monitor=None, fps=None, seconds=None, max_side=None, path=None,
-                   id=None, frames=0, client=None):
-        """Record a monitor to a WebM file: start | stop | status, and `frames` for stills out of a recording."""
+                   id=None, frames=0, client=None, format=None):
+        """Record a monitor to a video file: start | stop | status, and `frames` for stills out of a recording."""
         r = self.recorder
         who = getattr(self.ctx, "agent", None)
         who = {"kind": str(who.get("kind") or "other")[:32], "key": str(who.get("key") or "")[:64]} if who else None
         if action == "start":
-            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client)
+            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client, format=format)
             if who:                    # the band stays on for as long as the screen is being recorded
                 self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10)
             return info

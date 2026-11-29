@@ -91,7 +91,9 @@ TOOLS = [
      }),
      "annotations": {"title": "Screenshot", "readOnlyHint": True}},
     {"name": "record",
-     "description": "Record a monitor to a video file (WebM). action=start begins and returns at once: keep "
+     "description": "Record a monitor to a video file (WebM, or MP4/H.264 with format=mp4 or a .mp4 path: "
+                    "the one to pick when the video is for the user to share). action=start begins and returns "
+                    "at once: keep "
                     "working with the other tools, then action=stop ends it and returns the file path, duration "
                     "and size (it also stops by itself after `seconds`, or after the configured limit). You "
                     "cannot play a video: pass `frames` to stop, or use action=frames later, to receive that "
@@ -106,8 +108,12 @@ TOOLS = [
          "max_side": {"type": "integer", "description": "start: longest side of the video in pixels (default: "
                                                         "the monitor's resolution). frames: longest side of "
                                                         "the stills (default 1024)."},
-         "path": {"type": "string", "description": "start: file to write (default: a new file in the user's "
-                                                   "Videos/pcctl folder). frames: video file to read."},
+         "path": {"type": "string", "description": "start: file to write, .webm or .mp4 (default: a new file "
+                                                   "in the user's Videos/pcctl folder). frames: video file to "
+                                                   "read."},
+         "format": {"type": "string", "enum": ["webm", "mp4"],
+                    "description": "start: container when `path` does not say (default: the user's setting, "
+                                   "normally webm)."},
          "id": {"type": "string", "description": "stop / frames: recording id (default: the running or latest "
                                                  "one)."},
          "frames": {"type": "integer", "description": "stop / frames: number of stills to return (frames: "
@@ -580,11 +586,12 @@ class Server:
         action = a.get("action")
         if action == "start":
             r = self.daemon.call("record", action="start", **{k: a[k] for k in ("monitor", "seconds", "fps",
-                                                                               "max_side", "path")
+                                                                               "max_side", "path", "format")
                                                               if a.get(k) is not None})
             return [{"type": "text", "text":
                      f"Recording {r['id']} started: monitor {r['monitor']} ({r['connector']}) as "
-                     f"{r['width']}x{r['height']} at up to {r['fps']} fps -> {r['path']}\nIt is running in the "
+                     f"{r['width']}x{r['height']} at up to {r['fps']} fps, {r.get('codec') or 'video'} -> "
+                     f"{r['path']}\nIt is running in the "
                      f"background and stops by itself after {r['limit_s']:g} s; call record with action=stop "
                      "when you are done (add frames=N to see stills of it)."}]
         if action == "stop":

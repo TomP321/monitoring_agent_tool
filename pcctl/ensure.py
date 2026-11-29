@@ -60,10 +60,15 @@ the clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayl
 - The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).
 - Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.
 - If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.
+- Other agents may be working on this PC at the same time: `pcctl agents` shows who is running and on what,
+  `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.
 {MD_END}"""
 
-HOOKS = {"SessionStart": ("session-start", 8), "UserPromptSubmit": ("prompt", 4), "PostToolUse": ("post-tool", 4),
-         "Stop": ("stop", 4)}
+HOOKS = {"SessionStart": ("session-start", 8), "UserPromptSubmit": ("prompt", 4), "PreToolUse": ("pre-tool", 4),
+         "PostToolUse": ("post-tool", 4), "Stop": ("stop", 4), "SessionEnd": ("session-end", 3)}
+# Events only Claude Code has: a tool call that failed, and "the agent is waiting for you".
+CLAUDE_EVENTS = dict(HOOKS, PostToolUseFailure=("tool-failed", 4), Notification=("notify", 4))
+CODEX_EVENTS = HOOKS
 
 
 class Report:
@@ -139,13 +144,14 @@ def _hook_cmd(arg):
     return f"{BIN} hook {arg}"
 
 
-def _merge_hooks(doc):
+def _merge_hooks(doc, wanted=None):
     """Insert/refresh our hooks inside a Claude/Codex style hooks mapping. Returns True if changed."""
+    wanted = HOOKS if wanted is None else wanted
     hooks = doc.get("hooks")
     if not isinstance(hooks, dict):
         hooks = {}
     changed = False
-    for event, (arg, timeout) in HOOKS.items():
+    for event, (arg, timeout) in wanted.items():
         want = {"type": "command", "command": _hook_cmd(arg), "timeout": timeout}
         groups = hooks.get(event)
         if not isinstance(groups, list):
@@ -400,8 +406,8 @@ def ensure_claude(rep):
             perms["allow"] = allow
             st["permissions"] = perms
             changed.append("permission to use the pc tools without prompts")
-        if _merge_hooks(st):
-            changed.append("hooks (session start, prompt, post-tool, stop)")
+        if _merge_hooks(st, CLAUDE_EVENTS):
+            changed.append("hooks (session start/end, prompt, tool calls, notifications, stop)")
         if changed:
             rep.change("Claude Code: " + " and ".join(changed))
             if not rep.check:
@@ -483,14 +489,50 @@ def ensure_codex(rep):
         rep.problem(f"Codex: {CODEX_HOOKS} is not valid JSON ({e}); left untouched")
         doc = None
     if doc is not None:
-        if _merge_hooks(doc):
-            rep.change("Codex: hooks.json (performance notes, end-of-turn signal for the band; Codex asks "
-                       "you to trust them once via /hooks)")
+        if _merge_hooks(doc, CODEX_EVENTS):
+            rep.change("Codex: hooks.json (performance notes, activity journal, end-of-turn signal for the "
+                       "band; Codex asks you to trust new hooks once via /hooks)")
             if not rep.check:
                 _write(CODEX_HOOKS, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         else:
             rep.ok("Codex: hooks.json")
+        # Codex runs a hook only after the user has approved it: say which ones are still waiting.
+        waiting = [event for event in CODEX_EVENTS
+                   if f'{CODEX_HOOKS}:{re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()}:' not in text]
+        if waiting and len(waiting) < len(CODEX_EVENTS):
+            rep.note(f"Codex: the hooks {', '.join(waiting)} wait for your approval (open Codex, type /hooks); "
+                     "until then Codex activity is recorded when a tool call ends, not while it runs")
+        elif waiting:
+            rep.note("Codex: the pcctl hooks wait for your approval (open Codex, type /hooks)")
     _ensure_note(CODEX_MD, rep, "Codex")
+
+
+# ---------------------------------------------------------------------------- launcher
+LAUNCHER = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
+                        "applications", "local.pcctl.Panel.desktop")
+LAUNCHER_TEXT = f"""[Desktop Entry]
+Type=Application
+Name=Agenti
+GenericName=AI agents monitor
+Comment=Follow the AI agents working on this PC: what they run, change and do on the desktop
+Comment[it]=Segui gli agenti AI al lavoro su questo PC: comandi, modifiche ai file, uso del desktop
+Exec={BIN} panel
+Icon={os.path.join(config.ROOT, "data", "pcctl-panel.svg")}
+Terminal=false
+Categories=System;Monitor;
+Keywords=agent;agenti;claude;codex;pcctl;monitor;
+StartupWMClass=local.pcctl.Panel
+StartupNotify=true
+"""
+
+
+def ensure_launcher(rep):
+    if _read(LAUNCHER) == LAUNCHER_TEXT:
+        rep.ok("panel: launcher \"Agenti\" in the applications menu")
+        return
+    rep.change(f"panel: launcher written to {LAUNCHER}")
+    if not rep.check:
+        _write(LAUNCHER, LAUNCHER_TEXT, 0o644)
 
 
 # ---------------------------------------------------------------------------- entry points
@@ -527,7 +569,7 @@ def run(quiet=False, check=False):
         return rep
     if not check:
         _backup_originals()
-    for step in (ensure_link, ensure_systemd, ensure_claude, ensure_codex, ensure_extension):
+    for step in (ensure_link, ensure_systemd, ensure_claude, ensure_codex, ensure_extension, ensure_launcher):
         try:
             step(rep)
         except Exception as e:  # one broken step must not prevent the others
@@ -596,7 +638,15 @@ def doctor():
             rep.problems.append("journal")
         elif jr.get("enabled"):
             print(f"[ok] activity journal: {jr.get('path')} (read it with `pcctl log`"
-                  f"{'' if jr.get('text') else '; typed text is not recorded'})")
+                  f"{'' if jr.get('text') else '; typed text, commands and prompts are not recorded'}"
+                  f"{'' if jr.get('tools', True) else '; desktop use only'})")
+            try:
+                found = c.call("agents")["agents"]
+                print(f"[ok] agents: {len(found)} running" + (f" ({', '.join(a['key'] for a in found[:6])})"
+                                                              if found else "") + "; see `pcctl agents`, `pcctl panel`")
+            except Exception as e:
+                print(f"[PROBLEM] agents: {e} (restart the daemon: systemctl --user restart pcctld)")
+                rep.problems.append("agents")
         else:
             print("[note] activity journal: switched off in the configuration (journal: false)")
         if st.get("config_error"):

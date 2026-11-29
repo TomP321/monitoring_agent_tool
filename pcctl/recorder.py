@@ -1,8 +1,9 @@
-"""Screen recording: a monitor to a WebM (VP8) file, plus still frames out of a recording.
+"""Screen recording: a monitor to a WebM (VP8) or MP4 (H.264) file, plus still frames out of a recording.
 
 Each recording has its own Mutter ScreenCast session, independent from the screenshot/input session (which
-closes when idle), and the pipeline GNOME's own screen recorder uses: PipeWire -> vp8enc -> webmmux, all part
-of the stock desktop. Frames arrive only when the screen changes (at most `fps` per second, at least one per
+closes when idle). WebM uses the pipeline of GNOME's own screen recorder (PipeWire -> vp8enc -> webmmux, all
+part of the stock desktop); MP4 uses the graphics card's H.264 encoder when there is one (NVIDIA: nvh264enc)
+and OpenH264 otherwise. Frames arrive only when the screen changes (at most `fps` per second, at least one per
 second), so a still screen costs almost nothing. A recording ends when asked, at its time limit, when the disk
 is nearly full or when the compositor takes the stream away; in every case the file is finalised properly.
 """
@@ -21,6 +22,39 @@ from gi.repository import GdkPixbuf, Gio, GLib, Gst  # noqa: E402
 from .desktop import SC, SC_PATH, DesktopError  # noqa: E402
 
 MIN_FREE_BYTES = 300_000_000         # stop (or refuse to start) below this much free space
+FORMATS = {"webm": (".webm", ".mkv"), "mp4": (".mp4", ".m4v", ".mov")}     # format -> file extensions
+H264_ENCODERS = ("nvenc", "openh264")                                       # in order of preference
+
+
+def format_of(path):
+    """Container format implied by a file name, or None."""
+    low = str(path or "").lower()
+    return next((fmt for fmt, exts in FORMATS.items() if low.endswith(exts)), None)
+
+
+def encoder_chains(fmt, fps, threads, quantizer, h264_qp, limit_s, prefer="auto", available=None):
+    """Candidate GStreamer chains (encoder ... muxer) for a format, best first: [(codec label, chain)].
+    The encoder element is named `enc`. `available` tells whether an element exists (injectable for tests)."""
+    if available is None:
+        available = lambda name: Gst.ElementFactory.find(name) is not None      # noqa: E731
+    if fmt == "webm":
+        return [("vp8", f"vp8enc name=enc cpu-used=16 max-quantizer={quantizer} deadline=1 threads={threads} "
+                        f"static-threshold=1000 buffer-size=20000 keyframe-max-dist={fps * 4} ! queue ! webmmux")]
+    # The index of an MP4 file is written when the recording ends: reserving room for it at the start and
+    # refreshing it every second keeps the file playable even if the daemon is killed half way through.
+    mux = (f"h264parse ! queue ! mp4mux reserved-max-duration={int((limit_s + 30) * 1e9)} "
+           f"reserved-moov-update-period=1000000000 reserved-bytes-per-sec={max(550, fps * 40)}")
+    chains = {
+        "nvenc": ("nvh264enc", f"video/x-raw,format=NV12 ! nvh264enc name=enc preset=p4 tune=high-quality "
+                               f"rc-mode=constqp qp-const={h264_qp} gop-size={fps * 4} bframes=0 ! {mux}"),
+        "openh264": ("openh264enc", f"video/x-raw,format=I420 ! openh264enc name=enc usage-type=screen "
+                                    f"rate-control=off qp-min={h264_qp} qp-max={h264_qp} complexity=low "
+                                    f"multi-thread={threads} gop-size={fps * 4} ! {mux}")}
+    order = [prefer] if prefer in chains else list(H264_ENCODERS)
+    out = [(f"h264 ({name})", chains[name][1]) for name in order if available(chains[name][0])]
+    if not out:
+        raise DesktopError("no H.264 encoder is available here (nvh264enc, openh264enc): record to .webm instead")
+    return out
 MAX_ACTIVE = 4
 FINISHED_KEPT = 30
 
@@ -30,6 +64,7 @@ class Recording:
         self.id, self.monitor, self.path, self.fps, self.limit_s = rid, monitor, path, fps, limit_s
         self.size = size                      # (width, height) of the video
         self.who, self.client = who, client   # agent {"kind", "key"} (or None) and client name that started it
+        self.format, self.codec = format_of(path) or "webm", None
         self.started = time.time()
         self.t0 = time.monotonic()
         self.first_frame_t = self.last_frame_t = None
@@ -49,7 +84,8 @@ class Recording:
         except OSError:
             size = 0
         out = {"id": self.id, "active": self.ended is None, "monitor": self.monitor.index,
-               "connector": self.monitor.connector, "path": self.path, "fps": self.fps,
+               "connector": self.monitor.connector, "path": self.path, "format": self.format,
+               "codec": self.codec, "fps": self.fps,
                "width": self.size[0], "height": self.size[1], "started": round(self.started, 3),
                "seconds": round(end - self.t0, 2), "limit_s": self.limit_s, "frames": self.frames, "bytes": size}
         if self.reason:
@@ -78,11 +114,12 @@ class Recorder:
         videos = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS)
         return os.path.join(videos or os.path.join(os.path.expanduser("~"), "Videos"), "pcctl")
 
-    def _path(self, path, monitor):
+    def _path(self, path, monitor, fmt="webm"):
+        ext = FORMATS[fmt][0]
         if path:
             path = os.path.abspath(os.path.expanduser(str(path)))
-            if not path.lower().endswith((".webm", ".mkv")):
-                path += ".webm"
+            if format_of(path) is None:
+                path += ext
             if os.path.exists(path):
                 raise DesktopError(f"{path} already exists; choose another name")
             if not os.path.isdir(os.path.dirname(path)):
@@ -91,14 +128,15 @@ class Recorder:
         folder = self.directory()
         os.makedirs(folder, exist_ok=True)
         base = os.path.join(folder, f"screen-{time.strftime('%Y%m%d-%H%M%S')}-m{monitor.index}")
-        path, i = base + ".webm", 1
+        path, i = base + ext, 1
         while os.path.exists(path):
             i += 1
-            path = f"{base}-{i}.webm"
+            path = f"{base}-{i}{ext}"
         return path
 
     # ------------------------------------------------------------------ start
-    def start(self, monitor=None, fps=None, seconds=None, max_side=None, path=None, who=None, client=None):
+    def start(self, monitor=None, fps=None, seconds=None, max_side=None, path=None, who=None, client=None,
+              format=None):
         d = self.desktop
         mons = d.sess["mons"] if d.sess is not None else d.read_layout()
         m = d.pick(mons, monitor)
@@ -109,8 +147,13 @@ class Recorder:
                 limit = min(limit, float(seconds))
             max_side = int(max_side) if max_side else int(self.cfg.get("record_max_side") or 0)
             rec_q = max(4, min(int(self.cfg.get("record_quantizer") or 30), 63))
+            h264_qp = max(10, min(int(self.cfg.get("record_h264_qp") or 23), 45))
         except (TypeError, ValueError):
             raise DesktopError("fps, seconds and max_side must be numbers") from None
+        # The file name decides the format; without one, the request, then the configuration.
+        fmt = format_of(path) or str(format or self.cfg.get("record_format") or "webm").lower()
+        if fmt not in FORMATS:
+            raise DesktopError(f"format must be one of {', '.join(FORMATS)}")
         fps = max(1, min(fps, 60))
         if limit <= 0:
             raise DesktopError("seconds must be positive")
@@ -119,7 +162,7 @@ class Recorder:
                 raise DesktopError(f"monitor {m.index} is already being recorded (see `record status`)")
             if len(self.active) >= MAX_ACTIVE:
                 raise DesktopError("too many recordings are running")
-            path = self._path(path, m)
+            path = self._path(path, m, fmt)
             free = shutil.disk_usage(os.path.dirname(path)).free
             if free < MIN_FREE_BYTES:
                 raise DesktopError(f"only {free // 1_000_000} MB free in {os.path.dirname(path)}: not recording")
@@ -130,10 +173,15 @@ class Recorder:
                 f = max_side / max(w, h)
                 w, h = max(2, round(w * f / 2) * 2), max(2, round(h * f / 2) * 2)
                 scale = f"videoscale ! video/x-raw,width={w},height={h} ! "
+            elif fmt == "mp4" and (w % 2 or h % 2):        # H.264 wants even sides
+                w, h = w - w % 2, h - h % 2
+                scale = f"videoscale ! video/x-raw,width={w},height={h} ! "
             self.n += 1
             rec = Recording(f"r{self.n}", m, path, fps, limit, (w, h), who, client)
             try:
-                self._launch(rec, scale, rec_q)
+                threads = max(1, min(os.cpu_count() or 1, 8))
+                self._launch(rec, scale, encoder_chains(fmt, fps, threads, rec_q, h264_qp, limit,
+                                                        str(self.cfg.get("record_h264_encoder") or "auto")))
             except Exception:
                 self._teardown(rec)
                 try:
@@ -144,10 +192,10 @@ class Recorder:
                 raise
             self.active[rec.id] = rec
         threading.Thread(target=self._watch, args=(rec,), daemon=True, name=f"record-{rec.id}").start()
-        self.log(f"recording {rec.id} started: monitor {m.connector} {w}x{h} at {fps} fps -> {path}")
+        self.log(f"recording {rec.id} started: monitor {m.connector} {w}x{h} at {fps} fps, {rec.codec} -> {path}")
         return rec.info()
 
-    def _launch(self, rec, scale, quantizer):
+    def _launch(self, rec, scale, chains):
         d, m = self.desktop, rec.monitor
         rec.sc = d._call(SC, SC_PATH, SC, "CreateSession", GLib.Variant("(a{sv})", ({},))).unpack()[0]
         stream = d._call(SC, rec.sc, SC + ".Session", "RecordMonitor",
@@ -162,14 +210,29 @@ class Recorder:
             raise DesktopError(f"Mutter did not provide a stream for monitor {m.connector}")
         threads = max(1, min(os.cpu_count() or 1, 8))
         location = rec.path.replace("\\", "\\\\").replace('"', '\\"')
-        rec.pipeline = Gst.parse_launch(
-            f"pipewiresrc path={box[0]} do-timestamp=true keepalive-time=1000 resend-last=true ! "
-            f"video/x-raw,max-framerate={rec.fps}/1 ! "
-            f"videoconvert chroma-mode=none dither=none matrix-mode=output-only n-threads={threads} ! {scale}"
-            "queue max-size-buffers=8 leaky=downstream ! "
-            f"vp8enc name=enc cpu-used=16 max-quantizer={quantizer} deadline=1 threads={threads} static-threshold=1000 "
-            f"buffer-size=20000 keyframe-max-dist={rec.fps * 4} ! queue ! webmmux ! "
-            f'filesink location="{location}"')
+        failure = None
+        for codec, chain in chains:          # e.g. the graphics card's encoder first, a software one if it fails
+            try:
+                self._play(rec, f"pipewiresrc path={box[0]} do-timestamp=true keepalive-time=1000 resend-last=true ! "
+                                f"video/x-raw,max-framerate={rec.fps}/1 ! "
+                                f"videoconvert chroma-mode=none dither=none matrix-mode=output-only "
+                                f"n-threads={threads} ! {scale}queue max-size-buffers=8 leaky=downstream ! "
+                                f'{chain} ! filesink location="{location}"')
+                rec.codec = codec
+                return
+            except (DesktopError, GLib.Error) as e:
+                failure = e
+                self.log(f"recording {rec.id}: {codec} could not be used ({e})")
+                if rec.pipeline is not None:
+                    rec.pipeline.set_state(Gst.State.NULL)
+                    rec.pipeline = None
+                rec.frames, rec.first_frame_t, rec.last_frame_t = 0, None, None
+        if isinstance(failure, DesktopError):
+            raise failure
+        raise DesktopError(f"the recording could not start: {failure}")
+
+    def _play(self, rec, description):
+        rec.pipeline = Gst.parse_launch(description)
 
         def count(_pad, _info):
             now = time.monotonic()

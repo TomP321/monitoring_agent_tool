@@ -79,3 +79,103 @@ def detect(hint=None, fallback=None):
     if kind:
         return {"kind": kind, "key": f"{kind}:{os.getppid()}"}
     return None
+
+
+def _boot_time():
+    try:
+        with open("/proc/stat", encoding="ascii", errors="replace") as f:
+            for line in f:
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _started(pid, boot=None):
+    """Epoch time at which a process started, or None."""
+    boot = _boot_time() if boot is None else boot
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read().decode("utf-8", "replace")
+        ticks = int(stat[stat.rfind(")") + 2:].split()[19])
+        return boot + ticks / os.sysconf("SC_CLK_TCK") if boot is not None else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def scan(known=()):
+    """Agent processes running now: {key: {"kind", "key", "pid", "parent", "cwd", "started"}}.
+
+    A process tree may hold several processes that look like the same agent (a launcher and the real one, or
+    helpers the agent starts under its own name). Hooks name the one nearest to them, so within such a chain
+    the keys in `known` (agents that have already reported something) win; when none is known, the outermost
+    process stands for the chain."""
+    found = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            with open(f"/proc/{pid}/comm", "rb") as f:
+                comm = f.read().decode("utf-8", "replace").strip()
+        except OSError:
+            continue
+        if comm not in ("claude", "codex", "MainThread") and comm not in _RUNTIMES:
+            continue
+        info = _proc(pid)
+        if info is None:
+            continue
+        kind = _classify(info[1], info[2])
+        if kind:
+            found[pid] = (kind, info[0])
+    known, boot, out = set(known), _boot_time(), {}
+
+    def agent_above(pid):
+        """Nearest ancestor of `pid` that is itself an agent process: (pid, kind) or None."""
+        for _ in range(16):
+            info = found.get(pid)
+            ppid = info[1] if info else (_proc(pid) or (0,))[0]
+            if not isinstance(ppid, int) or ppid <= 1:
+                return None
+            if ppid in found:
+                return ppid, found[ppid][0]
+            pid = ppid
+        return None
+
+    above = {pid: agent_above(pid) for pid in found}
+    for pid, (kind, _ppid) in found.items():
+        key = f"{kind}:{pid}"
+        if key not in known:
+            # same-kind relatives: hidden when one of them is known, or when this is not the outermost
+            chain, up = [], above[pid]
+            while up and up[1] == kind:
+                chain.append(up[0])
+                up = above.get(up[0])
+            below = [p for p in found if p != pid and found[p][0] == kind and _in_chain(p, pid, above, kind)]
+            if chain or any(f"{kind}:{p}" in known for p in below):
+                continue
+        parent = above[pid]
+        while parent and parent[1] == kind and f"{kind}:{parent[0]}" not in known:
+            parent = above.get(parent[0])
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = None
+        out[key] = {"kind": kind, "key": key, "pid": pid, "cwd": cwd, "started": _started(pid, boot),
+                    "parent": f"{parent[1]}:{parent[0]}" if parent and f"{parent[1]}:{parent[0]}" != key else None}
+    return out
+
+
+def _in_chain(pid, top, above, kind):
+    """True when `top` is reached from `pid` going up through agent processes of the same kind only."""
+    up = above.get(pid)
+    while up and up[1] == kind:
+        if up[0] == top:
+            return True
+        up = above.get(up[0])
+    return False
