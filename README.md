@@ -93,6 +93,7 @@ pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds, return wh
 pcctl record start -o demo.webm --max-side 1280 --fps 15
 pcctl record start -o demo.mp4        MP4 (H.264): plays everywhere, the one to share     (or --mp4)
 pcctl record stop | status            end it (prints file, duration, size) | what is running, where files go
+pcctl record list                     the recordings on disk: when, by which agent session, how long
 pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files
 ```
 
@@ -201,7 +202,11 @@ codex:22119    working for 3 min  ~/project · gpt-6.2-sol · started by claude:
 `pcctl panel` (or "Agenti" in the applications menu) is the same in a window, `pcctl/panel.py`, GTK 4 /
 libadwaita, read-only: the hardware load on top, one card per agent on the left (the one waiting for you
 stands out), the live activity stream on the right with filters (desktop, commands, files, errors, one
-agent, free text) and the details of the selected operation. While it is open (also in the background) it
+agent, free text) and the details of the selected operation. The second page, "Registrazioni", lists the
+screen recordings that exist (`pcctl/videos.py`: the video files of the recordings folder, joined with what the
+journal knows: which agent session recorded each, when, which monitor, for how long) and plays the selected
+one inside the window, MP4 and WebM alike (GStreamer `playbin` into the GTK 4 paintable sink), with buttons
+to open it in the video player, show it in the file manager or move it to the trash. While it is open (also in the background) it
 sends a desktop notification when an agent stops to wait for you, withdrawn when the agent goes on, and when
 a turn longer than a minute ends; the window menu switches them off. `pcctl panel --demo` shows it with
 made-up data.
@@ -262,6 +267,7 @@ python3 -m unittest tests.test_journal                   # activity journal: wri
 python3 -m unittest tests.test_activity                  # what hooks report, redaction, live state of the agents
 python3 -m unittest tests.test_recorder                  # screen recorder: files, formats, limits, bookkeeping
 python3 -m unittest tests.test_panel                     # panel logic that needs no display
+python3 -m unittest tests.test_videos                    # the list of recordings
 python3 tests/isolated_ensure_test.py "$(mktemp -d)"     # registration logic against a throw-away HOME
 pcctl selftest                                           # live end-to-end checks
 ```

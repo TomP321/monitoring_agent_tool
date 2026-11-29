@@ -159,3 +159,14 @@ welcome and should stay), then try the real daemon. Launch the real window and l
 `pcctl screenshot` (and zoomed regions) in both light and dark style; fix what looks wrong: alignment,
 clipped text, contrast. Do not use the mouse or keyboard outside the panel's own window, and close the
 windows you opened when you are done. Report what you verified and what you could not.
+
+## Recordings page (added after the first version)
+
+The header bar switches the right-hand side between "Attività" and "Registrazioni". The second page lists
+the screen recordings that exist (`pcctl/videos.py`: video files of the recordings folder joined with the
+journal's `record` entries, newest first: when, which agent session, monitor, picture size, codec, duration,
+size; "● in registrazione" for one still being written) and plays the selected one in the window through
+GStreamer `playbin` + `gtk4paintablesink` (GTK's own media backend is not installed here): play/pause,
+seek bar, position / duration, and buttons to open it in the default video player, show it in the file
+manager, move it to the trash (after confirmation; refused while it is being recorded). Selecting an agent
+card and the search field filter this list too. Playback pauses when the page is left.

@@ -46,6 +46,7 @@ examples:
   pcctl record start --mp4 -t 20        the same, in the default folder
   pcctl record stop                     end it: prints the file, its duration and size
   pcctl record status                   what is being recorded, what was recorded lately, where files go
+  pcctl record list                     the recordings on disk: when, by which agent session, how long
   pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files
 
 Files are WebM (VP8) or MP4 (H.264, encoded by the graphics card when it can), by default in <Videos>/pcctl;
@@ -142,9 +143,9 @@ def build_parser():
     s.add_argument("--history", type=int, metavar="SECONDS"), s.add_argument("--events", action="store_true")
     s.add_argument("--top", type=int, default=5)
 
-    s = sub.add_parser("record", help="record a monitor to a video file: start | stop | status | frames",
+    s = sub.add_parser("record", help="record a monitor to a video file: start | stop | status | list | frames",
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=RECORD_EPILOG)
-    s.add_argument("action", choices=["start", "stop", "status", "frames"])
+    s.add_argument("action", choices=["start", "stop", "status", "list", "frames"])
     s.add_argument("target", nargs="?", help="stop: recording id (default: the one running); "
                                              "frames: video file or recording id (default: the latest)")
     s.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default 0)")
@@ -290,6 +291,12 @@ def record(c, args, out):
         out(c.call("record", action="stop", id=args.target))
     elif args.action == "status":
         out(c.call("record", action="status"))
+    elif args.action == "list":
+        from . import journal, videos
+        status = c.call("record", action="status")
+        found = videos.library(status["directory"], videos.notes(journal.collect(keep=videos.is_record)),
+                               [r["path"] for r in status["active"]])
+        print(videos.format_library(found, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")))
     else:
         target = args.target
         is_file = bool(target) and os.path.exists(target)

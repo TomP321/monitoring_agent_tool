@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from . import journal
+from . import config, journal, videos
 from .client import Client, DaemonError, DaemonUnavailable
 
 ROW_LIMIT = 2000
@@ -324,6 +324,58 @@ def _daemon_worker(stop, emit):
         client.close()
 
 
+def video_matches(video, agent=None, search=""):
+    return ((not agent or video.get("who") == agent)
+            and search.casefold() in f"{video.get('who') or ''} {video.get('name') or ''}".casefold())
+
+
+def video_when(video, today=None):
+    """`14:52` for a recording of today, `28 nov 21:32` for an older one."""
+    stamp = _stamp(video.get("t"))
+    if stamp is None:
+        return "—"
+    today = today or datetime.now().date()
+    months = ("gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic")
+    hour = stamp.strftime("%H:%M")
+    return hour if stamp.date() == today else f"{stamp.day} {months[stamp.month - 1]} {hour}"
+
+
+def video_key(video):
+    """What makes a row of the recordings list look different."""
+    return video["path"], video.get("bytes"), video.get("seconds"), video.get("active"), video.get("who")
+
+
+def _videos_worker(stop, emit, wake):
+    """The recordings on disk and what the journal knows about them, refreshed every few seconds (at once
+    when `wake` is set)."""
+    client = Client("panel-videos", autostart=False, timeout=3.0)
+    cfg, known, tail = config.load(), None, None
+    try:
+        while not stop.is_set():
+            try:
+                if known is None:
+                    tail = journal.Tailer()
+                    known = videos.notes(journal.collect(keep=videos.is_record))
+                else:
+                    videos.notes(tail.poll(), known)
+                directory, active = videos.default_directory(cfg), []
+                try:
+                    status = client.call("record", action="status") or {}
+                    directory = status.get("directory") or directory
+                    active = [r.get("path") for r in status.get("active") or []]
+                except (DaemonError, DaemonUnavailable):
+                    pass
+                emit(videos.library(directory, known, active), directory)
+            except OSError:
+                emit([], "")
+            wake.wait(3)
+            wake.clear()
+    finally:
+        client.close()
+        if tail is not None:
+            tail.close()
+
+
 def _demo_worker(stop, emit_daemon, emit_journal):
     now = time.time()
     root = "~/progetti/atlante"
@@ -450,10 +502,12 @@ levelbar.panel-meter.warm trough block.filled { background-color: @warning_color
 .panel-warning { color: @warning_color; }
 .panel-error { color: @error_color; }
 .panel-error.dim-label { opacity: .85; }
+.panel-screen { background-color: #101010; }
+.panel-recording { color: @error_color; font-weight: 700; }
 """
 
 
-def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
+def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
     def box(vertical=False, spacing=0):
         return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
                        spacing=spacing)
@@ -574,6 +628,72 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
                     parts.append(f"{count} {singular if count == 1 else plural}")
             fill(self.meta, " · ".join(filter(None, parts)))
 
+    class Player:
+        """Plays a recording into a Gtk.Picture (GStreamer playbin + the GTK 4 paintable sink)."""
+
+        def __init__(self, picture, changed):
+            self.changed = changed
+            self.path, self.playing, self.ended, self.error = None, False, False, ""
+            self.bin = Gst.ElementFactory.make("playbin", None)
+            sink = Gst.ElementFactory.make("gtk4paintablesink", None)
+            self.ok = self.bin is not None and sink is not None
+            if not self.ok:
+                return
+            self.bin.set_property("video-sink", sink)
+            picture.set_paintable(sink.get_property("paintable"))
+            self.bus = self.bin.get_bus()
+            self.bus.add_signal_watch()
+            self.bus.connect("message", self._message)
+
+        def load(self, path):
+            if not self.ok:
+                return
+            self.bin.set_state(Gst.State.NULL)
+            self.path, self.error, self.ended, self.playing = path, "", False, bool(path)
+            if path:
+                self.bin.set_property("uri", Gst.filename_to_uri(path))
+                self.bin.set_state(Gst.State.PLAYING)
+            self.changed()
+
+        def toggle(self):
+            if not self.ok or not self.path or self.error:
+                return
+            if self.ended:
+                self.seek(0)
+            self.playing = not self.playing
+            self.bin.set_state(Gst.State.PLAYING if self.playing else Gst.State.PAUSED)
+            self.changed()
+
+        def seek(self, seconds):
+            if self.ok and self.path:
+                self.ended = False
+                self.bin.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
+                                     max(0, int(seconds * Gst.SECOND)))
+
+        def times(self):
+            """(position, duration) in seconds; None for what is not known yet."""
+            if not self.ok or not self.path:
+                return None, None
+            got_p, position = self.bin.query_position(Gst.Format.TIME)
+            got_d, duration = self.bin.query_duration(Gst.Format.TIME)
+            return (position / Gst.SECOND if got_p else None,
+                    duration / Gst.SECOND if got_d and duration > 0 else None)
+
+        def _message(self, _bus, message):
+            if message.type == Gst.MessageType.EOS:
+                self.playing, self.ended = False, True
+                self.bin.set_state(Gst.State.PAUSED)
+                self.changed()
+            elif message.type == Gst.MessageType.ERROR:
+                self.error, self.playing = message.parse_error()[0].message, False
+                self.bin.set_state(Gst.State.NULL)
+                self.changed()
+
+        def close(self):
+            if self.ok:
+                self.bin.set_state(Gst.State.NULL)
+                self.bus.remove_signal_watch()
+
     class Panel(Adw.ApplicationWindow):
         def __init__(self, app):
             super().__init__(application=app, title="Agenti", default_width=1180, default_height=760)
@@ -595,6 +715,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
             self.status = "connessione al demone…"
             self.known_states = None            # key -> (state, since): None until the first reply
             self.notify = True
+            self.videos, self.video_dir, self.video_keys = [], "", None
+            self.notice, self.notice_until = "", 0.0        # a message that stays in the status line a while
+            self.wake_videos = threading.Event()
 
             layout = Adw.ToolbarView()
             self.set_content(layout)
@@ -614,7 +737,13 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
                              resize_start_child=False, shrink_start_child=False, shrink_end_child=False)
             main.append(body)
             body.set_start_child(self._agents_pane())
-            body.set_end_child(self._activity_pane())
+            self.pages = Adw.ViewStack()
+            self.pages.add_titled_with_icon(self._activity_pane(), "activity", "Attività", "view-list-symbolic")
+            self.pages.add_titled_with_icon(self._videos_pane(), "videos", "Registrazioni",
+                                            "camera-video-symbolic")
+            self.pages.connect("notify::visible-child-name", self._page_changed)
+            body.set_end_child(self.pages)
+            self.header.set_title_widget(Adw.ViewSwitcher(stack=self.pages, policy=Adw.ViewSwitcherPolicy.WIDE))
             self.status_line = label("", "dim-label", "panel-compact")
             self.status_line.set_tooltip_text(journal.FILE)
             margins(self.status_line, 16, 7)
@@ -624,6 +753,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
             self.connect("map", lambda *_: self._schedule_scroll())
             self.connect("close-request", self._close)
             self.tick = GLib.timeout_add_seconds(1, self._update_timers)
+            self.video_tick = GLib.timeout_add(250, self._update_player)
+            threading.Thread(target=_videos_worker, name="_videos_worker", daemon=True,
+                             args=(self.stop, self._deliver(self._receive_videos), self.wake_videos)).start()
             if demo:
                 self._start(_demo_worker, self._receive_daemon, self._receive_journal)
             else:
@@ -636,8 +768,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
             self.add_action(action)
 
         def _header(self):
-            header = Adw.HeaderBar()
-            header.set_title_widget(Adw.WindowTitle(title="Agenti"))
+            header = self.header = Adw.HeaderBar()
             search = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Cerca nell’attività")
             self.pause = Gtk.ToggleButton(icon_name="media-playback-pause-symbolic", tooltip_text="Metti in pausa")
             self.pause.connect("toggled", self._toggle_pause)
@@ -775,6 +906,237 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
             pane.append(self.details)
             return pane
 
+        def _videos_pane(self):
+            pane = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=400, hexpand=True,
+                             shrink_start_child=False, shrink_end_child=False, resize_end_child=False)
+            viewer = box(True)
+            viewer.set_size_request(-1, 170)
+            self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, hexpand=True,
+                                       vexpand=True)
+            screen = box()
+            screen.add_css_class("panel-screen")
+            screen.append(self.picture)
+            self.video_hint = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, vexpand=True)
+            self.video_hint.add_css_class("dim-label")
+            margins(self.video_hint, 24, 12)
+            self.video_stack = Gtk.Stack(vexpand=True)
+            self.video_stack.add_named(self.video_hint, "hint")
+            self.video_stack.add_named(screen, "video")
+            viewer.append(self.video_stack)
+            self.player = Player(self.picture, self._player_changed)
+
+            controls = box(spacing=6)
+            margins(controls, 12, 5)
+            self.play = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Riproduci")
+            self.play.connect("clicked", lambda *_: self.player.toggle())
+            self.seek = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True, draw_value=False)
+            self.seek.set_range(0, 1)
+            self.seek.connect("change-value", self._seek_requested)
+            self.video_time = label("", "numeric", "panel-compact")
+            self.video_time.set_width_chars(11)
+            self.video_time.set_xalign(1)
+            controls.append(self.play)
+            controls.append(self.seek)
+            controls.append(self.video_time)
+            self.video_buttons = [self.play, self.seek]
+            for icon, tip, action in (("video-x-generic-symbolic", "Apri nel lettore video", self._open_video),
+                                      ("folder-open-symbolic", "Mostra nella cartella", self._show_video),
+                                      ("user-trash-symbolic", "Sposta nel cestino", self._trash_video)):
+                button = Gtk.Button(icon_name=icon, tooltip_text=tip)
+                button.add_css_class("flat")
+                button.connect("clicked", lambda *_, run=action: run())
+                controls.append(button)
+                self.video_buttons.append(button)
+            viewer.append(controls)
+            pane.set_start_child(viewer)
+
+            self.video_store = Gio.ListStore.new(Item)
+            self.video_filter = Gtk.CustomFilter.new(lambda item: video_matches(item.row, self.agent, self.query))
+            self.video_selection = Gtk.SingleSelection(
+                model=Gtk.FilterListModel(model=self.video_store, filter=self.video_filter),
+                autoselect=False, can_unselect=True)
+            self.video_selection.connect("notify::selected-item", self._video_selected)
+            factory = Gtk.SignalListItemFactory()
+            factory.connect("setup", self._setup_video)
+            factory.connect("bind", self._bind_video)
+            self.video_list = Gtk.ListView(model=self.video_selection, factory=factory)
+            self.video_empty = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, vexpand=True)
+            self.video_empty.add_css_class("dim-label")
+            margins(self.video_empty, 24, 12)
+            self.video_list_stack = Gtk.Stack()
+            self.video_list_stack.set_size_request(-1, 150)
+            self.video_list_stack.add_named(self.video_empty, "empty")
+            self.video_list_stack.add_named(scroller(self.video_list), "list")
+            self.video_selection.connect("items-changed", lambda *_: self._sync_videos())
+            pane.set_end_child(self.video_list_stack)
+            self._player_changed()
+            self._sync_videos()
+            return pane
+
+        def _setup_video(self, _, item):
+            line = box(spacing=10)
+            line.add_css_class("panel-event")
+            when = label("", "dim-label", "numeric", "panel-compact")
+            when.set_width_chars(8)
+            who = label("", "panel-who", "panel-compact")
+            who.set_width_chars(11)
+            who.set_max_width_chars(12)
+            body = box(True, 1)
+            body.set_hexpand(True)
+            name = label()
+            facts = label("", "dim-label", "panel-compact")
+            body.append(name)
+            body.append(facts)
+            live = label("● in registrazione", "panel-recording", "panel-compact")
+            for widget in (when, who, body, live):
+                line.append(widget)
+            line.fields = when, who, name, facts, live
+            item.set_child(line)
+
+        def _bind_video(self, _, item):
+            video = item.get_item().row
+            when, who, name, facts, live = item.get_child().fields
+            kind = video["agent"] if video["agent"] in KINDS or video["agent"] == "manual" else "other"
+            who.set_css_classes(["panel-who", "panel-compact", kind])
+            fill(when, video_when(video))
+            fill(who, video["who"] or "—")
+            who.set_visible(True)
+            fill(name, video["name"])
+            fill(facts, " · ".join(filter(None, videos.facts(video))))
+            live.set_visible(bool(video["active"]))
+
+        def _sync_videos(self):
+            empty = not self.video_selection.get_n_items()
+            self.video_list_stack.set_visible_child_name("empty" if empty else "list")
+            if not empty:
+                return
+            if self.videos:
+                fill(self.video_empty, "Nessuna registrazione corrisponde ai filtri")
+            else:
+                where = journal.short_path(self.video_dir) if self.video_dir else ""
+                fill(self.video_empty, "Nessuna registrazione" + (f" in {where}" if where else "")
+                     + "\nGli agenti le creano con lo strumento record; tu con: pcctl record start")
+
+        def _receive_videos(self, found, directory):
+            self.videos, self.video_dir = found, directory
+            keys = [video_key(v) for v in found]
+            if keys != self.video_keys:
+                self.video_keys = keys
+                playing = self.player.path
+                self.video_store.splice(0, self.video_store.get_n_items(), [Item(v) for v in found])
+                if playing:                      # the list was rebuilt: put the selection back where it was
+                    model = self.video_selection
+                    at = next((i for i in range(model.get_n_items())
+                               if model.get_item(i).row["path"] == playing), None)
+                    if at is not None:
+                        model.set_selected(at)
+                    elif not any(v["path"] == playing for v in found):
+                        self.player.load(None)   # the file is gone
+            self._sync_videos()
+
+        def _video_selected(self, selection, _):
+            item = selection.get_selected_item()
+            path = item.row["path"] if item is not None else None
+            if path and path != self.player.path:
+                self.player.load(path)
+
+        def _selected_video(self):
+            return next((v for v in self.videos if v["path"] == self.player.path), None)
+
+        def _player_changed(self):
+            player, video = self.player, None
+            video = self._selected_video() if player.path else None
+            if not player.ok:
+                fill(self.video_hint, "Il lettore integrato non è disponibile qui (manca gtk4paintablesink): "
+                                      "apri le registrazioni con il lettore video.")
+            elif player.error:
+                fill(self.video_hint, f"Non riesco a riprodurre {video['name'] if video else 'il file'}:\n"
+                                      f"{player.error}")
+            else:
+                fill(self.video_hint, "Seleziona una registrazione per guardarla")
+            self.video_stack.set_visible_child_name("video" if player.path and player.ok and not player.error
+                                                    else "hint")
+            self.play.set_icon_name("media-playback-pause-symbolic" if player.playing
+                                    else "media-playback-start-symbolic")
+            self.play.set_tooltip_text("Pausa" if player.playing else "Riproduci")
+            for widget in self.video_buttons:
+                widget.set_sensitive(bool(player.path))
+            self._update_player()
+
+        def _update_player(self):
+            position, duration = self.player.times()
+            if duration:
+                self.seek.set_range(0, duration)
+                if position is not None:
+                    self.seek.set_value(min(position, duration))
+            elif not self.player.path:
+                self.seek.set_range(0, 1)
+                self.seek.set_value(0)
+            fill(self.video_time, f"{videos.clock(position or 0)} / {videos.clock(duration)}" if duration else "")
+            return GLib.SOURCE_CONTINUE
+
+        def _seek_requested(self, _scale, _scroll, value):
+            self.player.seek(value)
+            return False
+
+        def _page_changed(self, *_):
+            if self.pages.get_visible_child_name() != "videos" and self.player.playing:
+                self.player.toggle()             # do not keep playing a video nobody is looking at
+
+        def _open_video(self):
+            if self.player.path:
+                if self.player.playing:
+                    self.player.toggle()
+                try:
+                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(self.player.path).get_uri(), None)
+                except GLib.Error as error:
+                    self._say(f"Nessun lettore video per questo file: {error.message}")
+
+        def _show_video(self):
+            if not self.player.path:
+                return
+            uri = Gio.File.new_for_path(self.player.path).get_uri()
+            try:
+                Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+                    "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1", "ShowItems", GLib.Variant("(ass)", ([uri], "")), None,
+                    Gio.DBusCallFlags.NONE, 3000, None)
+            except GLib.Error:
+                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(self.player.path).get_parent().get_uri(),
+                                                   None)
+
+        def _trash_video(self):
+            video = self._selected_video()
+            if video is None:
+                return
+            if video["active"]:
+                self._say("La registrazione è ancora in corso: fermala prima (pcctl record stop)")
+                return
+            # Wide layout: with the default width the two buttons fit side by side only just, and the dialog
+            # flips between its two arrangements under the pointer.
+            dialog = Adw.AlertDialog(heading="Spostare la registrazione nel cestino?", body=video["name"],
+                                     prefer_wide_layout=True)
+            dialog.add_response("cancel", "Annulla")
+            dialog.add_response("trash", "Sposta nel cestino")
+            dialog.set_response_appearance("trash", Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+
+            def answered(_dialog, response):
+                if response != "trash":
+                    return
+                try:
+                    Gio.File.new_for_path(video["path"]).trash(None)
+                except GLib.Error as error:
+                    self._say(f"Non riesco a spostare {video['name']} nel cestino: {error.message}")
+                    return
+                self.player.load(None)
+                self.video_selection.set_selected(Gtk.INVALID_LIST_POSITION)
+                self.wake_videos.set()
+
+            dialog.connect("response", answered)
+            dialog.present(self)
+
         def _setup_row(self, _, item):
             line = box(spacing=10)
             line.add_css_class("panel-event")
@@ -870,6 +1232,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
             self.selection.set_selected(Gtk.INVALID_LIST_POSITION)
             self.follow = True
             self.predicate.changed(Gtk.FilterChange.DIFFERENT)
+            self.video_filter.changed(Gtk.FilterChange.DIFFERENT)
             self._schedule_scroll()
 
         def _chip_changed(self, button, key):
@@ -1050,25 +1413,38 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, demo):
                 number = f"{diary:,}".replace(",", " ")
                 diary = f"diario: {number} {'operazione' if diary == 1 else 'operazioni'} oggi"
             summary = f"{agents} · {working} al lavoro · {waiting} in attesa"
+            if self.notice and time.monotonic() < self.notice_until:
+                fill(self.status_line, self.notice)
+                self.status_line.set_css_classes(["panel-warning", "panel-compact"])
+                return
+            self.status_line.set_css_classes(["dim-label", "panel-compact"])
             fill(self.status_line, f"{summary} · {diary} · {self.status}")
 
-        def _start(self, worker, *callbacks):
-            def deliver(callback):
-                def emit(*args):
-                    def update():
-                        if not self.stop.is_set():
-                            callback(*args)
-                        return GLib.SOURCE_REMOVE
-                    GLib.idle_add(update)
-                return emit
+        def _say(self, text, seconds=8):
+            self.notice, self.notice_until = text, time.monotonic() + seconds
+            self._update_status()
 
-            thread = threading.Thread(target=worker, args=(self.stop, *map(deliver, callbacks)),
+        def _deliver(self, callback):
+            """A function worker threads can call: runs `callback` with the same arguments on the main loop."""
+            def emit(*args):
+                def update():
+                    if not self.stop.is_set():
+                        callback(*args)
+                    return GLib.SOURCE_REMOVE
+                GLib.idle_add(update)
+            return emit
+
+        def _start(self, worker, *callbacks):
+            thread = threading.Thread(target=worker, args=(self.stop, *map(self._deliver, callbacks)),
                                       name=worker.__name__, daemon=True)
             thread.start()
 
         def _close(self, *_):
             self.stop.set()
+            self.wake_videos.set()
+            self.player.close()
             GLib.source_remove(self.tick)
+            GLib.source_remove(self.video_tick)
             self._cancel_scroll()
             return False
 
@@ -1100,9 +1476,11 @@ def main(argv=None):
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango
 
-    return _application(Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, args.demo).run([])
+    Gst.init(None)
+    return _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, args.demo).run([])
 
 
 if __name__ == "__main__":
