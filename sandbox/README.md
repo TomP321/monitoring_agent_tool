@@ -345,7 +345,8 @@ What that means for an agent:
 - **What does need a GPU**: generative 3D models (image/text to mesh: they need CUDA and VRAM), GPU rendering,
   sculpting on millions of polygons, hardware video encoding (recordings fall back to software encoders).
 
-With `--gpu` (NVIDIA Container Toolkit on the host) the card is given to the sandbox for computing: Cycles
+**By default a sandbox does not use the graphics card**, whatever the host has and whichever image (also
+`-cuda`): no `--gpu`, no card. With `--gpu` (NVIDIA Container Toolkit on the host) the card is given to the sandbox for computing: Cycles
 with OptiX/CUDA, CUDA programs, NVENC. `pcctl perf` shows the GPU line when it is there, and the first line of
 the container log says what draws the screen.
 

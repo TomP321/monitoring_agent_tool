@@ -1001,6 +1001,10 @@ def cmd_init(args):
     write_keys(d, keys)
     _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\nlocal-ca*.pem\n")
     pending = [p for p in (choose_login(d, "claude", args.claude), choose_login(d, "codex", args.codex)) if p]
+    if not args.gpu:
+        out("Graphics card: not used (the default). Desktop and 3D are drawn by the CPU; add --gpu to give the "
+            "sandbox the host's NVIDIA card." + (" The CUDA toolkit is there, but without --gpu it has no card to run on."
+                                                 if args.image.endswith("cuda") else ""))
     if args.gpu and not args.image.endswith("cuda"):
         out(f"Note: --gpu with {args.image}: the card will be used by Blender and video encoding; for work that "
             "needs the CUDA toolkit use the -cuda image.")
@@ -1162,7 +1166,8 @@ def main(argv):
     s.add_argument("--email", help="contact address for Let's Encrypt")
     s.add_argument("--image", default=DEFAULT_TAG, help="the sandbox image to run (as pushed to your registry)")
     s.add_argument("--name", help="name of this sandbox (default: sandbox)")
-    s.add_argument("--gpu", action="store_true", help="the host has an NVIDIA card and the NVIDIA Container Toolkit")
+    s.add_argument("--gpu", action="store_true", help="give the sandbox the host's NVIDIA card (needs the NVIDIA "
+                   "Container Toolkit); without it the sandbox never uses the card")
     s.add_argument("--local-ca", action="store_true", help="test setup: certificates from a local CA, no Let's "
                                                            "Encrypt (works for localhost)")
     s.add_argument("--staging", action="store_true", help="use Let's Encrypt's staging server while trying things out")

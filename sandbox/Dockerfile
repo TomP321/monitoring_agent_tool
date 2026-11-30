@@ -156,8 +156,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
     ls -d /usr/local/cuda
 ENV PATH=/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/conda/condabin \
     CUDA_HOME=/usr/local/cuda \
-    LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
-    NVIDIA_VISIBLE_DEVICES=all
+    LD_LIBRARY_PATH=/usr/local/cuda/lib64
+# No NVIDIA_VISIBLE_DEVICES here: by default a sandbox does not use the graphics card, even on a host whose
+# Docker runs the NVIDIA runtime by default. The card is given only on request (sandboxctl init --gpu, i.e.
+# compose.gpu.yaml, or `docker run --gpus all`).
 
 FROM os-${VARIANT} AS final
 ARG AGENT_UID=1000
