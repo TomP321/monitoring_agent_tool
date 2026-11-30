@@ -294,7 +294,10 @@ class HttpTest(unittest.TestCase):
         res = self.tool("files", action="read", path="w/p.png")
         self.assertEqual(res["content"][1]["mimeType"], "image/png")
         self.tool("files", action="write", path="w/b.bin", content_base64=base64.b64encode(b"\0\1\2" * 10).decode())
-        self.assertTrue(self.tool("files", action="read", path="w/b.bin")["isError"])
+        res = self.tool("files", action="read", path="w/b.bin")     # a binary file comes back inside the result
+        self.assertFalse(res.get("isError"))
+        self.assertEqual(base64.b64decode(res["content"][1]["resource"]["blob"]), b"\0\1\2" * 10)
+        self.assertTrue(res["content"][1]["resource"]["uri"].endswith("/files/home/w/b.bin"))
         self.assertTrue(self.tool("files", action="read", path="w/missing")["isError"])
         ops = [c[1]["ops"][0] for c in FakeDaemon.calls if c[0] == "hook"]
         self.assertEqual(ops[0]["op"], "edit")

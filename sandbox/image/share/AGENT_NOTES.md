@@ -30,5 +30,8 @@ leave in the files.
 - **You are on record**: this machine exists so that agents can work freely while what they do stays
   visible. Every command, file change and desktop action goes to the activity journal (`pcctl log`), every
   program started is logged, and the screen is recorded continuously; copies are kept outside this container.
-  That is by design: do not switch any of it off or tidy it away. You can make your own video of something
+  The machine's use (CPU, memory, disk, network, graphics card) and the tokens you spend are recorded too.
+  That is by design: do not switch any of it off or tidy it away.
+- **Tasks from outside**: a remote client can send you a job with files (`~/work/tasks/<id>/in/`); what you put
+  in that task's `out/` folder goes back to it with your final message, so put deliverables there. You can make your own video of something
   worth showing with `pcctl record start` / `stop`; it runs beside the continuous one.

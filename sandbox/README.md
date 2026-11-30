@@ -38,6 +38,8 @@ Three records are made all the time, whether or not anybody asks:
 | activity journal | pcctld + the agents' hooks | prompts, commands, file changes, end of turns, every screenshot, click, key press and window action, per agent |
 | program starts | `sandbox-exectrace` | every program started in the container (pid, parent, user, folder, command line), including what scripts and builds spawn; from a small library loaded into each program |
 | screen video | `sandbox-recorder` | the virtual monitor, continuously, in 5-minute segments (`~/Videos/pcctl/watch/`); an agent's own `record` runs beside it |
+| resource use | `sandbox-usage` | every 5 s, from the container's own cgroup: CPU, memory, disk I/O, network, processes, the heaviest programs; the graphics card when there is one; the size of the home every 5 minutes |
+| agents' tokens | the monitor itself | one record per model request of Claude Code and Codex, read from their session files: tokens by kind, model, session, estimated cost; Codex's plan-limit percentages |
 
 They are written in the sandbox's home, where an agent with root could alter them. So the `monitor` container
 mounts that home **read-only** and copies everything into a volume of its own (`records`) within a second or
@@ -52,7 +54,35 @@ GET /monitor/log?since=2h&agent=claude&kinds=shell,file&grep=text&limit=200     
 GET /monitor/exec?since=30m&grep=curl
 GET /monitor/events
 GET /monitor/recordings/               list; add a path to download a video (Range supported)
+GET /monitor/usage?since=2h            resources over the period + the agents' tokens  (&format=json&step=60: series)
+GET /monitor/usage/agents?since=1d     tokens and estimated cost per agent session  (&by=model)
 ```
+
+For example (a real one, from a test sandbox a few minutes after it started):
+
+```
+Sandbox usage 2026-11-30 15:21:56 -> 2026-11-30 15:24:41  (3 min, 11 samples every 3.9 s)
+  CPU        avg 3.6%  max 37.5%  of 24 CPUs (avg 0.85 cores busy)
+  Memory     avg 526 MB  max 670 MB  (limit 32.5 GB)
+  GPU        none (graphics and rendering on the CPU)
+  Disk I/O   read 5 MB, written 3 MB
+  Network    received 2 MB, sent 0 MB
+  Home       597 MB used, 399.9 GB free
+  Processes  up to 31
+  Heaviest programs (CPU time in the period, largest memory):
+    pcctl                       0.5 s CPU     136 MB   /usr/bin/python3 /usr/local/bin/pcctl daemon
+    gnome-shell                 0.1 s CPU     447 MB   gnome-shell --headless --wayland --virtual-monitor 1920x1080
+
+Agents (tokens; cost estimated at API prices, see prices.json):
+  agent   model                    from        to            req    input  cache rd  cache wr   output    est. $
+  claude  claude-sonnet-5-5        11-30 15:24 11-30 15:24     3        6     69.4k     17.9k      298      0.08
+  total: 3 requests, 87.6k tokens, about $0.08
+```
+
+Costs are what the tokens would cost at API prices (`/usr/local/share/sandbox/prices.json`, Claude models;
+add OpenAI ones there, or point `SANDBOX_PRICES` of the `monitor` service at your own file). With a
+subscription nothing is billed per token, but tokens are what its limits are counted in. GPU figures are the
+whole card, which the sandbox may share with the host.
 
 What this does and does not guarantee:
 
@@ -67,7 +97,8 @@ What this does and does not guarantee:
 
 Settings (environment of the `sandbox` service): `SANDBOX_WATCH=0` switches the continuous recording off,
 `SANDBOX_WATCH_SEGMENT_S` (300), `SANDBOX_WATCH_FPS` (8), `SANDBOX_WATCH_MAX_SIDE` (1280),
-`SANDBOX_WATCH_FORMAT` (mp4), `SANDBOX_WATCH_KEEP_GB` (10). Of the `monitor` service:
+`SANDBOX_WATCH_FORMAT` (mp4), `SANDBOX_WATCH_KEEP_GB` (10), `SANDBOX_USAGE=0` switches the usage sampling
+off, `SANDBOX_USAGE_INTERVAL_S` (5). Of the `monitor` service:
 `SANDBOX_MONITOR_KEEP_GB` (50; beyond it the oldest videos go, text records stay).
 
 ## What gets into the image, and what cannot
@@ -121,57 +152,95 @@ switches (`with_3d`, `with_firefox`, `agent_sudo`). `--no-3d` builds smaller ima
 
 ## Run
 
-On the machine that will host the sandbox (only Docker is needed there):
+On the machine that will host the sandbox only Docker is needed, plus the file `sandbox/sandboxctl` (one
+Python file, standard library only). Run in a terminal, `init` asks what it needs:
 
 ```
-sandboxctl init ~/sandbox1 --image registry.example.org/you/agent-sandbox:1 \
-                           --domain sandbox1.example.org --email you@example.org      [--gpu]
-$EDITOR ~/sandbox1/secrets/accounts.env        # the Claude and OpenAI account of this sandbox
-cd ~/sandbox1 && docker compose up -d
-sandboxctl connect ~/sandbox1                  # the commands to register it in Claude Code / Codex
+sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:1        # -cuda and --gpu on a host with an NVIDIA card
+```
+
+1. **where** it is reached: on this machine to try it out (`https://localhost`, see below), or on a public
+   domain (asks the domain and the e-mail for Let's Encrypt);
+2. **how Claude Code logs in**: Claude subscription, Anthropic API key, or none;
+3. **how Codex logs in**: ChatGPT subscription, OpenAI API key, or none;
+4. whether to **start** it now; if so it starts (pulling the image the first time) and does the subscription
+   logins right there: Claude shows a link to open in your browser and asks for the code it gives back,
+   Codex shows a link and a one-time code to enter. The logins are stored in the sandbox's home volume.
+
+API keys are typed without being shown and go to `secrets/accounts.env` (mode 600), never into the image.
+Without a terminal the same answers are given as options:
+
+```
+ANTHROPIC_API_KEY=... OPENAI_API_KEY=... \
+sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:1 --domain sandbox1.example.org --email you@example.org \
+                           --claude api-key --codex api-key --start
+```
+
+Later, to change how an agent logs in, log in again, or see what the sandbox has:
+
+```
+sandboxctl login ~/sandbox1                 # asks for both agents, applies, logs in
+sandboxctl login ~/sandbox1 codex           # only Codex
+sandboxctl login ~/sandbox1 --status
+sandboxctl connect ~/sandbox1               # the commands to register it in Claude Code / Codex
 ```
 
 `init` writes a self-contained directory (copy it to the host if you prepared it elsewhere):
 
 | File | What |
 |---|---|
-| `compose.yaml` | three services: `sandbox` (the image), `monitor` (the same image, keeping the record) and `proxy` (nginx-certbot); volumes `home`, `records` and `letsencrypt` |
+| `compose.yaml` | three services: `sandbox` (the image), `monitor` (the same image, keeping the record) and `proxy` (nginx-certbot); volumes `home`, `records`, `letsencrypt`, `local_ca` |
 | `compose.gpu.yaml` | added with `--gpu`: gives the sandbox the host's NVIDIA card |
-| `.env` | name, image, domain, resolution of the virtual monitor, ports |
+| `.env` | name, image, domain, address and ports, resolution of the virtual monitor, how each agent logs in |
 | `nginx/user_conf.d/sandbox.conf` | the HTTPS server: certificate paths, API-key check, proxy to the gateway |
 | `secrets/accounts.env` | the accounts (mode 600) |
 | `secrets/api_keys` | the API keys in clear, for you (mode 600); `nginx/keys/` and `secrets/gateway/` are derived from it |
 
-Requirements for Let's Encrypt: the domain resolves to the host and ports 80 and 443 reach it. For a trial
-without a public name: `--domain localhost --local-ca` (certificates from a local CA) and, if 80/443 are busy,
-`--http-port 8080 --https-port 8443`.
+Requirements for Let's Encrypt: the domain resolves to the host and ports 80 and 443 reach it.
+
+### Trying it on this machine
+
+`sandboxctl init ~/sandbox-test --local` (or answer "on this machine") makes the same three containers for a
+test: `https://localhost`, a certificate from a local CA, the proxy listening on 127.0.0.1 only, on ports
+443/80 or, when those are taken, on the first free ones from 8443/8080; no domain, e-mail or open port needed.
+Its name defaults to `sandbox-local`, so it can sit beside a real one. Once it runs, `sandboxctl connect`
+saves the CA as `local-ca.pem` (and `local-ca-bundle.pem`, the system's CAs plus this one) and prints how
+clients trust it:
+
+```
+NODE_EXTRA_CA_CERTS=~/sandbox-test/local-ca.pem claude              # Claude Code
+SSL_CERT_FILE=~/sandbox-test/local-ca-bundle.pem codex              # Codex: it needs the bundle, or loses OpenAI
+curl --cacert ~/sandbox-test/local-ca.pem ...
+```
+
+Throw it away with `docker compose down -v` in its directory.
 
 ### Accounts
 
-Given in `secrets/accounts.env` (or as files in `/run/secrets/`), applied by `sandbox-accounts` at every start:
+Chosen by `init` / `sandboxctl login`, kept in `secrets/accounts.env` (or given as files in `/run/secrets/`),
+applied by `sandbox-accounts` at every start:
 
 | Variable | Account |
 |---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | a Claude subscription: the token printed by `claude setup-token` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | a Claude subscription as a token printed by `claude setup-token` (instead of the browser login) |
 | `ANTHROPIC_API_KEY` | an Anthropic API key |
 | `OPENAI_API_KEY` | an OpenAI API key, stored with `codex login --with-api-key` |
-| `CODEX_AUTH_JSON` | a ChatGPT login: `base64 -w0 ~/.codex/auth.json`; used the first time only |
+| `CODEX_AUTH_JSON` | a ChatGPT login copied from elsewhere: `base64 -w0 ~/.codex/auth.json`; used the first time only |
 | `SANDBOX_AUTONOMOUS` | `1`: both agents act without asking for permission (the container is the boundary) |
 
-Or log in by hand once; the home volume remembers it:
-
-```
-docker compose exec -it sandbox sandbox-run claude              # then /login
-docker compose exec -it sandbox sandbox-run codex login --device-auth
-```
+Models: Claude Code runs **claude-opus-5-5** and Codex **gpt-6.2-sol**, both at the model's default effort; this
+is set again at every start. Other choices go in `secrets/accounts.env`: `SANDBOX_CLAUDE_MODEL`,
+`SANDBOX_CLAUDE_EFFORT`, `SANDBOX_CODEX_MODEL`, `SANDBOX_CODEX_EFFORT`. A `task` can also name a model.
 
 A ChatGPT login is renewed by Codex as it is used: do not share one `auth.json` between machines that run at
-the same time, log each sandbox in on its own.
+the same time, log each sandbox in on its own. The agents inside can read the login they use: give a sandbox
+an account you accept to lend to the agents working in it.
 
 ### API keys
 
 ```
 sandboxctl key DIR add laptop        # prints a new key; takes effect at once (the proxy is reloaded)
+sandboxctl key DIR add laptop --rotate
 sandboxctl key DIR list [--show]
 sandboxctl key DIR revoke laptop
 ```
@@ -188,6 +257,9 @@ claude mcp add --transport http sandbox1 https://sandbox1.example.org/mcp --head
 codex mcp add sandbox1 --url https://sandbox1.example.org/mcp --bearer-token-env-var SANDBOX_API_KEY
 ```
 
+For `codex exec`, where nobody approves each tool call, add `default_tools_approval_mode = "approve"` under
+`[mcp_servers.sandbox1]` in `~/.codex/config.toml`.
+
 The remote MCP server offers the desktop tools of pcctl (`screenshot`, `click`, `move`, `drag`, `scroll`, `type`,
 `key`, `actions`, `clipboard`, `windows`, `record`, `perf`) and four more that a remote client needs:
 
@@ -197,6 +269,32 @@ The remote MCP server offers the desktop tools of pcctl (`screenshot`, `click`, 
 | `files` | read / write / list files; `info` gives the download path |
 | `log` | the activity journal: commands, file changes, prompts, desktop actions, per agent and per period |
 | `agents` | which agents are running on the machine and what each is doing |
+| `task` | hand a job to the sandbox's own Claude Code or Codex: a message and files in, its answer and the files it made out |
+
+`files` with `action: read` returns text, pictures (as images) and any other file up to 8 MB inside the
+result; `action: write` with `content_base64` uploads one.
+
+### Tasks: messages and files in, answers and files out
+
+`task` lets a client that only speaks MCP (Claude Code, Codex, claude.ai, any MCP client) give the sandbox a job
+and get the result back in the same channel, without HTTP downloads:
+
+```
+task  action=start  agent=claude  message="Dal file produzione.csv fai grafico.png e report.xlsx"
+                    files=[{name: "produzione.csv", content: "mese,pezzi,..."}]      wait_s=600
+  -> "Task t-20261130-152723-8679 · claude · message 1 · answer · ~$0.18 at API prices
+      1. out/grafico.png ...  2. out/report.xlsx ..."
+     + grafico.png (as an image and as a file), report.xlsx (as a file)
+task  action=reply  id=t-20261130-152723-8679  message="Aggiungi luglio" files=[{name: "luglio.csv", ...}]
+task  action=result id=...      (a job still running after wait_s keeps running: ask again)
+task  action=list
+```
+
+Each task has a folder `~/work/tasks/<id>/` with `in/` (the files sent) and `out/` (what the agent leaves for
+the requester); a reply continues the same agent session (`claude --resume`, `codex exec resume`). Files up to
+8 MB (24 MB per answer) come back inside the result as MCP resources, pictures also as images; larger ones
+as download links (`/files/home/...`, same API key). The agent runs on the sandbox's own account and its
+tokens show up in `/monitor/usage/agents`.
 
 Files that do not fit in a tool result travel over the same door:
 

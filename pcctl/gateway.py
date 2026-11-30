@@ -34,7 +34,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
-from . import __version__, agent, config, journal
+from . import __version__, agent, config, journal, tasks
 from .client import Client, DaemonError, DaemonUnavailable
 from .mcp import TOOLS, Server, ToolError, _schema
 
@@ -68,7 +68,12 @@ the CPU.
 Files too big for a tool result (videos, models, renders) are served by this server with the same API key, at \
 `/files/home/<path below the home directory>` or `/files/root/<absolute path>`: `files` with action `info` \
 gives the URL path of a file. `record` makes a video of the screen \
-(action=start / stop; ask stop for `frames` to see stills). Everything you do here is written to the journal."""
+(action=start / stop; ask stop for `frames` to see stills). Everything you do here is written to the journal.
+
+The machine has its own agents (Claude Code, Codex) on its own account: `task` hands one of them a job with a \
+message and files, and returns its answer with the files it produced (small ones inside the result, larger \
+ones as download links); `reply` continues the same conversation. Use it to delegate whole jobs; use the \
+tools above to do the work yourself."""
 
 REMOTE_TOOLS = [
     {"name": "shell",
@@ -103,6 +108,32 @@ REMOTE_TOOLS = [
          "limit": {"type": "integer", "description": "read: number of lines (default 2000)."},
      }, ("action", "path")),
      "annotations": {"title": "Files"}},
+    {"name": "task",
+     "description": "Give a job to an agent that runs on this machine (Claude Code or Codex, on the machine's own "
+                    "account) and get back its answer and the files it made. action=start sends a message with "
+                    "optional files (they land in the task's in/ folder) and waits up to `wait_s` seconds; "
+                    "action=reply sends a further message (and files) in the same conversation; action=result "
+                    "waits for and returns the answer of the last message, with the files of out/ (small ones "
+                    "inside the result, pictures also as images, larger ones as download links); action=list "
+                    "shows the tasks. A job still running after `wait_s` keeps running: ask again with "
+                    "action=result.",
+     "inputSchema": _schema({
+         "action": {"type": "string", "enum": ["start", "reply", "result", "list"]},
+         "message": {"type": "string", "description": "start / reply: what the agent should do."},
+         "files": {"type": "array", "description": "start / reply: files for the agent, each {name, content} for "
+                   "text or {name, content_base64} for binary data; names may contain folders.",
+                   "items": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"},
+                                                              "content_base64": {"type": "string"}},
+                             "required": ["name"]}},
+         "agent": {"type": "string", "enum": ["claude", "codex"], "description": "start: which agent (default claude)."},
+         "model": {"type": "string", "description": "start: the agent's model, if not its default."},
+         "id": {"type": "string", "description": "reply / result: the task id that start returned."},
+         "wait_s": {"type": "number", "description": "Seconds to wait for the answer before returning (default 90, "
+                                                     "at most 1500; 0 = return at once)."},
+         "files_inline": {"type": "boolean", "description": "result: put small files inside the result (default "
+                                                           "true); false = links only."},
+     }, ("action",)),
+     "annotations": {"title": "Delegate a task to the machine's agent"}},
     {"name": "log",
      "description": "The activity journal of the machine: every shell command, file change, prompt and end of "
                     "turn of the agents working on it, and every screenshot, click, key press and window action. "
@@ -238,6 +269,7 @@ class RemoteServer(Server):
         self.lock = threading.Lock()         # the views of the desktop tools
         self.used = time.monotonic()
         self.reply = None
+        self.base_url = ""                   # https://host:port as the client reached us (set per request)
 
     def send(self, msg):
         self.reply = msg
@@ -408,8 +440,11 @@ class RemoteServer(Server):
                 lines, total, used = [], 0, 0
                 with open(path, "rb") as f:
                     if b"\0" in f.read(4096):
-                        raise ToolError(f"{path} is a binary file ({size} bytes): fetch {url_path(path)} instead, "
-                                        "or inspect it with `shell`")
+                        self.report("read", {"path": path})
+                        blocks = tasks.file_blocks([(os.path.basename(path), path, size)], self.link)
+                        how = ("inside this result" if blocks and blocks[0]["type"] == "resource" else
+                               f"too big to return here: download {self.link(path)} with the same API key")
+                        return [{"type": "text", "text": f"{path} ({mime or 'binary'}, {size} bytes), {how}"}] + blocks
                     f.seek(0)
                     for raw in f:
                         total += 1
@@ -424,6 +459,60 @@ class RemoteServer(Server):
             note = "" if (first == 1 and last >= total) else f" (lines {first}-{last} of {total})"
             return [{"type": "text", "text": f"{path}{note}\n" + "\n".join(lines)}]
         raise ToolError("action must be read, write, list or info")
+
+    def link(self, path):
+        """Where a client downloads a file of this machine (with its API key)."""
+        return (self.base_url or "") + url_path(path)
+
+    def tool_task(self, a):
+        action = a.get("action")
+        wait = max(0.0, min(float(a.get("wait_s") if a.get("wait_s") is not None else 90), 1500.0))
+        who = self.client_label
+        try:
+            if action == "list":
+                return [{"type": "text", "text": tasks.listing()}]
+            if action == "start":
+                d, meta, _proc = tasks.create(a.get("agent") or "claude", a.get("message"), a.get("files"),
+                                              a.get("model"), session_env(), who)
+                self.report("task", {"id": meta["id"], "agent": meta["agent"], "action": "start",
+                                     "files": len(meta["turns"][-1]["files_in"]), "msg": a["message"][:300]}, cwd=d)
+            elif action == "reply":
+                d, meta, _proc = tasks.reply(a.get("id"), a.get("message"), a.get("files"), session_env(), who)
+                self.report("task", {"id": meta["id"], "agent": meta["agent"], "action": "reply",
+                                     "files": len(meta["turns"][-1]["files_in"]), "msg": a["message"][:300]}, cwd=d)
+            elif action == "result":
+                d = tasks.task_dir(a.get("id"))
+                meta = tasks.load(d)
+            else:
+                raise ToolError("action must be start, reply, result or list")
+            deadline = time.monotonic() + wait
+            while True:
+                st = tasks.state(d, meta)
+                if not st["running"] or time.monotonic() >= deadline:
+                    break
+                time.sleep(1.0)
+            if st["running"]:
+                return [{"type": "text", "text": tasks.summary(d, meta) + f"\nStill working. Ask again with "
+                         f"task action=result id={meta['id']} (wait_s up to 1500)."}]
+            n = st["turn"]
+            done, code, msg, info = tasks.turn_result(d, meta, n)
+            files = tasks.out_files(d)
+            head = (f"Task {meta['id']} · {meta['agent']} · message {n} · "
+                    + ("answer" if done and code == 0 else "lost: the agent stopped without answering" if st.get("lost")
+                       else f"exit code {code}"))
+            if info.get("total_cost_usd") is not None:
+                head += f" · ~${info['total_cost_usd']:.2f} at API prices"
+            lines = [head, "", msg or "", ""]
+            if files:
+                lines.append(f"Files in out/ ({len(files)}):")
+                lines += [f"  {rel}  {tasks.human(size)}  {self.link(path)}" for rel, path, size in files]
+            else:
+                lines.append("No files in out/.")
+            lines.append(f"\nContinue with task action=reply id={meta['id']}.")
+            return ([{"type": "text", "text": "\n".join(lines)}]
+                    + tasks.file_blocks(files, self.link, inline=a.get("files_inline") is not False))
+        except tasks.TaskError as e:
+            raise ToolError(str(e)) from None
 
     def tool_log(self, a):
         try:
@@ -635,6 +724,9 @@ def make_handler(gw):
             if sess is None:                     # expired or unknown: the client starts a new session
                 return self.answer(404, {"jsonrpc": "2.0", "id": None,
                                          "error": {"code": -32001, "message": "unknown session: initialize again"}})
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
+            if host:
+                sess.base_url = f"{self.headers.get('X-Forwarded-Proto') or 'http'}://{host}"
             replies = [r for r in (sess.handle(m) for m in batch) if r is not None]
             headers = {"Mcp-Session-Id": sess.sid} if not sess.sid.startswith("anon-") else {}
             if not replies:

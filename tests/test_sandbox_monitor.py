@@ -98,3 +98,89 @@ class MonitorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageTest(unittest.TestCase):
+    """Token use of the agents and the sandbox's resource samples, as the monitor reports them."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src, self.store = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "store")
+        os.makedirs(self.store)
+        prices = os.path.join(self.tmp, "prices.json")
+        with open(prices, "w") as f:
+            json.dump({"claude-opus-5-5": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5,
+                                           "cache_write_1h": 8}}, f)
+        os.environ["SANDBOX_PRICES"] = prices
+        self.addCleanup(os.environ.pop, "SANDBOX_PRICES", None)
+        self.m = load(self.src, self.store)
+
+    def write(self, rel, lines, mode="a"):
+        path = os.path.join(self.src, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, mode) as f:
+            f.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_claude_requests_counted_once_and_priced(self):
+        usage = {"input_tokens": 1000, "cache_read_input_tokens": 50000, "cache_creation_input_tokens": 3000,
+                 "cache_creation": {"ephemeral_1h_input_tokens": 2000}, "output_tokens": 500}
+        msg = lambda mid, kind: {"type": "assistant", "sessionId": "s1", "timestamp": "2026-11-30T13:00:00.000Z",
+                                 "message": {"id": mid, "model": "claude-opus-5-5", "usage": usage,
+                                             "content": [{"type": kind}]}}
+        rel = ".claude/projects/-home-agent-work/s1.jsonl"
+        self.write(rel, [{"type": "user", "message": {"content": "hi"}}, msg("m1", "thinking"), msg("m1", "text")])
+        a = self.m.AgentUsage()
+        a.poll()
+        self.write(rel, [msg("m1", "tool_use"), msg("m2", "text")])     # m1 again (one line per block), then m2
+        a.poll()
+        rows, _ = self.m.agent_summary(None, None)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["agent"], r["requests"], r["input"], r["cache_read"], r["cache_write"], r["output"]),
+                         ("claude", 2, 2000, 100000, 6000, 1000))
+        one = (1000 * 4 + 500 * 20 + 50000 * 0.2 + 1000 * 5 + 2000 * 8) / 1e6
+        self.assertAlmostEqual(r["cost_usd"], round(2 * one, 4))
+        a2 = self.m.AgentUsage()                                         # restart: nothing counted twice
+        a2.poll()
+        self.assertEqual(self.m.agent_summary(None, None)[0][0]["requests"], 2)
+
+    def test_codex_counts_differences_of_totals_and_keeps_plan_limits(self):
+        tc = lambda total, inp, cached, out: {"type": "event_msg", "timestamp": "2026-11-30T13:05:00Z", "payload": {
+            "type": "token_count", "info": {"total_token_usage": {"input_tokens": inp, "cached_input_tokens": cached,
+                                                                  "output_tokens": out, "total_tokens": total}},
+            "rate_limits": {"primary": {"used_percent": 12.0, "window_minutes": 300}}}}
+        self.write(".codex/sessions/2026/11/30/rollout-x.jsonl", [
+            {"type": "session_meta", "payload": {"id": "c1"}},
+            {"type": "turn_context", "payload": {"model": "gpt-test"}},
+            tc(1100, 1000, 800, 100), tc(1100, 1000, 800, 100), tc(3300, 3000, 2500, 300)])
+        self.m.AgentUsage().poll()
+        rows, limits = self.m.agent_summary(None, None)
+        r = rows[0]
+        self.assertEqual((r["agent"], r["session"], r["model"], r["requests"], r["input"], r["cache_read"], r["output"]),
+                         ("codex", "c1", "gpt-test", 2, 500, 2500, 300))
+        self.assertIsNone(r["cost_usd"])                                 # no price for that model
+        self.assertEqual(limits["codex"]["primary"]["used_pct"], 12.0)
+
+    def test_usage_summary_of_samples(self):
+        t0 = 1796040000.0
+        samples = [{"t": t0 + 5 * i, "dt": 5, "cpus": 4, "cpu_pct": 25.0 * (i % 2), "cpu_cores": 1.0 * (i % 2),
+                    "mem": 10**9 * (1 + i), "mem_limit": 8 * 10**9, "io_r": 1000, "io_w": 2000, "net_rx": 500,
+                    "net_tx": 100, "pids": 30 + i, "top": [{"pid": 7, "name": "blender", "cpu": 100.0, "rss": 2 * 10**9}]}
+                   for i in range(4)]
+        samples[-1]["home"], samples[-1]["home_free"] = 3 * 10**9, 10**11
+        os.makedirs(os.path.join(self.store, "usage"))
+        with open(os.path.join(self.store, "usage", "usage-20261130.jsonl"), "w") as f:
+            f.write("".join(json.dumps(s) + "\n" for s in samples))
+        u = self.m.usage_summary(None, None, step=10)
+        self.assertEqual(u["samples"], 4)
+        self.assertEqual(u["cpu_pct"], {"avg": 12.5, "max": 25.0})
+        self.assertEqual(u["mem"]["max"], 4 * 10**9)
+        self.assertEqual((u["io"]["read"], u["net"]["sent"], u["pids_max"]), (4000, 400, 33))
+        self.assertEqual(u["programs"][0]["name"], "blender")
+        self.assertEqual(u["programs"][0]["cpu_s"], 20.0)
+        self.assertEqual(u["home"]["bytes"], 3 * 10**9)
+        self.assertGreaterEqual(len(u["series"]), 2)
+        text = self.m.usage_text(u, None, None)
+        self.assertIn("CPU        avg 12.5%", text)
+        self.assertIn("blender", text)

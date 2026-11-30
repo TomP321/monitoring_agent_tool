@@ -21,6 +21,16 @@ It also answers read-only HTTP requests (behind the reverse proxy, with the sand
     GET /monitor/exec?since=30m&grep=curl&limit=500
     GET /monitor/events
     GET /monitor/recordings/            list;  GET /monitor/recordings/<path>  a video (Range supported)
+    GET /monitor/usage?since=1h&until=…[&format=json&step=60]     CPU, memory, GPU, disk, network, heaviest
+                                        programs over a period, and what the agents consumed in it
+    GET /monitor/usage/agents?since=1h[&by=session|model][&format=json]   tokens and estimated cost of
+                                        Claude Code and Codex, per session or per model
+
+Usage comes from two places: the samples sandbox-usage writes inside the sandbox (copied like the journal),
+and the agents' own session files (Claude Code ~/.claude/projects, Codex ~/.codex/sessions), which the monitor
+reads itself and turns into one record per model request in agents/, kept even if the files are deleted.
+Costs are estimates at API prices (prices.json; SANDBOX_PRICES names another file): with a subscription the
+tokens are not billed one by one, but they are what the subscription's limits are measured in.
 
     SANDBOX_MONITOR_SOURCE   /sandbox-home            the sandbox's home, mounted read-only
     SANDBOX_MONITOR_STORE    /var/lib/sandbox-monitor the volume of the copies
@@ -51,7 +61,10 @@ STABLE_AFTER = 90            # seconds without change before a video counts as c
 SOURCES = {                  # name -> file in the sandbox's home
     "journal": ".local/state/pcctl/activity.jsonl",
     "exec": ".local/state/sandbox/exec.jsonl",
+    "usage": ".local/state/sandbox/usage.jsonl",
 }
+USAGE_SILENT_AFTER = 90      # seconds without a usage sample before sampling counts as stopped
+PRICES = os.environ.get("SANDBOX_PRICES") or "/usr/local/share/sandbox/prices.json"
 state_lock = threading.Lock()
 status = {"started": time.time(), "sources": {}, "recording": {"alive": None, "last_frame": None}, "videos": 0}
 
@@ -237,9 +250,333 @@ class Videos:
                 pass
 
 
+class AgentUsage:
+    """Reads the session files Claude Code and Codex write in the sandbox's home and keeps one record per model
+    request (tokens by kind, model, session) in agents/. Incremental: each file is read from where it was left."""
+
+    ROOTS = {"claude": os.path.join(".claude", "projects"), "codex": os.path.join(".codex", "sessions")}
+
+    def __init__(self):
+        self.dir = os.path.join(STORE, "agents")
+        os.makedirs(self.dir, exist_ok=True)
+        self.state_path = os.path.join(self.dir, ".state.json")
+        try:
+            with open(self.state_path, encoding="utf-8") as f:
+                self.files = json.load(f)
+        except (OSError, ValueError):
+            self.files = {}
+        self.records = 0
+
+    def save(self):
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.files, f)
+        os.replace(tmp, self.state_path)
+
+    def emit(self, recs):
+        if not recs:
+            return
+        by_day = {}
+        for r in recs:
+            by_day.setdefault(time.strftime("agents-%Y%m%d.jsonl", time.localtime(r["t"])), []).append(r)
+        for name, rs in by_day.items():
+            with open(os.path.join(self.dir, name), "a", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rs))
+        self.records += len(recs)
+
+    @staticmethod
+    def when(stamp, default):
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+        except (ValueError, TypeError):
+            return default
+
+    def claude_line(self, e, st, rel):
+        msg = e.get("message") if isinstance(e, dict) else None
+        if e.get("type") != "assistant" or not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+            return None
+        mid = msg.get("id") or e.get("requestId")
+        seen = st.setdefault("seen", [])
+        if mid and mid in seen:                      # one line per content block, same usage on each
+            return None
+        if mid:
+            seen.append(mid)
+            del seen[:-300]
+        u = msg["usage"]
+        cc = u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}
+        w1h = int(cc.get("ephemeral_1h_input_tokens") or 0)
+        wtot = int(u.get("cache_creation_input_tokens") or 0)
+        if msg.get("model") == "<synthetic>":
+            return None
+        return {"t": round(self.when(e.get("timestamp"), time.time()), 3), "agent": "claude",
+                "session": e.get("sessionId") or e.get("session_id"), "model": msg.get("model"),
+                "input": int(u.get("input_tokens") or 0), "cache_read": int(u.get("cache_read_input_tokens") or 0),
+                "cache_write_5m": max(wtot - w1h, 0), "cache_write_1h": w1h,
+                "output": int(u.get("output_tokens") or 0), "file": rel}
+
+    def codex_line(self, e, st, rel):
+        p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+        kind = e.get("type")
+        if kind == "session_meta":
+            st["session"] = p.get("id") or p.get("session_id")
+            return None
+        if kind == "turn_context" and p.get("model"):
+            st["model"] = p["model"]
+            return None
+        if p.get("type") != "token_count" or not isinstance(p.get("info"), dict):
+            return None
+        tot = p["info"].get("total_token_usage") or {}
+        last = st.get("total") or {}
+        if int(tot.get("total_tokens") or 0) <= int(last.get("total_tokens") or 0):
+            return None                              # the same count repeated
+        d = {k: int(tot.get(k) or 0) - int(last.get(k) or 0) for k in
+             ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")}
+        st["total"] = {k: tot.get(k) for k in tot}
+        rec = {"t": round(self.when(e.get("timestamp"), time.time()), 3), "agent": "codex",
+               "session": st.get("session"), "model": st.get("model"),
+               "input": max(d["input_tokens"] - d["cached_input_tokens"], 0), "cache_read": d["cached_input_tokens"],
+               "cache_write_5m": d["cache_write_input_tokens"], "cache_write_1h": 0,
+               "output": d["output_tokens"], "reasoning": d["reasoning_output_tokens"], "file": rel}
+        rl = p.get("rate_limits") if isinstance(p.get("rate_limits"), dict) else {}
+        limits = {k: {"used_pct": v.get("used_percent"), "window_min": v.get("window_minutes"), "resets_at": v.get("resets_at")}
+                  for k, v in rl.items() if isinstance(v, dict) and v.get("used_percent") is not None}
+        if limits:
+            rec["limits"] = limits
+        return rec
+
+    def poll(self):
+        recs = []
+        for agent, sub in self.ROOTS.items():
+            root = os.path.join(SRC, sub)
+            for folder, _dirs, names in os.walk(root):
+                for n in names:
+                    if not n.endswith(".jsonl"):
+                        continue
+                    path = os.path.join(folder, n)
+                    rel = os.path.relpath(path, SRC)
+                    try:
+                        sz = os.stat(path)
+                    except OSError:
+                        continue
+                    st = self.files.get(rel)
+                    if st is None or st.get("ino") != sz.st_ino or sz.st_size < st.get("pos", 0):
+                        st = self.files[rel] = {"ino": sz.st_ino, "pos": 0}
+                    if sz.st_size == st["pos"]:
+                        continue
+                    try:
+                        with open(path, "rb") as f:
+                            f.seek(st["pos"])
+                            data = f.read()
+                    except OSError:
+                        continue
+                    end = data.rfind(b"\n") + 1          # whole lines only; the rest next time
+                    st["pos"] += end
+                    for line in data[:end].splitlines():
+                        try:
+                            e = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(e, dict):
+                            continue
+                        r = self.claude_line(e, st, rel) if agent == "claude" else self.codex_line(e, st, rel)
+                        if r:
+                            recs.append(r)
+        self.emit(recs)
+        if recs or not os.path.exists(self.state_path):
+            self.save()
+
+
+def load_prices():
+    try:
+        with open(PRICES, encoding="utf-8") as f:
+            doc = json.load(f)
+        return {k: v for k, v in doc.items() if isinstance(v, dict)}
+    except (OSError, ValueError):
+        return {}
+
+
+def price_of(model, prices):
+    m = str(model or "")
+    keys = [k for k in prices if m.startswith(k)]
+    return prices[max(keys, key=len)] if keys else None
+
+
+def cost(r, prices):
+    p = price_of(r.get("model"), prices)
+    if not p:
+        return None
+    w1h = p.get("cache_write_1h", p.get("input", 0) * 2)
+    w5m = p.get("cache_write_5m", p.get("input", 0) * 1.25)
+    return (r.get("input", 0) * p.get("input", 0) + r.get("output", 0) * p.get("output", 0)
+            + r.get("cache_read", 0) * p.get("cache_read", p.get("input", 0) * 0.1)
+            + r.get("cache_write_5m", 0) * w5m + r.get("cache_write_1h", 0) * w1h) / 1e6
+
+
+def agent_summary(since, until, by="session"):
+    prices = load_prices()
+    groups, limits = {}, {}
+    for r in stored_lines("agents", since):
+        if (since and r["t"] < since) or (until and r["t"] > until):
+            continue
+        key = (r.get("agent"), r.get("session") if by == "session" else None, r.get("model"))
+        g = groups.setdefault(key, {"agent": key[0], "session": key[1], "model": key[2], "requests": 0,
+                                    "input": 0, "cache_read": 0, "cache_write": 0, "output": 0,
+                                    "cost_usd": 0.0, "priced": True, "first": r["t"], "last": r["t"]})
+        g["requests"] += 1
+        for k in ("input", "cache_read", "output"):
+            g[k] += r.get(k, 0)
+        g["cache_write"] += r.get("cache_write_5m", 0) + r.get("cache_write_1h", 0)
+        c = cost(r, prices)
+        if c is None:
+            g["priced"] = False
+        else:
+            g["cost_usd"] += c
+        g["first"], g["last"] = min(g["first"], r["t"]), max(g["last"], r["t"])
+        if r.get("limits"):
+            limits[r.get("agent")] = {"at": r["t"], **r["limits"]}
+    rows = sorted(groups.values(), key=lambda g: g["first"])
+    for g in rows:
+        g["tokens"] = g["input"] + g["cache_read"] + g["cache_write"] + g["output"]
+        g["cost_usd"] = round(g["cost_usd"], 4) if g["priced"] else None
+    return rows, limits
+
+
+def gb(n):
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def tok(n):
+    return f"{n / 1e6:.2f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(n)
+
+
+def usage_summary(since, until, step=60):
+    samples = [s for s in stored_lines("usage", since)
+               if (since is None or s["t"] >= since) and (until is None or s["t"] <= until)]
+    out = {"samples": len(samples)}
+    if samples:
+        cpu = [s.get("cpu_pct", 0) for s in samples]
+        mem = [s.get("mem", 0) for s in samples]
+        out.update({
+            "from": samples[0]["t"] - samples[0].get("dt", 0), "to": samples[-1]["t"],
+            "interval_s": round(sum(s.get("dt", 0) for s in samples) / len(samples), 1),
+            "cpus": samples[-1].get("cpus"),
+            "cpu_pct": {"avg": round(sum(cpu) / len(cpu), 1), "max": max(cpu)},
+            "cpu_cores_avg": round(sum(s.get("cpu_cores", 0) for s in samples) / len(samples), 2),
+            "mem": {"avg": int(sum(mem) / len(mem)), "max": max(mem), "limit": samples[-1].get("mem_limit")},
+            "io": {"read": sum(s.get("io_r", 0) for s in samples), "written": sum(s.get("io_w", 0) for s in samples)},
+            "net": {"received": sum(s.get("net_rx", 0) for s in samples), "sent": sum(s.get("net_tx", 0) for s in samples)},
+            "pids_max": max(s.get("pids", 0) for s in samples),
+        })
+        homes = [s for s in samples if "home" in s]
+        if homes:
+            out["home"] = {"bytes": homes[-1]["home"], "free": homes[-1].get("home_free")}
+        gs = [s["gpu"] for s in samples if s.get("gpu")]
+        if gs:
+            out["gpu"] = [{"name": gs[-1][i]["name"],
+                           "util": {"avg": round(sum(g[i].get("util") or 0 for g in gs if len(g) > i) / len(gs), 1),
+                                    "max": max(g[i].get("util") or 0 for g in gs if len(g) > i)},
+                           "mem_max": max(g[i].get("mem") or 0 for g in gs if len(g) > i),
+                           "mem_total": gs[-1][i].get("mem_total"),
+                           "power_max_w": max(g[i].get("power_w") or 0 for g in gs if len(g) > i)}
+                          for i in range(len(gs[-1]))]
+        progs = {}
+        for s in samples:
+            for p in s.get("top", []):
+                g = progs.setdefault(p["name"], {"name": p["name"], "cpu_s": 0.0, "rss_max": 0, "cmd": p.get("cmd")})
+                g["cpu_s"] += p.get("cpu", 0) / 100 * s.get("dt", 0)
+                g["rss_max"] = max(g["rss_max"], p.get("rss", 0))
+        out["programs"] = sorted(({**g, "cpu_s": round(g["cpu_s"], 1)} for g in progs.values()),
+                                 key=lambda g: g["cpu_s"], reverse=True)[:10]
+        series, bucket = [], []
+        for s in samples:
+            bucket.append(s)
+            if s["t"] - bucket[0]["t"] >= step or s is samples[-1]:
+                dt = sum(b.get("dt", 0) for b in bucket) or 1
+                series.append({"t": round(s["t"], 1),
+                               "cpu_pct": round(sum(b.get("cpu_pct", 0) for b in bucket) / len(bucket), 1),
+                               "mem": max(b.get("mem", 0) for b in bucket),
+                               "net_rx_bps": int(sum(b.get("net_rx", 0) for b in bucket) / dt),
+                               "net_tx_bps": int(sum(b.get("net_tx", 0) for b in bucket) / dt),
+                               **({"gpu_util": max((b["gpu"][0].get("util") or 0) for b in bucket if b.get("gpu")),
+                                   "gpu_mem": max((b["gpu"][0].get("mem") or 0) for b in bucket if b.get("gpu"))}
+                                  if any(b.get("gpu") for b in bucket) else {})})
+                bucket = []
+        out["series"] = series
+    rows, limits = agent_summary(since, until, by="model")
+    out["agents"] = {"by_model": rows, "limits": limits}
+    return out
+
+
+def usage_text(u, since, until):
+    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    lines = []
+    if not u["samples"]:
+        lines.append("No usage samples in this period (is sandbox-usage running in the sandbox?).")
+    else:
+        mins = (u["to"] - u["from"]) / 60
+        lines.append(f"Sandbox usage {fmt(u['from'])} -> {fmt(u['to'])}  ({mins:.0f} min, {u['samples']} samples "
+                     f"every {u['interval_s']:g} s)")
+        lines.append(f"  CPU        avg {u['cpu_pct']['avg']}%  max {u['cpu_pct']['max']}%  of {u['cpus']} CPUs "
+                     f"(avg {u['cpu_cores_avg']} cores busy)")
+        lim = u["mem"]["limit"]
+        lines.append(f"  Memory     avg {gb(u['mem']['avg'])}  max {gb(u['mem']['max'])}" + (f"  (limit {gb(lim)})" if lim else ""))
+        for g in u.get("gpu", []):
+            lines.append(f"  GPU        {g['name']}: util avg {g['util']['avg']}%  max {g['util']['max']}%,  VRAM max "
+                         f"{gb(g['mem_max'])} / {gb(g['mem_total'] or 0)},  power max {g['power_max_w']:.0f} W  "
+                         "(whole card, shared with the host)")
+        if not u.get("gpu"):
+            lines.append("  GPU        none (graphics and rendering on the CPU)")
+        lines.append(f"  Disk I/O   read {gb(u['io']['read'])}, written {gb(u['io']['written'])}")
+        lines.append(f"  Network    received {gb(u['net']['received'])}, sent {gb(u['net']['sent'])}")
+        if u.get("home"):
+            lines.append(f"  Home       {gb(u['home']['bytes'])} used" + (f", {gb(u['home']['free'])} free" if u['home'].get('free') else ""))
+        lines.append(f"  Processes  up to {u['pids_max']}")
+        if u.get("programs"):
+            lines.append("  Heaviest programs (CPU time in the period, largest memory):")
+            for p in u["programs"][:8]:
+                lines.append(f"    {p['name'][:22]:22} {p['cpu_s']:8.1f} s CPU   {gb(p['rss_max']):>8}   {(p.get('cmd') or '')[:70]}")
+    rows, limits = u["agents"]["by_model"], u["agents"]["limits"]
+    lines.append("")
+    lines.extend(agents_text(rows, limits, by="model"))
+    return "\n".join(lines) + "\n"
+
+
+def agents_text(rows, limits, by="session"):
+    fmt = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
+    if not rows:
+        return ["Agents: no model requests recorded in this period."]
+    out = ["Agents (tokens; cost estimated at API prices, see prices.json):"]
+    head = f"  {'agent':7} {'model':24} " + (f"{'session':14} " if by == "session" else "") + \
+        f"{'from':11} {'to':11} {'req':>5} {'input':>8} {'cache rd':>9} {'cache wr':>9} {'output':>8} {'est. $':>9}"
+    out.append(head)
+    tot = {"requests": 0, "tokens": 0, "cost": 0.0, "unpriced": False}
+    for g in rows:
+        c = f"{g['cost_usd']:.2f}" if g["cost_usd"] is not None else "n/a"
+        out.append(f"  {g['agent']:7} {str(g['model'])[:24]:24} " + (f"{str(g['session'])[:14]:14} " if by == "session" else "") +
+                   f"{fmt(g['first']):11} {fmt(g['last']):11} {g['requests']:5} {tok(g['input']):>8} {tok(g['cache_read']):>9} "
+                   f"{tok(g['cache_write']):>9} {tok(g['output']):>8} {c:>9}")
+        tot["requests"] += g["requests"]
+        tot["tokens"] += g["tokens"]
+        if g["cost_usd"] is None:
+            tot["unpriced"] = True
+        else:
+            tot["cost"] += g["cost_usd"]
+    out.append(f"  total: {tot['requests']} requests, {tok(tot['tokens'])} tokens, about ${tot['cost']:.2f}"
+               + ("  (models without a price in prices.json are not counted)" if tot["unpriced"] else ""))
+    for agent, lim in limits.items():
+        parts = [f"{k}: {v.get('used_pct')}% used of the {round((v.get('window_min') or 0) / 60)}h window"
+                 for k, v in lim.items() if isinstance(v, dict)]
+        if parts:
+            out.append(f"  {agent} plan limits at {fmt(lim['at'])}: " + "; ".join(parts))
+    return out
+
+
 def mirror():
     tails = [Tail(name, os.path.join(SRC, rel)) for name, rel in SOURCES.items()]
     videos = Videos()
+    agents = AgentUsage()
+    usage_alive = None
     n = 0
     while True:
         n += 1
@@ -250,6 +587,19 @@ def mirror():
                 say(f"{t.name}: {type(e).__name__}: {e}")
             with state_lock:
                 status["sources"][t.name] = {"lines_copied": t.lines, "last_line": t.last}
+        usage_tail = next(t for t in tails if t.name == "usage")
+        alive = usage_tail.last is not None and time.time() - usage_tail.last < USAGE_SILENT_AFTER
+        if usage_tail.last is not None and usage_alive is not None and alive != usage_alive:
+            event("usage_sampling_resumed" if alive else "usage_sampling_silent")
+        if usage_tail.last is not None:
+            usage_alive = alive
+        if n % 10 == 0:
+            try:
+                agents.poll()
+            except Exception as e:
+                say(f"agents: {type(e).__name__}: {e}")
+            with state_lock:
+                status["agents"] = {"records": agents.records, "files": len(agents.files)}
         if n % 3 == 0:
             try:
                 videos.poll()
@@ -341,6 +691,21 @@ def make_handler(gw):
                 except OSError:
                     lines = []
                 return self.answer(200, [json.loads(x) for x in lines])
+            if path.rstrip("/") == "/monitor/usage":
+                try:
+                    step = max(5, int(q.get("step") or 60))
+                except ValueError:
+                    return self.refuse(400, "step: seconds")
+                u = usage_summary(since, until, step)
+                if as_json:
+                    return self.answer(200, u)
+                return self.text(usage_text(u, since, until))
+            if path.rstrip("/") == "/monitor/usage/agents":
+                by = "model" if q.get("by") == "model" else "session"
+                rows, limits = agent_summary(since, until, by=by)
+                if as_json:
+                    return self.answer(200, {"rows": rows, "limits": limits})
+                return self.text("\n".join(agents_text(rows, limits, by=by)) + "\n")
             if path.rstrip("/") == "/monitor/recordings":
                 root, items = os.path.join(STORE, "videos"), []
                 for folder, _dirs, names in os.walk(root):
@@ -359,7 +724,7 @@ def make_handler(gw):
                     return self.refuse(404, "no such recording")
                 return self.send_file(target)
             return self.refuse(404, "not found: /monitor/status, /monitor/log, /monitor/exec, /monitor/events, "
-                                    "/monitor/recordings/")
+                                    "/monitor/recordings/, /monitor/usage, /monitor/usage/agents")
 
         do_HEAD = do_GET
 

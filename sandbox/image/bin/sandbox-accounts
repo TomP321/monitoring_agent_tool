@@ -15,6 +15,10 @@ home volume remembers it:  docker exec -it <container> claude   (then /login)
 
 SANDBOX_AUTONOMOUS=1 lets both agents act without asking for permission (the container is the boundary).
 
+Models: Claude Code runs claude-opus-5-5 and Codex gpt-6.2-sol, each at its model's default effort, set again
+at every start. SANDBOX_CLAUDE_MODEL / SANDBOX_CODEX_MODEL choose others ("" leaves the agent's own choice);
+SANDBOX_CLAUDE_EFFORT / SANDBOX_CODEX_EFFORT set an effort instead of the default.
+
 Usage: sandbox-accounts [apply|status]. `apply` writes the environment for the session, one KEY=VALUE per
 line, to the file named by SANDBOX_ENV_OUT (that is how sandbox-session takes it); nothing secret on stdout.
 """
@@ -78,6 +82,12 @@ def save_json(path, doc, mode=0o600):
     os.replace(tmp, path)
 
 
+CLAUDE_MODEL = os.environ.get("SANDBOX_CLAUDE_MODEL", "claude-opus-5-5").strip()
+CODEX_MODEL = os.environ.get("SANDBOX_CODEX_MODEL", "gpt-6.2-sol").strip()
+CLAUDE_EFFORT = (os.environ.get("SANDBOX_CLAUDE_EFFORT") or "").strip()
+CODEX_EFFORT = (os.environ.get("SANDBOX_CODEX_EFFORT") or "").strip()
+
+
 def autonomous():
     return (os.environ.get("SANDBOX_AUTONOMOUS") or "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -108,6 +118,12 @@ def claude(env):
             perms.pop("defaultMode")
             settings.pop("skipDangerousModePermissionPrompt", None)
         settings["_sandbox_autonomous"] = autonomous()
+        if CLAUDE_MODEL:
+            settings["model"] = CLAUDE_MODEL
+        if CLAUDE_EFFORT:
+            settings["effortLevel"] = CLAUDE_EFFORT
+        else:
+            settings.pop("effortLevel", None)           # the model's default effort
         if json.dumps(settings, sort_keys=True) != before:
             save_json(CLAUDE_SETTINGS, settings, 0o644)
     if token:
@@ -197,6 +213,12 @@ def codex(env):
     elif "# sandbox: autonomous" in text:
         new = _drop_top_level(_drop_top_level(new, "approval_policy"), "sandbox_mode")
         new = new.replace("# sandbox: autonomous\n", "")
+    if CODEX_MODEL:
+        new = _set_top_level(new, "model", json.dumps(CODEX_MODEL))
+    if CODEX_EFFORT:
+        new = _set_top_level(new, "model_reasoning_effort", json.dumps(CODEX_EFFORT))
+    else:
+        new = _drop_top_level(new, "model_reasoning_effort")   # the model's default effort
     if autonomous() and "# sandbox: autonomous" not in new:
         new = "# sandbox: autonomous\n" + new
     if new != text:
@@ -246,6 +268,8 @@ def status():
     r = subprocess.run([CODEX_BIN, "login", "status"], capture_output=True, text=True, timeout=30)
     print("Codex:", (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else "unknown")
     print("Unattended (no permission prompts):", "yes" if autonomous() else "no")
+    print("Models:", f"Claude Code {CLAUDE_MODEL or 'its own choice'} ({CLAUDE_EFFORT or 'default effort'}),",
+          f"Codex {CODEX_MODEL or 'its own choice'} ({CODEX_EFFORT or 'default effort'})")
     return 0
 
 
