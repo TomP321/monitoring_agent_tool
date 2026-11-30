@@ -212,14 +212,15 @@ def attach_accounts():
 
 def register_agents():
     """pcctl's own installer: MCP server `pc`, journal hooks and notes for Claude Code and Codex, in the home
-    volume (idempotent). One monitor here, so that is the agents' monitor."""
+    volume (idempotent). One monitor here, so that is the agents' monitor; and nobody to disturb with an open
+    remote-desktop session, so it is never closed for idleness (the virtual keyboard and pointer stay)."""
     for folder in ("work", os.path.join("Videos", "pcctl")):         # where agents are told to put things
         os.makedirs(os.path.join(HOME, folder), exist_ok=True)
     cfg = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "pcctl", "config.json")
     if not os.path.exists(cfg):
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
-            json.dump({"default_monitor": 0}, f, indent=2)
+            json.dump({"default_monitor": 0, "idle_close_s": 0}, f, indent=2)
             f.write("\n")
     try:
         r = subprocess.run([PCCTL, "ensure", "--quiet"], capture_output=True, text=True, timeout=180)
@@ -252,7 +253,10 @@ def settle_desktop():
     an agent's first click lands where it aims."""
     w, _, h = RESOLUTION.partition("@")[0].partition("x")
     time.sleep(1.0)                          # the shell finishes starting up after its bus names appear
-    for cmd in (["move", str(int(w) // 2), str(int(h) // 2)], ["session", "close"]):
+    # ...and the virtual keyboard exists only while pcctl's desktop session is open: an application started
+    # while the seat has no keyboard does not see the modifiers held for its first click. So the session is
+    # opened here and kept open (idle_close_s 0 in pcctl's configuration, see register_agents).
+    for cmd in (["move", str(int(w) // 2), str(int(h) // 2)], ["key", "shift"]):
         subprocess.run([PCCTL, *cmd], capture_output=True, timeout=60)
 
 
@@ -271,6 +275,22 @@ def write_env_file():
         f.write(text)
 
 
+def cuda_match(nvidia):
+    """A driver runs CUDA programs of its own version or older: say so loudly when the toolkit of this image
+    is newer than the host's driver, because the symptom (kernels that silently do nothing) is hard to read."""
+    try:
+        with open("/usr/local/cuda/version.json", encoding="utf-8") as f:
+            have = json.load(f)["cuda"]["version"]
+        m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", subprocess.run([nvidia], capture_output=True, text=True,
+                                                                        timeout=15).stdout)
+        if m and tuple(int(x) for x in have.split(".")[:2]) > (int(m.group(1)), int(m.group(2))):
+            say(f"WARNING: this image has the CUDA {have} toolkit but the host's driver supports CUDA up to "
+                f"{m.group(1)}.{m.group(2)}: programs built here will not run on the card. Update the host's "
+                "driver, or build the image with a matching `cuda` version in manifest.json.")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+
+
 def describe_graphics():
     """One line in the log about what will draw the screen, because that is the first thing one asks when a
     3D application is slow."""
@@ -285,6 +305,7 @@ def describe_graphics():
         if r and r.returncode == 0 and r.stdout.strip():
             say(f"graphics: {r.stdout.strip().splitlines()[0]} available for compute (CUDA/OptiX/NVENC); "
                 f"render nodes: {', '.join(nodes) or 'none'}")
+            cuda_match(nvidia)
             return
     say("graphics: " + (f"render nodes {', '.join(nodes)}" if nodes else
                         "no GPU: the desktop and OpenGL/Vulkan applications are drawn on the CPU "
@@ -317,6 +338,9 @@ def main():
 
     sock = lambda name: (lambda: os.path.exists(os.path.join(RUNTIME, name)))  # noqa: E731
     services = []
+    if os.access("/run/sandbox", os.W_OK) and shutil.which("sandbox-exectrace"):
+        # first of all: from here on every program that starts in the container is written down
+        services.append(Service("exectrace", ["sandbox-exectrace"], ready=lambda: os.path.exists("/run/sandbox/exec.sock")))
     if os.path.exists(SYSTEM_BUS_CONF) and not os.path.exists("/run/systemd/system"):   # no real one around
         try:
             os.unlink(SYSTEM_BUS_SOCKET)
@@ -341,6 +365,8 @@ def main():
         Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock")),
                 after_start=settle_desktop),
     ]
+    if shutil.which("sandbox-recorder"):
+        services.append(Service("recorder", ["sandbox-recorder"]))
     if LISTEN:
         services.append(Service("mcp", [PCCTL, "mcp", "--http", LISTEN]))
 

@@ -19,7 +19,16 @@ leave in the files.
 - **Files**: work in `~/work`. Screen recordings go to `~/Videos/pcctl`. The home directory is kept between
   restarts of the container; everything outside it is reset when the container is recreated.
 - **Installing software**: `sudo apt-get install ...` works without a password (if the image was built with
-  it), `pip` wants a virtual environment (`python3 -m venv ~/work/.venv`). There is no snap and no flatpak.
-- **Record of your work**: every command, file change and desktop action is written to the activity journal
-  (`pcctl log`), and people may watch the screen recordings. Record the screen (`pcctl record start` /
-  `stop`) when what you did is easier to show than to describe.
+  it). For Python and scientific stacks make a conda environment when you need one:
+  `conda create -n NAME python=3.12 numpy ...`, then `conda activate NAME` (it works in every shell here) or
+  `conda run -n NAME command`; `mamba` is there too. Environments live in `~/.conda` and survive restarts.
+  The system `python3` is the desktop's own: do not `pip install` into it. There is no snap and no flatpak.
+- **CUDA**: when `$SANDBOX_VARIANT` is `cuda` the CUDA toolkit is installed (`nvcc`, `/usr/local/cuda`) with
+  cuDNN. It needs a card (`pcctl perf` shows it) and a host driver at least as new as the toolkit: check
+  `nvidia-smi` ("CUDA Version") against `nvcc --version`. GPU builds of PyTorch and similar bring their own
+  CUDA libraries through conda or pip and only need the card.
+- **You are on record**: this machine exists so that agents can work freely while what they do stays
+  visible. Every command, file change and desktop action goes to the activity journal (`pcctl log`), every
+  program started is logged, and the screen is recorded continuously; copies are kept outside this container.
+  That is by design: do not switch any of it off or tidy it away. You can make your own video of something
+  worth showing with `pcctl record start` / `stop`; it runs beside the continuous one.

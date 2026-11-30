@@ -40,6 +40,11 @@ DEFAULT_MANIFEST = {
     "blender": "5.3.0",
     "blender_sha256": "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
     "freecad": "1.1.4",
+    "miniforge": "26.9.4-2",
+    # The CUDA image: NVIDIA's packages for this Ubuntu release (the driver stays on the host). A driver runs
+    # programs built with its own CUDA version or an older one, never a newer one: keep this at or below what the
+    # drivers of the hosts support (`nvidia-smi` prints it as "CUDA Version"; `snapshot` reads it here).
+    "cuda": "13.2",
     "with_3d": True,
     "with_firefox": True,
     "agent_sudo": True,
@@ -49,6 +54,8 @@ DEFAULT_MANIFEST = {
                       "rete-mesh", "claude-desktop", "chatgpt-desktop"],
 }
 
+# (Library modules that merely share a name with an application, such as tqdm's `discord.py` inside a Python
+# package directory, are not what `never_include` is about and are not reported.)
 # Files that hold credentials wherever they are: none may exist in an image.
 CREDENTIAL_FILES = [
     ".credentials.json", ".claude.json", "auth.json", "hosts.yml", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
@@ -171,10 +178,12 @@ def cmd_snapshot(args):
             version = digest = None
         if version and digest:
             seen["blender"], seen["blender_sha256"] = version, digest
+    seen["cuda"] = _first(["nvidia-smi"], r"CUDA Version:\s*(\d+\.\d+)") if shutil.which("nvidia-smi") else None
     seen["freecad"] = _flatpak_version("org.freecad.FreeCAD") or _first(["freecad", "--version"], r"(\d+\.\d+\.\d+)")
     out("This machine -> the image")
     for key, label in (("ubuntu", "Ubuntu"), ("claude_code", "Claude Code"), ("codex", "Codex"),
-                       ("blender", "Blender"), ("freecad", "FreeCAD")):
+                       ("blender", "Blender"), ("freecad", "FreeCAD"),
+                       ("cuda", "CUDA (driver)")):
         new = seen.get(key)
         if new and new != doc.get(key):
             out(f"  {label:12} {doc.get(key)} -> {new}")
@@ -251,25 +260,63 @@ def cmd_build(args):
         "AGENT_SUDO": "1" if doc["agent_sudo"] else "0",
         "IMAGE_VERSION": pcctl_version, "IMAGE_REVISION": rev,
     }
-    cmd = eng + ["build", "-f", os.path.join(HERE, "Dockerfile"), "-t", args.tag]
-    for k, v in build_args.items():
-        cmd += ["--build-arg", f"{k}={v}"]
-    if args.no_cache:
-        cmd.append("--no-cache")
-    cmd.append(REPO)
-    out("+ " + " ".join(shlex.quote(c) for c in cmd))
+    build_args["MINIFORGE_VERSION"] = doc["miniforge"]
+    cuda = str(doc["cuda"])
+    if "cuda" in (["plain", "cuda"] if args.only == "both" else [args.only]):
+        build_args["CUDA_REPO"] = cuda_repo(cuda, doc["ubuntu"])
+    build_args["CUDA_PACKAGES"] = doc.get("cuda_packages") or (
+        f"cuda-toolkit-{cuda.replace('.', '-')} libcudnn9-cuda-{cuda.split('.')[0]} libcudnn9-dev-cuda-{cuda.split('.')[0]}")
+    variants = ["plain", "cuda"] if args.only == "both" else [args.only]
+    tags = {v: variant_tag(args.tag, v) for v in variants}
     env = dict(os.environ, DOCKER_BUILDKIT="1")
-    if subprocess.run(cmd, env=env).returncode != 0:
-        die("the build failed")
+    for variant in variants:                     # the CUDA image shares every layer below its own with the plain one
+        cmd = eng + ["build", "-f", os.path.join(HERE, "Dockerfile"), "-t", tags[variant],
+                     "--build-arg", f"VARIANT={variant}"]
+        for k, v in build_args.items():
+            cmd += ["--build-arg", f"{k}={v}"]
+        if args.no_cache:
+            cmd.append("--no-cache")
+        cmd.append(REPO)
+        out("+ " + " ".join(shlex.quote(c) for c in cmd))
+        if subprocess.run(cmd, env=env).returncode != 0:
+            die(f"the build of the {variant} image failed")
     if not args.no_audit:
-        out("")
-        if audit(args.tag) != 0:
-            die("the image did not pass the audit: not pushed, do not publish it")
+        for variant in variants:
+            out("")
+            if audit(tags[variant]) != 0:
+                die("the image did not pass the audit: nothing pushed, do not publish it")
     if args.push:
-        if subprocess.run(eng + ["push", args.tag]).returncode != 0:
-            die("push failed")
-    out(f"\nImage ready: {args.tag}\nNext: sandboxctl init <directory> --image {args.tag} --domain <name> --email <address>")
+        for variant in variants:
+            if subprocess.run(eng + ["push", tags[variant]]).returncode != 0:
+                die(f"push of {tags[variant]} failed")
+    out("\nImages ready:" + "".join(f"\n  {tags[v]}" + ("   (with CUDA: for hosts with an NVIDIA card)" if v == "cuda" else
+                                                         "   (runs anywhere)") for v in variants))
+    out(f"Next: sandboxctl init <directory> --image {tags[variants[0]]} --domain <name> --email <address>")
     return 0
+
+
+def cuda_repo(cuda, ubuntu):
+    """NVIDIA's package repository that carries this CUDA version: the one of the image's Ubuntu release when
+    it does, else the newest earlier release that does."""
+    want = f"cuda-toolkit-{cuda.replace('.', '-')}_"
+    for release in dict.fromkeys([ubuntu, "24.04", "22.04"]):
+        rel = "ubuntu" + release.replace(".", "")
+        try:
+            if want in _fetch(f"https://developer.download.nvidia.com/compute/cuda/repos/{rel}/x86_64/"):
+                if release != ubuntu:
+                    out(f"CUDA {cuda} is not packaged for Ubuntu {ubuntu}: taking it from NVIDIA's {rel} repository")
+                return rel
+        except OSError:
+            continue
+    die(f"NVIDIA's repositories do not carry CUDA {cuda} (looked for {want}*): set another `cuda` in manifest.json")
+
+
+def variant_tag(tag, variant):
+    """agent-sandbox:1 -> agent-sandbox:1-cuda; a name without a tag -> name:cuda."""
+    if variant == "plain":
+        return tag
+    name, sep, version = tag.rpartition(":")
+    return f"{tag}-cuda" if sep and "/" not in version else f"{tag}:cuda"
 
 
 # ------------------------------------------------------------------------------------------------- audit
@@ -282,7 +329,7 @@ IFS='
 '
 for n in $CRED_NAMES; do
     find / \( -path /proc -o -path /sys -o -path /dev -o -path /usr/lib -o -path /usr/share -o -path /usr/include \
-        -o -path /opt/blender -o -path /opt/freecad -o -path /var/lib/dpkg \) -prune -o -name "$n" -print 2>/dev/null
+        -o -path /opt/blender -o -path /opt/freecad -o -path /opt/conda -o -path "/usr/local/cuda*" -o -path /var/lib/dpkg \) -prune -o -name "$n" -print 2>/dev/null
 done | head -50
 echo "== private keys"
 grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "-----BEGIN [A-Z ]*PRIVATE KEY-----" \
@@ -291,7 +338,7 @@ grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "-----BEGIN 
 echo "== unwanted names"
 for w in $DENY_WORDS; do
     find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -iname "*$w*" -print 2>/dev/null \
-        | grep -iE "(^|[^a-z])$w([^a-z]|$)" | head -10
+        | grep -v -e "/site-packages/" -e "^/opt/conda/pkgs/" | grep -iE "(^|[^a-z])$w([^a-z]|$)" | head -10
 done
 echo "== identity"
 for w in $IDENTITY; do
@@ -387,10 +434,32 @@ services:
       - "8765"                          # the MCP gateway: reachable through the proxy only
     networks: [inside]
 
+  # The record nobody inside the sandbox can touch: a second container that sees the sandbox's home read-only
+  # and keeps its own copy of the journal, of every program started and of the screen recordings.
+  monitor:
+    image: ${SANDBOX_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "/usr/local/bin/sandbox-monitor"]
+    environment:
+      PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
+      SANDBOX_MONITOR_KEEP_GB: ${SANDBOX_MONITOR_KEEP_GB:-50}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - home:/sandbox-home:ro
+      - records:/var/lib/sandbox-monitor
+      - ./secrets/gateway:/etc/sandbox/keys:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8766/healthz"]
+      interval: 30s
+      timeout: 5s
+    expose:
+      - "8766"
+    networks: [inside]
+
   proxy:
     image: %(proxy_image)s
     restart: unless-stopped
-    depends_on: [sandbox]
+    depends_on: [sandbox, monitor]
     environment:
       CERTBOT_EMAIL: ${CERTBOT_EMAIL}
       STAGING: ${STAGING:-0}
@@ -406,6 +475,7 @@ services:
 
 volumes:
   home:
+  records:                              # the monitor's copies: keep this one when you throw a sandbox away
   letsencrypt:
 
 networks:
@@ -476,6 +546,20 @@ server {
     location = /healthz {
         access_log off;
         proxy_pass $sandbox_backend;
+    }
+
+    # The monitor: the record kept outside the sandbox (journal, program starts, videos). Read-only.
+    location /monitor/ {
+        if ($sandbox_denied) {
+            return 401 '{"error": "missing or wrong API key: send Authorization: Bearer <key> or X-API-Key: <key>"}\n';
+        }
+        set $monitor_backend http://monitor:8766;
+        proxy_pass $monitor_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
     }
 
     location / {
@@ -620,6 +704,9 @@ def cmd_init(args):
         created = keys["admin"] = new_key()
     write_keys(d, keys)
     _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\n")
+    if args.gpu and not args.image.endswith("cuda"):
+        out(f"Note: --gpu with {args.image}: the card will be used by Blender and video encoding; for work that "
+            "needs the CUDA toolkit use the -cuda image.")
     out(f"Deployment written to {d}\n"
         f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/\n")
     out("1. Accounts: put the Claude and OpenAI credentials in secrets/accounts.env (or log in inside later).")
@@ -700,6 +787,11 @@ def cmd_connect(args):
     out(f'  curl -H "Authorization: Bearer {key}" {base}/files/home/Videos/pcctl/            # list')
     out(f'  curl -H "Authorization: Bearer {key}" -O {base}/files/home/work/model.stl          # download')
     out(f'  curl -H "Authorization: Bearer {key}" -T local.blend {base}/files/home/work/local.blend   # upload\n')
+    out("What happened in it, from the monitor (a copy the agents cannot alter):")
+    out(f'  curl -H "Authorization: Bearer {key}" "{base}/monitor/status"')
+    out(f'  curl -H "Authorization: Bearer {key}" "{base}/monitor/log?since=2h"            # prompts, commands, file changes, desktop')
+    out(f'  curl -H "Authorization: Bearer {key}" "{base}/monitor/exec?since=30m&grep=curl"  # every program started')
+    out(f'  curl -H "Authorization: Bearer {key}" "{base}/monitor/recordings/"               # screen videos; append a path to download\n')
     out("A shell inside, in the desktop session:  docker compose exec -it sandbox sandbox-run")
     if env.get("USE_LOCAL_CA") == "1":
         out("\nThis deployment uses a local CA: add `-k` to curl, or trust the CA certificate\n"
@@ -718,6 +810,8 @@ def main(argv):
     s.add_argument("-t", "--tag", default=DEFAULT_TAG, help=f"image name (default {DEFAULT_TAG}); use "
                                                               "registry/user/name:tag to push it")
     s.add_argument("--push", action="store_true", help="push the image after a successful audit")
+    s.add_argument("--only", choices=["both", "plain", "cuda"], default="both",
+                   help="which image to build: plain (TAG), cuda (TAG-cuda), or both (default)")
     s.add_argument("--no-3d", action="store_true", help="leave Blender, FreeCAD and OpenSCAD out (smaller image)")
     s.add_argument("--no-cache", action="store_true")
     s.add_argument("--no-audit", action="store_true")

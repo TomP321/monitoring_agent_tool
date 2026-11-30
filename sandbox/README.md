@@ -11,7 +11,15 @@ with or without a graphics card:
 - the **3D tools**: Blender, FreeCAD, OpenSCAD, f3d; plus Firefox, a terminal, a file manager, developer tools;
 - an **MCP gateway** over HTTP, so that an agent elsewhere can see and drive the machine, run commands on it,
   read its journal and fetch its files;
-- a **reverse proxy** (`jonasal/nginx-certbot`) in front: TLS from Let's Encrypt, access by API key.
+- a **reverse proxy** (`jonasal/nginx-certbot`) in front: TLS from Let's Encrypt, access by API key;
+- a **monitor**: a second container that keeps, out of the agents' reach, the journal, every program started
+  and a continuous recording of the screen;
+- **conda** (Miniforge) to make environments when a job needs one, and, in the `-cuda` image, NVIDIA's CUDA
+  toolkit and cuDNN.
+
+The idea: inside, an agent is free to do whatever the work takes (it is root in its container if it wants);
+what it does is always written down and filmed, and the record is kept where it cannot change it. Without
+that a sandbox is just a box.
 
 ```
 agent elsewhere ── HTTPS, API key ──► nginx-certbot ──► MCP gateway ─┐   (container "sandbox", user "agent")
@@ -20,6 +28,47 @@ agent elsewhere ── HTTPS, API key ──► nginx-certbot ──► MCP gate
 docker exec ── sandbox-run ── claude / codex ── pcctl mcp (stdio) ───┘            GNOME Shell --headless
                                                                                   PipeWire · Mesa (llvmpipe) or GPU
 ```
+
+## Free inside, on record outside
+
+Three records are made all the time, whether or not anybody asks:
+
+| Record | Made by | What |
+|---|---|---|
+| activity journal | pcctld + the agents' hooks | prompts, commands, file changes, end of turns, every screenshot, click, key press and window action, per agent |
+| program starts | `sandbox-exectrace` | every program started in the container (pid, parent, user, folder, command line), including what scripts and builds spawn; from a small library loaded into each program |
+| screen video | `sandbox-recorder` | the virtual monitor, continuously, in 5-minute segments (`~/Videos/pcctl/watch/`); an agent's own `record` runs beside it |
+
+They are written in the sandbox's home, where an agent with root could alter them. So the `monitor` container
+mounts that home **read-only** and copies everything into a volume of its own (`records`) within a second or
+two; it has no other tie to the sandbox, which can neither reach its files nor stop it. Its copy only grows:
+removing or rewriting the originals does not remove what was copied, and is itself noted as an event
+(`source_removed`, `source_truncated`, `video_removed_while_recording`, `video_changed_after_complete`,
+`screen_recording_silent` / `resumed`). Read it through the proxy, with the same API keys, read-only:
+
+```
+GET /monitor/status                    is the screen being recorded, how fresh is each source
+GET /monitor/log?since=2h&agent=claude&kinds=shell,file&grep=text&limit=200     (&format=json)
+GET /monitor/exec?since=30m&grep=curl
+GET /monitor/events
+GET /monitor/recordings/               list; add a path to download a video (Range supported)
+```
+
+What this does and does not guarantee:
+
+- What happened **before** an agent interferes is safe: it has already left the sandbox.
+- An agent that is root can still **stop** being recorded from then on (kill the recorder, unload the library):
+  nothing inside a container can prevent that. It cannot do it unseen: the recorder restarts by itself, a
+  deleted segment is replaced within seconds, and silence shows up in `/monitor/events` and `/monitor/status`.
+- Statically linked programs do not announce their own start (what they launch does). The exec trail is
+  complete for ordinary programs, not a kernel audit; for that, audit on the Docker host.
+- Building the image with `"agent_sudo": false` in `manifest.json` takes root away from the agents, at the
+  price of `apt-get install`; they can still stop processes that run as their own user.
+
+Settings (environment of the `sandbox` service): `SANDBOX_WATCH=0` switches the continuous recording off,
+`SANDBOX_WATCH_SEGMENT_S` (300), `SANDBOX_WATCH_FPS` (8), `SANDBOX_WATCH_MAX_SIDE` (1280),
+`SANDBOX_WATCH_FORMAT` (mp4), `SANDBOX_WATCH_KEEP_GB` (10). Of the `monitor` service:
+`SANDBOX_MONITOR_KEEP_GB` (50; beyond it the oldest videos go, text records stay).
 
 ## What gets into the image, and what cannot
 
@@ -51,8 +100,23 @@ sandbox/sandboxctl snapshot                       # optional: pin the versions t
 sandbox/sandboxctl build -t registry.example.org/you/agent-sandbox:1 --push
 ```
 
-`manifest.json` holds the versions (Ubuntu, Claude Code, Codex, Blender, FreeCAD) and the switches (`with_3d`,
-`with_firefox`, `agent_sudo`). `--no-3d` builds a smaller image without the 3D applications. The engine is
+`build` makes **two images** from the same Dockerfile and audits both:
+
+| Tag | | Size to pull |
+|---|---|---|
+| `...:1` | runs anywhere, with or without a graphics card | about 3.3 GB |
+| `...:1-cuda` | the same plus NVIDIA's CUDA toolkit (`nvcc`, libraries, headers) and cuDNN, for hosts with an NVIDIA card | about 8 GB |
+
+`--only plain` or `--only cuda` builds one. Both images can use a card for Blender and video encoding; the
+`-cuda` one is for work that compiles or links against CUDA. **The CUDA version must not be newer than what
+the hosts' drivers support** (a driver runs its own CUDA version or older; with a newer toolkit, GPU code
+compiles and then silently does nothing). `nvidia-smi` prints the supported version as "CUDA Version";
+`snapshot` writes this machine's into `manifest.json` (`"cuda": "13.2"`), and the sandbox warns in its log at
+start when image and host do not match. When NVIDIA has no packages of that version for the image's Ubuntu
+release, they are taken from its repository for an earlier release.
+
+`manifest.json` holds the versions (Ubuntu, Claude Code, Codex, Blender, FreeCAD, Miniforge, CUDA) and the
+switches (`with_3d`, `with_firefox`, `agent_sudo`). `--no-3d` builds smaller images without the 3D applications. The engine is
 `docker` (or `podman`); `SANDBOX_DOCKER="sudo docker"` when your user is not in the docker group.
 
 ## Run
@@ -71,7 +135,7 @@ sandboxctl connect ~/sandbox1                  # the commands to register it in 
 
 | File | What |
 |---|---|
-| `compose.yaml` | two services: `sandbox` (the image) and `proxy` (nginx-certbot); volumes `home` and `letsencrypt` |
+| `compose.yaml` | three services: `sandbox` (the image), `monitor` (the same image, keeping the record) and `proxy` (nginx-certbot); volumes `home`, `records` and `letsencrypt` |
 | `compose.gpu.yaml` | added with `--gpu`: gives the sandbox the host's NVIDIA card |
 | `.env` | name, image, domain, resolution of the virtual monitor, ports |
 | `nginx/user_conf.d/sandbox.conf` | the HTTPS server: certificate paths, API-key check, proxy to the gateway |
@@ -194,6 +258,9 @@ the container log says what draws the screen.
 | `sandbox-session` | PID of the session: starts and restarts session bus, PipeWire, WirePlumber, GNOME Shell, pcctld, the MCP gateway; logs to the container log and to `~/.local/state/sandbox/logs/` |
 | `sandbox-accounts` | attaches the accounts, sets the agents up for unattended work, writes the notes agents read |
 | `sandbox-run` | run a command inside the desktop session from `docker exec` |
+| `sandbox-recorder`, `sandbox-exectrace` | the continuous screen recording and the trail of program starts |
+| `sandbox-monitor` | entry point of the `monitor` container |
+| `/opt/conda` | Miniforge; `conda` and `mamba` are on the PATH, `conda activate` works in every shell; environments and package cache live in `~/.conda` (the home volume) |
 | `codex` | wrapper: with `SANDBOX_AUTONOMOUS=1` adds the two switches Codex has for externally sandboxed machines |
 | `/usr/local/share/sandbox/AGENT_NOTES.md` | what agents are told about the machine (goes into `CLAUDE.md` / `AGENTS.md`) |
 

@@ -298,6 +298,7 @@ python3 -m unittest tests.test_recorder                  # screen recorder: file
 python3 -m unittest tests.test_panel                     # panel logic that needs no display
 python3 -m unittest tests.test_videos                    # the list of recordings
 python3 -m unittest tests.test_gateway                   # MCP over HTTP: keys, sessions, shell, files (20 tests)
+python3 -m unittest tests.test_sandbox_monitor           # the sandbox monitor: its copy only grows
 python3 tests/isolated_ensure_test.py "$(mktemp -d)"     # registration logic against a throw-away HOME
 pcctl selftest                                           # live end-to-end checks
 ```

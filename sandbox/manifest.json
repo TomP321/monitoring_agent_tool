@@ -18,5 +18,7 @@
     "rete-mesh",
     "claude-desktop",
     "chatgpt-desktop"
-  ]
+  ],
+  "miniforge": "26.9.4-2",
+  "cuda": "13.2"
 }

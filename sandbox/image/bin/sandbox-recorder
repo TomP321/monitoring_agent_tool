@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+"""The sandbox records its own screen all the time, in segments, whether or not an agent asks for a video.
+
+It is a client of pcctld like any other, but its recordings are of the "watch" kind: they do not stop an agent
+from making its own recording, and an agent's `record stop` does not end them. Segments go to
+~/Videos/pcctl/watch/; the monitor container copies them out of the agent's reach (see sandbox-monitor).
+
+    SANDBOX_WATCH            1      0 = no continuous recording
+    SANDBOX_WATCH_SEGMENT_S  300    length of a segment
+    SANDBOX_WATCH_FPS        8      frames per second at most (a still screen costs next to nothing)
+    SANDBOX_WATCH_MAX_SIDE   1280   longest side of the video, 0 = the monitor's resolution
+    SANDBOX_WATCH_FORMAT     mp4    mp4 or webm
+    SANDBOX_WATCH_KEEP_GB    10     oldest segments are deleted beyond this (the monitor keeps its own copies)
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.environ.get("PCCTL_ROOT") or "/opt/pcctl")
+from pcctl.client import Client, DaemonError, DaemonUnavailable  # noqa: E402
+
+HOME = os.path.expanduser("~")
+DIR = os.path.join(HOME, "Videos", "pcctl", "watch")
+SEGMENT = max(30, int(os.environ.get("SANDBOX_WATCH_SEGMENT_S") or 300))
+FPS = int(os.environ.get("SANDBOX_WATCH_FPS") or 8)
+MAX_SIDE = int(os.environ.get("SANDBOX_WATCH_MAX_SIDE") or 1280)
+FORMAT = (os.environ.get("SANDBOX_WATCH_FORMAT") or "mp4").lower()
+KEEP = float(os.environ.get("SANDBOX_WATCH_KEEP_GB") or 10) * 1e9
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def prune():
+    try:
+        files = sorted((os.path.join(DIR, n) for n in os.listdir(DIR)), key=os.path.getmtime)
+    except OSError:
+        return
+    total = sum(os.path.getsize(f) for f in files if os.path.isfile(f))
+    for f in files[:-1]:
+        if total <= KEEP:
+            break
+        try:
+            total -= os.path.getsize(f)
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def main():
+    if (os.environ.get("SANDBOX_WATCH") or "1").strip().lower() in ("0", "false", "no", "off"):
+        say("continuous recording is switched off (SANDBOX_WATCH=0)")
+        while True:
+            time.sleep(3600)
+    os.makedirs(DIR, exist_ok=True)
+    daemon = Client("sandbox-recorder", autostart=False, timeout=30)
+    say(f"recording the screen continuously: {SEGMENT} s segments, up to {FPS} fps, {FORMAT} -> {DIR}")
+    failures = 0
+    while True:
+        os.makedirs(DIR, exist_ok=True)                  # every time: the folder may have been removed meanwhile
+        prune()
+        path = os.path.join(DIR, time.strftime("watch-%Y%m%d-%H%M%S.") + FORMAT)
+        try:
+            rec = daemon.call("record", action="start", watch=True, seconds=SEGMENT, fps=FPS,
+                              max_side=MAX_SIDE or None, path=path)
+        except (DaemonError, DaemonUnavailable, OSError) as e:
+            failures += 1
+            if failures in (1, 10) or failures % 100 == 0:
+                say(f"cannot record ({e}); trying again")
+            time.sleep(min(2 * failures, 15))
+            continue
+        if failures:
+            say("recording again")
+        failures = 0
+        deadline = time.monotonic() + SEGMENT + 30
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            try:
+                active = daemon.call("record", action="status")["active"]
+            except (DaemonError, DaemonUnavailable, OSError):
+                break                                    # the daemon went away: the segment ended with it
+            if not any(r["id"] == rec["id"] for r in active):
+                break
+            if not os.path.exists(rec["path"]):          # removed under our feet: nothing visible is being
+                say(f"{rec['path']} was removed while recording: starting a new segment")     # recorded any more
+                try:
+                    daemon.call("record", action="stop", id=rec["id"], watch=True)
+                except (DaemonError, DaemonUnavailable, OSError):
+                    pass
+                break
+
+
+if __name__ == "__main__":
+    sys.exit(main())

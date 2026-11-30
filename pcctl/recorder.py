@@ -76,6 +76,9 @@ class Recording:
         self.error = None
         self.pipeline = self.sc = self.sub = None
         self.done = threading.Event()
+        # True for the continuous recording a supervised machine keeps of itself (see sandbox/): it does not
+        # take the place of an agent's own recording and is not the one meant by "the recording".
+        self.watch = False
 
     def info(self):
         end = self.ended if self.ended is not None else time.monotonic()
@@ -94,6 +97,8 @@ class Recording:
             out["error"] = self.error
         if self.who:
             out["agent"] = self.who.get("key") or self.who.get("kind")
+        if self.watch:
+            out["watch"] = True
         return out
 
 
@@ -136,7 +141,7 @@ class Recorder:
 
     # ------------------------------------------------------------------ start
     def start(self, monitor=None, fps=None, seconds=None, max_side=None, path=None, who=None, client=None,
-              format=None):
+              format=None, watch=False):
         d = self.desktop
         mons = d.sess["mons"] if d.sess is not None else d.read_layout()
         m = d.choose(mons, monitor) if hasattr(d, "choose") else d.pick(mons, monitor)
@@ -158,7 +163,7 @@ class Recorder:
         if limit <= 0:
             raise DesktopError("seconds must be positive")
         with self.lock:
-            if any(r.monitor.connector == m.connector for r in self.active.values()):
+            if any(r.monitor.connector == m.connector and r.watch == bool(watch) for r in self.active.values()):
                 raise DesktopError(f"monitor {m.index} is already being recorded (see `record status`)")
             if len(self.active) >= MAX_ACTIVE:
                 raise DesktopError("too many recordings are running")
@@ -178,6 +183,7 @@ class Recorder:
                 scale = f"videoscale ! video/x-raw,width={w},height={h} ! "
             self.n += 1
             rec = Recording(f"r{self.n}", m, path, fps, limit, (w, h), who, client)
+            rec.watch = bool(watch)
             try:
                 threads = max(1, min(os.cpu_count() or 1, 8))
                 self._launch(rec, scale, encoder_chains(fmt, fps, threads, rec_q, h264_qp, limit,
@@ -330,27 +336,32 @@ class Recorder:
 
     # ------------------------------------------------------------------ stop / status
     def find(self, rid=None):
-        """The recording meant by `rid` (or the only/most recent one), active or finished."""
+        """The recording meant by `rid` (or the only/most recent one), active or finished. Without an id the
+        machine's own continuous recording is never the one meant."""
         with self.lock:
             if rid:
                 rec = self.active.get(str(rid)) or next((r for r in self.finished if r.id == str(rid)), None)
                 if rec is None:
                     raise DesktopError(f"no recording {rid!r}; " + self._known())
                 return rec
-            if len(self.active) == 1:
-                return next(iter(self.active.values()))
-            if len(self.active) > 1:
-                raise DesktopError("several recordings are running, say which `id`: " + ", ".join(self.active))
-            if self.finished:
-                return self.finished[-1]
+            active = [r for r in self.active.values() if not r.watch]
+            if len(active) == 1:
+                return active[0]
+            if len(active) > 1:
+                raise DesktopError("several recordings are running, say which `id`: " + ", ".join(r.id for r in active))
+            finished = [r for r in self.finished if not r.watch]
+            if finished:
+                return finished[-1]
             raise DesktopError("no recording is running")
 
     def _known(self):
         ids = list(self.active) + [r.id for r in self.finished[-5:]]
         return ("known: " + ", ".join(ids)) if ids else "nothing was recorded since the daemon started"
 
-    def stop(self, rid=None, reason="requested", by=None):
+    def stop(self, rid=None, reason="requested", by=None, watch=False):
         rec = self.find(rid)
+        if rec.watch and not watch:
+            raise DesktopError(f"recording {rec.id} is the machine's own continuous recording, not yours to stop")
         already = rec.ended is not None or rec.stop_reason is not None
         if not already:
             rec.stopped_by = by

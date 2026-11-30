@@ -587,20 +587,21 @@ class Daemon:
 
     # ------------------------------------------------------------------ RPC: screen recording
     def rpc_record(self, action="status", monitor=None, fps=None, seconds=None, max_side=None, path=None,
-                   id=None, frames=0, client=None, format=None):
+                   id=None, frames=0, client=None, format=None, watch=False):
         """Record a monitor to a video file: start | stop | status, and `frames` for stills out of a recording."""
         r = self.recorder
         who = getattr(self.ctx, "agent", None)
         who = {"kind": str(who.get("kind") or "other")[:32], "key": str(who.get("key") or "")[:64]} if who else None
         if action == "start":
-            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client, format=format)
-            if who:                    # the band stays on for as long as the screen is being recorded
+            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client, format=format,
+                           watch=bool(watch))
+            if who and not watch:                    # the band stays on for as long as the screen is being recorded
                 self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10, [info["monitor"]])
             return info
         if action == "stop":
             info = r.stop(id, by=types.SimpleNamespace(agent=who, client=client,
                                                        peer=getattr(self.ctx, "peer", None),
-                                                       req=getattr(self.ctx, "req", 0)))
+                                                       req=getattr(self.ctx, "req", 0)), watch=bool(watch))
             if frames:
                 info["stills"] = self._stills(info["path"], frames, max_side)
             return info

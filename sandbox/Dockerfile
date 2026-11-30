@@ -10,8 +10,12 @@
 # Build it with `sandbox/sandboxctl build` (which passes the versions found on this machine), or by hand from
 # the repository root:  docker build -f sandbox/Dockerfile -t agent-sandbox .
 
+# Two images come out of this file: VARIANT=plain, and VARIANT=cuda with NVIDIA's CUDA toolkit on top. Both run
+# with or without a graphics card; the CUDA one is for hosts that have an NVIDIA card and work that compiles or
+# links against CUDA.
 ARG UBUNTU_VERSION=26.04
-FROM ubuntu:${UBUNTU_VERSION} AS base
+ARG VARIANT=plain
+FROM ubuntu:${UBUNTU_VERSION} AS os
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 
@@ -105,6 +109,20 @@ RUN set -eux; cd /tmp; f="codex-x86_64-unknown-linux-musl.tar.gz"; \
     tar -xzf "$f"; install -D -m 0755 codex-x86_64-unknown-linux-musl /opt/codex/codex; rm -f "$f" codex-x86_64-unknown-linux-musl; \
     HOME=/tmp/codex-home /opt/codex/codex --version; rm -rf /tmp/codex-home
 
+# --- conda (Miniforge, conda-forge): environments are made when a job needs one, and live in the home volume ----
+ARG MINIFORGE_VERSION=26.9.4-2
+RUN set -eux; cd /tmp; f="Miniforge3-${MINIFORGE_VERSION}-Linux-x86_64.sh"; \
+    base="https://github.com/conda-forge/miniforge/releases/download/${MINIFORGE_VERSION}"; \
+    curl -fsSL -O "$base/$f"; curl -fsSL -O "$base/$f.sha256"; \
+    echo "$(cut -d' ' -f1 "$f.sha256")  $f" | sha256sum -c -; \
+    HOME=/tmp/conda-home bash "$f" -b -p /opt/conda; rm -rf "$f" "$f.sha256" /tmp/conda-home; \
+    printf 'channels:\n  - conda-forge\nauto_activate_base: false\nalways_yes: true\nenvs_dirs:\n  - ~/.conda/envs\npkgs_dirs:\n  - ~/.conda/pkgs\n' > /opt/conda/.condarc; \
+    ln -s /opt/conda/etc/profile.d/conda.sh /etc/profile.d/conda.sh; \
+    /opt/conda/bin/conda clean -afy >/dev/null; rm -rf /root/.conda /root/.cache; \
+    /opt/conda/bin/conda --version
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/conda/condabin \
+    BASH_ENV=/etc/sandbox/bashenv.sh
+
 # --- the user the agents work as ------------------------------------------------------------------------------
 ARG AGENT_UID=1000
 ARG AGENT_SUDO=1
@@ -113,10 +131,36 @@ RUN set -eux; \
     groupadd -g "$AGENT_UID" agent; useradd -m -u "$AGENT_UID" -g agent -G video,audio,render -s /bin/bash agent; \
     if [ "$AGENT_SUDO" = "1" ]; then echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent; chmod 0440 /etc/sudoers.d/agent; fi; \
     install -d -m 0700 -o agent -g agent "/run/user/$AGENT_UID"; \
-    install -d -m 0755 -o agent -g agent /run/dbus; \
+    install -d -m 0755 -o agent -g agent /run/dbus /run/sandbox /var/lib/sandbox-monitor; \
     rm -rf /run/systemd; \
     install -d -m 1777 /tmp/.X11-unix /tmp/.ICE-unix; \
     dbus-uuidgen --ensure=/etc/machine-id
+
+# --- the two variants -----------------------------------------------------------------------------------------
+FROM os AS os-plain
+
+FROM os AS os-cuda
+# NVIDIA's own package repository. The driver is not here: it belongs to the host and is handed to the container
+# by the NVIDIA Container Toolkit (docker run --gpus all). A driver runs CUDA of its own version or older, never
+# newer, so the toolkit version follows the hosts' drivers; when NVIDIA's repository for this Ubuntu release
+# does not carry that version, sandboxctl names the repository of an earlier release that does (CUDA_REPO): the
+# packages install under /usr/local/cuda-X.Y and depend on little else.
+ARG CUDA_PACKAGES="cuda-toolkit-13-2 libcudnn9-cuda-13 libcudnn9-dev-cuda-13"
+ARG CUDA_REPO=""
+ARG UBUNTU_VERSION
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    set -eux; rel="${CUDA_REPO:-ubuntu$(echo "$UBUNTU_VERSION" | tr -d .)}"; cd /tmp; \
+    curl -fsSL -O "https://developer.download.nvidia.com/compute/cuda/repos/$rel/x86_64/cuda-keyring_1.1-1_all.deb"; \
+    dpkg -i cuda-keyring_1.1-1_all.deb; rm cuda-keyring_1.1-1_all.deb; \
+    apt-get update && apt-get install -y --no-install-recommends $CUDA_PACKAGES; \
+    ls -d /usr/local/cuda
+ENV PATH=/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/conda/condabin \
+    CUDA_HOME=/usr/local/cuda \
+    LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
+    NVIDIA_VISIBLE_DEVICES=all
+
+FROM os-${VARIANT} AS final
+ARG AGENT_UID=1000
 
 # --- pcctl and the sandbox's own programs ---------------------------------------------------------------------
 COPY bin /opt/pcctl/bin
@@ -126,13 +170,19 @@ COPY data /opt/pcctl/data
 COPY sandbox/image/bin/ /usr/local/bin/
 COPY sandbox/image/etc/ /etc/
 COPY sandbox/image/share/ /usr/local/share/sandbox/
+COPY sandbox/image/src/ /usr/local/src/sandbox/
 RUN set -eux; ln -s /opt/pcctl/bin/pcctl /usr/local/bin/pcctl; \
     mkdir -p /usr/share/gnome-shell/extensions; \
     ln -s /opt/pcctl/extension/pcctl@local /usr/share/gnome-shell/extensions/pcctl@local; \
     python3 -m compileall -q /opt/pcctl/pcctl; \
-    chmod 0755 /usr/local/bin/sandbox-session /usr/local/bin/sandbox-accounts /usr/local/bin/sandbox-run /usr/local/bin/codex; \
+    chmod 0755 /usr/local/bin/sandbox-* /usr/local/bin/codex; \
+    gcc -O2 -fPIC -shared -Wall -o /usr/local/lib/sandbox-exectrace.so /usr/local/src/sandbox/exectrace.c; \
     HOME=/tmp/pcctl-home pcctl --version; rm -rf /tmp/pcctl-home /root/.cache /root/.local /root/.config
 
+# From the next line on, every program started in the image reports itself (see sandbox-exectrace).
+RUN echo /usr/local/lib/sandbox-exectrace.so > /etc/ld.so.preload
+
+ARG VARIANT
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 LABEL org.opencontainers.image.title="agent-sandbox" \
@@ -143,6 +193,7 @@ LABEL org.opencontainers.image.title="agent-sandbox" \
 ENV XDG_RUNTIME_DIR=/run/user/${AGENT_UID} \
     DISABLE_AUTOUPDATER=1 \
     SANDBOX_IMAGE_VERSION=${IMAGE_VERSION} \
+    SANDBOX_VARIANT=${VARIANT} \
     NVIDIA_DRIVER_CAPABILITIES=all
 
 USER agent

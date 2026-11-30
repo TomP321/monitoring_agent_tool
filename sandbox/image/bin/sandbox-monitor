@@ -1,0 +1,400 @@
+#!/usr/bin/python3
+"""The record of what happens in the sandbox, kept where the agents cannot reach it.
+
+Agents in the sandbox are free: they are root in their container if they want to be, so anything stored there
+can be changed by them. This program runs in a second container. It sees the sandbox's home read-only and
+keeps, in a volume of its own, a copy that only grows:
+
+    journal/   every line of the activity journal (prompts, commands, file changes, desktop actions)
+    exec/      every program started in the sandbox
+    videos/    the continuous screen recording and the recordings agents made
+    events.jsonl   what the monitor itself noticed: a source file cut short or replaced, a file changed after
+                   it was complete, the screen recording going silent and coming back
+
+Lines are copied within a second of being written and never removed when the original is; so what an agent
+did is on record even if the agent then deletes it, and a gap in the record is itself visible.
+
+It also answers read-only HTTP requests (behind the reverse proxy, with the sandbox's API keys):
+
+    GET /monitor/status                 is recording alive, how fresh is each source, how much is stored
+    GET /monitor/log?since=2h&agent=claude&kinds=shell,file&grep=text&limit=200[&format=json]
+    GET /monitor/exec?since=30m&grep=curl&limit=500
+    GET /monitor/events
+    GET /monitor/recordings/            list;  GET /monitor/recordings/<path>  a video (Range supported)
+
+    SANDBOX_MONITOR_SOURCE   /sandbox-home            the sandbox's home, mounted read-only
+    SANDBOX_MONITOR_STORE    /var/lib/sandbox-monitor the volume of the copies
+    SANDBOX_MONITOR_LISTEN   0.0.0.0:8766
+    SANDBOX_MONITOR_KEEP_GB  50     beyond this the oldest videos are deleted (text records are kept)
+"""
+
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+from http.server import ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+sys.path.insert(0, os.environ.get("PCCTL_ROOT") or "/opt/pcctl")
+from pcctl import gateway, journal  # noqa: E402
+
+SRC = os.environ.get("SANDBOX_MONITOR_SOURCE") or "/sandbox-home"
+STORE = os.environ.get("SANDBOX_MONITOR_STORE") or "/var/lib/sandbox-monitor"
+LISTEN = os.environ.get("SANDBOX_MONITOR_LISTEN", "0.0.0.0:8766")
+KEEP = float(os.environ.get("SANDBOX_MONITOR_KEEP_GB") or 50) * 1e9
+VIDEO_EXT = (".mp4", ".webm", ".mkv")
+SILENT_AFTER = 45            # seconds without a new frame on disk before the recording counts as stopped
+STABLE_AFTER = 90            # seconds without change before a video counts as complete
+
+SOURCES = {                  # name -> file in the sandbox's home
+    "journal": ".local/state/pcctl/activity.jsonl",
+    "exec": ".local/state/sandbox/exec.jsonl",
+}
+state_lock = threading.Lock()
+status = {"started": time.time(), "sources": {}, "recording": {"alive": None, "last_frame": None}, "videos": 0}
+
+
+def say(msg):
+    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def event(kind, **detail):
+    e = {"t": round(time.time(), 3), "time": time.strftime("%Y-%m-%d %H:%M:%S"), "event": kind, **detail}
+    with open(os.path.join(STORE, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    say(f"EVENT {kind} {json.dumps(detail, ensure_ascii=False)}")
+
+
+class Tail:
+    """Copies what is appended to a file of the sandbox into daily files of the store. The file being
+    rotated is normal; the file getting shorter, or vanishing while it had content, is recorded as an event."""
+
+    def __init__(self, name, path):
+        self.name, self.path = name, path
+        self.dir = os.path.join(STORE, name)
+        os.makedirs(self.dir, exist_ok=True)
+        self.f = None
+        self.ino = None
+        self.pos = 0
+        self.partial = b""
+        self.lines = 0
+        self.last = None
+        self.resume()
+
+    def resume(self):
+        """After a restart: go on from where the copy stopped, when the source is still the same file."""
+        try:
+            with open(os.path.join(self.dir, ".position"), encoding="utf-8") as f:
+                saved = json.load(f)
+            st = os.stat(self.path)
+            if saved["ino"] == st.st_ino and saved["pos"] <= st.st_size:
+                self.f = open(self.path, "rb")
+                self.ino, self.pos = st.st_ino, saved["pos"]
+                self.f.seek(self.pos)
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def save(self):
+        tmp = os.path.join(self.dir, ".position.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"ino": self.ino, "pos": self.pos}, f)
+        os.replace(tmp, os.path.join(self.dir, ".position"))
+
+    def write(self, data):
+        lines = (self.partial + data).split(b"\n")
+        self.partial = lines.pop()
+        if not lines:
+            return
+        with open(os.path.join(self.dir, time.strftime(f"{self.name}-%Y%m%d.jsonl")), "ab") as out:
+            out.write(b"\n".join(lines) + b"\n")
+        self.lines += len(lines)
+        self.last = time.time()
+
+    def poll(self):
+        if self.f is not None:
+            data = self.f.read()
+            if data:
+                self.pos += len(data)
+                self.write(data)
+            try:
+                size = os.fstat(self.f.fileno()).st_size
+            except OSError:
+                size = self.pos
+            if size < self.pos:                      # same file, shorter than what was already copied
+                event("source_truncated", source=self.name, copied_bytes=self.pos, size_now=size)
+                self.f.seek(0)
+                self.pos, self.partial = 0, b""
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            st = None
+        if st is None:
+            if self.f is not None and self.pos > 0 and not os.path.exists(self.path + ".1"):
+                event("source_removed", source=self.name, copied_bytes=self.pos)   # not a rotation: it is gone
+            if self.f is not None:
+                self.f.close()
+                self.f = self.ino = None
+                self.pos = 0
+            return
+        if self.f is None or st.st_ino != self.ino:   # first time, or rotated / replaced: take the new file
+            if self.f is not None:
+                self.f.close()
+            try:
+                self.f = open(self.path, "rb")
+            except OSError:
+                self.f = None
+                return
+            self.ino, self.pos, self.partial = os.fstat(self.f.fileno()).st_ino, 0, b""
+        self.save()
+
+
+class Videos:
+    """Copies the video files of the sandbox. A file that is still growing is copied again as it grows; one
+    that changes after it was complete is kept under both versions."""
+
+    def __init__(self):
+        self.src = os.path.join(SRC, "Videos", "pcctl")
+        self.dst = os.path.join(STORE, "videos")
+        os.makedirs(self.dst, exist_ok=True)
+        self.seen = {}                               # relative path -> (size, mtime_ns, copied at, final)
+        self.alive = None
+
+    def scan(self):
+        found = {}
+        for root, _dirs, names in os.walk(self.src):
+            for n in names:
+                if n.lower().endswith(VIDEO_EXT):
+                    p = os.path.join(root, n)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    found[os.path.relpath(p, self.src)] = (st.st_size, st.st_mtime_ns)
+        return found
+
+    def poll(self):
+        now = time.time()
+        found = self.scan()
+        newest_watch = max((m / 1e9 for rel, (_s, m) in found.items() if rel.startswith("watch" + os.sep)), default=None)
+        for rel, (size, mtime) in found.items():
+            old = self.seen.get(rel)
+            if old and old[0] == size and old[1] == mtime:
+                if not old[3] and now - mtime / 1e9 > STABLE_AFTER:
+                    self.seen[rel] = (size, mtime, old[2], True)
+                continue
+            if old and now - old[2] < 10 and now - mtime / 1e9 < 10:
+                continue                             # still growing: not more often than every 10 seconds
+            target = os.path.join(self.dst, rel)
+            if old and old[3]:                       # complete, and now different: keep what we had
+                base, ext = os.path.splitext(target)
+                kept = f"{base}.before-{time.strftime('%Y%m%d-%H%M%S')}{ext}"
+                try:
+                    os.replace(target, kept)
+                    event("video_changed_after_complete", file=rel, kept_as=os.path.relpath(kept, self.dst))
+                except OSError:
+                    pass
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(os.path.join(self.src, rel), target + ".part")
+                os.replace(target + ".part", target)
+                self.seen[rel] = (size, mtime, now, False)
+            except OSError as e:
+                say(f"cannot copy {rel}: {e}")
+        for rel in [r for r in self.seen if r not in found]:
+            old = self.seen.pop(rel)
+            if not old[3]:                           # removed while it was being written
+                event("video_removed_while_recording", file=rel)
+        alive = newest_watch is not None and now - newest_watch < SILENT_AFTER
+        if self.alive is not None and alive != self.alive:
+            event("screen_recording_resumed" if alive else "screen_recording_silent",
+                  last_frame=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(newest_watch)) if newest_watch else None)
+        self.alive = alive
+        with state_lock:
+            status["recording"] = {"alive": alive, "last_frame": newest_watch}
+            status["videos"] = len(found)
+
+    def prune(self):
+        files = []
+        for root, _dirs, names in os.walk(self.dst):
+            for n in names:
+                p = os.path.join(root, n)
+                try:
+                    st = os.stat(p)
+                    files.append((st.st_mtime, st.st_size, p))
+                except OSError:
+                    pass
+        total = sum(f[1] for f in files)
+        for _m, size, p in sorted(files):
+            if total <= KEEP:
+                break
+            try:
+                os.unlink(p)
+                total -= size
+                event("old_video_deleted_for_space", file=os.path.relpath(p, self.dst))
+            except OSError:
+                pass
+
+
+def mirror():
+    tails = [Tail(name, os.path.join(SRC, rel)) for name, rel in SOURCES.items()]
+    videos = Videos()
+    n = 0
+    while True:
+        n += 1
+        for t in tails:
+            try:
+                t.poll()
+            except Exception as e:
+                say(f"{t.name}: {type(e).__name__}: {e}")
+            with state_lock:
+                status["sources"][t.name] = {"lines_copied": t.lines, "last_line": t.last}
+        if n % 3 == 0:
+            try:
+                videos.poll()
+                if n % 600 == 0:
+                    videos.prune()
+            except Exception as e:
+                say(f"videos: {type(e).__name__}: {e}")
+        time.sleep(1)
+
+
+# ------------------------------------------------------------------------------------------------- reading
+def stored_lines(name, since=None):
+    """Parsed lines of a stored record, oldest first; daily files older than `since` are skipped."""
+    folder = os.path.join(STORE, name)
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl"))
+    except OSError:
+        return
+    first = time.strftime(f"{name}-%Y%m%d.jsonl", time.localtime(since - 86400)) if since else ""
+    for n in names:
+        if n < first:
+            continue
+        with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and isinstance(e.get("t"), (int, float)):
+                    yield e
+
+
+def make_handler(gw):
+    base = gateway.make_handler(gw)
+
+    class Handler(base):
+        server_version = "sandbox-monitor"
+
+        def text(self, body):
+            return self.answer(200, body.encode(), ctype="text/plain; charset=utf-8")
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            path, q = unquote(url.path), {k: v[-1] for k, v in parse_qs(url.query).items()}
+            if path == "/healthz":
+                return self.answer(200, {"ok": True})
+            if self.allowed() is None:
+                return None
+            try:
+                since = journal.parse_when(q["since"]) if q.get("since") else None
+                until = journal.parse_when(q["until"]) if q.get("until") else None
+                limit = max(1, min(int(q.get("limit") or 200), 20000))
+            except ValueError as e:
+                return self.refuse(400, str(e))
+            as_json = q.get("format") == "json"
+            if path == "/monitor/status":
+                with state_lock:
+                    doc = json.loads(json.dumps(status))
+                usage = shutil.disk_usage(STORE)
+                doc["store"] = {"path": STORE, "free_gb": round(usage.free / 1e9, 1)}
+                doc["now"] = time.time()
+                return self.answer(200, doc)
+            if path == "/monitor/log":
+                keep = journal.make_filter(agent=q.get("agent"), ops=q.get("ops"), acts=q.get("changes") == "1",
+                                           errors=q.get("errors") == "1", grep=q.get("grep"), since=since,
+                                           until=until, kinds=q.get("kinds"))
+                # by the time each operation began: a long command is written down when it ends
+                entries = sorted((e for e in stored_lines("journal", since) if e.get("op") and keep(e)),
+                                 key=lambda e: e["t"])[-limit:]
+                if as_json:
+                    return self.answer(200, entries)
+                return self.text("\n".join(journal.format_entry(e, date=True) for e in entries) + "\n"
+                                 if entries else "No operations recorded match these filters.\n")
+            if path == "/monitor/exec":
+                grep = (q.get("grep") or "").lower()
+                entries = [e for e in stored_lines("exec", since)
+                           if (since is None or e["t"] >= since) and (until is None or e["t"] <= until)
+                           and (not grep or grep in str(e.get("cmd", "")).lower())][-limit:]
+                if as_json:
+                    return self.answer(200, entries)
+                return self.text("".join(
+                    f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['t']))}  pid {e.get('pid')} "
+                    f"(parent {e.get('ppid')}, uid {e.get('uid')})  {e.get('cwd')}  $ {e.get('cmd')}\n"
+                    for e in entries) or "No program starts recorded match these filters.\n")
+            if path == "/monitor/events":
+                try:
+                    with open(os.path.join(STORE, "events.jsonl"), encoding="utf-8") as f:
+                        lines = f.read().splitlines()[-limit:]
+                except OSError:
+                    lines = []
+                return self.answer(200, [json.loads(x) for x in lines])
+            if path.rstrip("/") == "/monitor/recordings":
+                root, items = os.path.join(STORE, "videos"), []
+                for folder, _dirs, names in os.walk(root):
+                    for n in names:
+                        if n.endswith(".part"):
+                            continue
+                        p = os.path.join(folder, n)
+                        st = os.stat(p)
+                        items.append({"path": os.path.relpath(p, root), "bytes": st.st_size,
+                                      "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
+                return self.answer(200, sorted(items, key=lambda i: i["modified"]))
+            if path.startswith("/monitor/recordings/"):
+                root = os.path.join(STORE, "videos")
+                target = os.path.normpath(os.path.join(root, path[len("/monitor/recordings/"):]))
+                if not target.startswith(root + os.sep) or not os.path.isfile(target):
+                    return self.refuse(404, "no such recording")
+                return self.send_file(target)
+            return self.refuse(404, "not found: /monitor/status, /monitor/log, /monitor/exec, /monitor/events, "
+                                    "/monitor/recordings/")
+
+        do_HEAD = do_GET
+
+        def read_only(self):
+            if self.allowed() is not None:
+                self.refuse(405, "the monitor is read-only", {"Allow": "GET, HEAD"})
+
+        do_POST = do_PUT = do_DELETE = read_only
+
+    return Handler
+
+
+def main():
+    os.makedirs(STORE, exist_ok=True)
+    if not os.path.isdir(SRC):
+        say(f"{SRC} is not there: mount the sandbox's home volume read-only at that path")
+        return 1
+    try:
+        keys = gateway.load_keys()
+    except (ValueError, OSError) as e:
+        say(f"API keys: {e}")
+        return 2
+    event("monitor_started", source=SRC)
+    threading.Thread(target=mirror, daemon=True, name="mirror").start()
+    host, port = gateway.parse_listen(LISTEN)
+    gw = gateway.Gateway(keys, keys_file=os.environ.get("PCCTL_GATEWAY_KEYS"))
+    httpd = ThreadingHTTPServer((host, port), make_handler(gw))
+    httpd.daemon_threads = True
+    say(f"monitor: copying {SRC} -> {STORE}; answering on http://{host}:{port}/monitor/ with {len(keys)} API key(s)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
