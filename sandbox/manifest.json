@@ -1,0 +1,22 @@
+{
+  "ubuntu": "26.04",
+  "claude_code": "2.1.332",
+  "codex": "0.172.0",
+  "blender": "5.3.0",
+  "blender_sha256": "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
+  "freecad": "1.1.4",
+  "with_3d": true,
+  "with_firefox": true,
+  "agent_sudo": true,
+  "never_include": [
+    "steam",
+    "steamapps",
+    "telecamere",
+    "attack-shark",
+    "discord",
+    "strata-monitor",
+    "rete-mesh",
+    "claude-desktop",
+    "chatgpt-desktop"
+  ]
+}

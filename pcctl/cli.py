@@ -177,7 +177,17 @@ def build_parser():
                                                                          help="report only, change nothing")
     s = sub.add_parser("selftest", help="end-to-end test with a temporary full-screen window")
     s.add_argument("-m", "--monitor", type=int, default=None)
-    sub.add_parser("mcp", help="run the MCP server on stdio (used by Claude Code / Codex)")
+    s = sub.add_parser("mcp", help="run the MCP server on stdio (used by Claude Code / Codex), or over HTTP "
+                                   "with --http for clients on other machines",
+                       description="Without options: the MCP server on stdio. With --http: the same server over "
+                                   "HTTP (POST /mcp), plus the tools a remote client needs (shell, files, log, "
+                                   "agents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS "
+                                   "(a file, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; "
+                                   "without keys only loopback clients are served. Put a TLS reverse proxy in "
+                                   "front of it (see sandbox/).")
+    s.add_argument("--http", metavar="HOST:PORT", help="serve MCP over HTTP on this address, e.g. 127.0.0.1:8765")
+    s.add_argument("--no-auth", action="store_true",
+                   help="with --http: do not ask for an API key (only behind a proxy that authenticates)")
     sub.add_parser("daemon", help="run the daemon in the foreground")
     sub.add_parser("stop", help="stop the daemon")
     s = sub.add_parser("overlay", help="preview the band shown while an agent uses the PC: show|hide|status")
@@ -249,6 +259,9 @@ def main(argv):
         from .daemon import main as daemon_main
         return daemon_main()
     if cmd == "mcp":
+        if args.http:
+            from .gateway import main as gateway_main
+            return gateway_main(args.http, no_auth=args.no_auth)
         from .mcp import main as mcp_main
         return mcp_main()
     if cmd == "ensure":

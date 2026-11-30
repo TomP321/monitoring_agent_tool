@@ -1,0 +1,10 @@
+# The build context is the repository root, and only what the image needs leaves it: the pcctl sources and
+# the sandbox's own files. Nothing else on this machine can reach the image.
+*
+!bin
+!pcctl
+!extension
+!data
+!sandbox/image
+**/__pycache__
+**/*.pyc

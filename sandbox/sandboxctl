@@ -1,0 +1,764 @@
+#!/usr/bin/python3
+"""sandboxctl - turn the agents' workstation into a Docker image, check it, and prepare a place to run it.
+
+    sandboxctl snapshot                 read this machine: the versions to reproduce, and what stays out
+    sandboxctl build [-t TAG] [--push]  build the image from sandbox/Dockerfile, then audit it
+    sandboxctl audit IMAGE              prove that no account, key or personal trace is inside an image
+    sandboxctl init DIR --domain D ...  write a ready-to-run deployment: compose file, nginx reverse proxy
+                                        (jonasal/nginx-certbot) with API-key authentication, secrets
+    sandboxctl key DIR add|list|revoke  manage the API keys of a deployment
+    sandboxctl connect DIR              how to reach a deployment from Claude Code, Codex, curl
+
+The image is built from a list (the Dockerfile and manifest.json), not copied from the disk: nothing that is on
+this machine gets in unless it is named there, which is how the user's applications and accounts stay out.
+Standard library only.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets as secrets_mod
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.dirname(HERE)
+MANIFEST = os.path.join(HERE, "manifest.json")
+PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
+DEFAULT_TAG = "agent-sandbox"
+
+DEFAULT_MANIFEST = {
+    "ubuntu": "26.04",
+    "claude_code": "stable",
+    "codex": "0.172.0",
+    "blender": "5.3.0",
+    "blender_sha256": "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
+    "freecad": "1.1.4",
+    "with_3d": True,
+    "with_firefox": True,
+    "agent_sudo": True,
+    # Names that must not appear in the image, as whole words in file names: applications of the workstation
+    # that have no business on a machine for agents. `audit` also looks for the identity of whoever builds.
+    "never_include": ["steam", "steamapps", "telecamere", "attack-shark", "discord", "strata-monitor",
+                      "rete-mesh", "claude-desktop", "chatgpt-desktop"],
+}
+
+# Files that hold credentials wherever they are: none may exist in an image.
+CREDENTIAL_FILES = [
+    ".credentials.json", ".claude.json", "auth.json", "hosts.yml", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    ".netrc", ".git-credentials", ".pypirc", "login.keyring", "user.keystore", "cookies.sqlite", "logins.json",
+    "key4.db", "Login Data", "Cookies", "credentials", "credentials.json", "token.json", ".env",
+]
+SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
+
+
+def out(msg=""):
+    print(msg, flush=True)
+
+
+def die(msg, code=1):
+    print(f"sandboxctl: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def docker():
+    """The container engine command: $SANDBOX_DOCKER, else docker, else podman."""
+    env = os.environ.get("SANDBOX_DOCKER")
+    if env:
+        return shlex.split(env)
+    for name in ("docker", "podman"):
+        if shutil.which(name):
+            return [name]
+    die("no container engine found: install Docker (or Podman), or set SANDBOX_DOCKER, e.g. "
+        "SANDBOX_DOCKER='sudo docker'")
+
+
+def load_manifest():
+    doc = dict(DEFAULT_MANIFEST)
+    try:
+        with open(MANIFEST, encoding="utf-8") as f:
+            doc.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    except ValueError as e:
+        die(f"{MANIFEST} is not valid JSON: {e}")
+    return doc
+
+
+# ------------------------------------------------------------------------------------------------- snapshot
+def _first(cmd, pattern):
+    try:
+        r = run(cmd, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(pattern, r.stdout + r.stderr)
+    return m.group(1) if m else None
+
+
+def _flatpak_version(app):
+    return _first(["flatpak", "info", app], r"Version:\s*(\S+)") if shutil.which("flatpak") else None
+
+
+def _fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "sandboxctl"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _blender_release(series):
+    """Newest patch release of a Blender series and the checksum of its Linux archive, from blender.org."""
+    listing = _fetch(f"https://download.blender.org/release/Blender{series}/")
+    patches = sorted({int(p) for p in re.findall(rf"blender-{re.escape(series)}\.(\d+)-linux-x64\.tar\.xz", listing)})
+    if not patches:
+        return None, None
+    version = f"{series}.{patches[-1]}"
+    sums = _fetch(f"https://download.blender.org/release/Blender{series}/blender-{version}.sha256")
+    m = re.search(rf"([0-9a-f]{{64}})\s+blender-{re.escape(version)}-linux-x64\.tar\.xz", sums)
+    return version, m.group(1) if m else None
+
+
+def identity():
+    """Strings that identify whoever builds the image: none of them may be found inside it."""
+    found = set()
+    import pwd
+    try:
+        pw = pwd.getpwuid(os.getuid())
+        found.add(pw.pw_name)
+        gecos = pw.pw_gecos.split(",")[0].strip()
+        if len(gecos) >= 4:
+            found.add(gecos)
+    except KeyError:
+        pass
+    host = socket.gethostname()
+    if host and host not in ("localhost", "buildkitsandbox"):
+        found.add(host)
+    for key in ("user.email", "user.name"):
+        r = run(["git", "config", "--global", key]) if shutil.which("git") else None
+        if r and r.stdout.strip():
+            found.add(r.stdout.strip())
+    return sorted(s for s in found if len(s) >= 4 and s not in ("root", "agent", "user", "ubuntu"))
+
+
+def cmd_snapshot(args):
+    doc = load_manifest()
+    seen = {}
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            rel = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+        if rel.get("ID") == "ubuntu":
+            seen["ubuntu"] = rel.get("VERSION_ID", "").strip('"')
+    except OSError:
+        pass
+    seen["claude_code"] = _first(["claude", "--version"], r"(\d+\.\d+\.\d+)")
+    seen["codex"] = _first(["codex", "--version"], r"(\d+\.\d+\.\d+)")
+    blender = _flatpak_version("org.blender.Blender") or _first(["blender", "--version"], r"Blender (\d+\.\d+(?:\.\d+)?)")
+    if blender:
+        series = ".".join(blender.split(".")[:2])
+        try:
+            version, digest = _blender_release(series)
+        except OSError as e:
+            out(f"  blender.org not reachable ({e}): keeping Blender {doc['blender']}")
+            version = digest = None
+        if version and digest:
+            seen["blender"], seen["blender_sha256"] = version, digest
+    seen["freecad"] = _flatpak_version("org.freecad.FreeCAD") or _first(["freecad", "--version"], r"(\d+\.\d+\.\d+)")
+    out("This machine -> the image")
+    for key, label in (("ubuntu", "Ubuntu"), ("claude_code", "Claude Code"), ("codex", "Codex"),
+                       ("blender", "Blender"), ("freecad", "FreeCAD")):
+        new = seen.get(key)
+        if new and new != doc.get(key):
+            out(f"  {label:12} {doc.get(key)} -> {new}")
+            doc[key] = new
+            if key == "blender":
+                doc["blender_sha256"] = seen["blender_sha256"]
+        else:
+            out(f"  {label:12} {doc.get(key)}" + ("" if new else "   (not found here: manifest value kept)"))
+    if not args.dry_run:
+        with open(MANIFEST, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+            f.write("\n")
+        out(f"  written to {os.path.relpath(MANIFEST)}")
+
+    out("\nOn this machine, and NOT in the image (nothing is copied from the disk):")
+    home = os.path.expanduser("~")
+    stores = [("Claude login", ".claude/.credentials.json"), ("Codex / ChatGPT login", ".codex/auth.json"),
+              ("GitHub CLI login", ".config/gh/hosts.yml"), ("SSH keys", ".ssh"), ("GNOME keyring", ".local/share/keyrings"),
+              ("online accounts", ".config/goa-1.0"), ("git credentials", ".git-credentials"),
+              ("Chrome profile", ".config/google-chrome"), ("Firefox profile (snap)", "snap/firefox/common/.mozilla"),
+              ("Firefox profile", ".mozilla"), ("Brave profile", ".config/BraveSoftware"),
+              ("Edge profile", ".config/microsoft-edge"), ("Discord", ".config/discord"), ("Steam", ".steam"),
+              ("Steam library", ".local/share/Steam")]
+    for label, rel_path in stores:
+        if os.path.exists(os.path.join(home, rel_path)):
+            out(f"  - {label}: ~/{rel_path}")
+    apps = set()
+    for folder in (os.path.join(home, ".local/share/applications"), "/usr/share/applications",
+                   "/var/lib/flatpak/exports/share/applications",
+                   os.path.join(home, ".local/share/flatpak/exports/share/applications"),
+                   "/var/lib/snapd/desktop/applications"):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".desktop"):
+                continue
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if re.search(r"^NoDisplay=true", text, re.M):
+                continue
+            m = re.search(r"^Name=(.+)$", text, re.M)
+            if m:
+                apps.add(m.group(1).strip())
+    carried = ("blender", "freecad", "firefox", "files", "text editor", "ptyxis", "terminal", "openscad",
+               "image viewer", "settings", "agenti")
+    left = sorted(a for a in apps if not any(c in a.lower() for c in carried))
+    out(f"  - {len(left)} applications of this desktop, e.g. " + ", ".join(left[:14]) + (" ..." if len(left) > 14 else ""))
+    out("  The image holds: GNOME Shell (headless), pcctl, Claude Code, Codex, Blender, FreeCAD, OpenSCAD, f3d,\n"
+        "  Firefox, a terminal, a file manager, a text editor and developer tools. See sandbox/Dockerfile.")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------- build
+def cmd_build(args):
+    doc = load_manifest()
+    eng = docker()
+    rev = (run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"]).stdout.strip() or "unknown")
+    if run(["git", "-C", REPO, "status", "--porcelain"]).stdout.strip():
+        rev += "-dirty"
+    sys.path.insert(0, REPO)
+    from pcctl import __version__ as pcctl_version
+    build_args = {
+        "UBUNTU_VERSION": doc["ubuntu"], "CLAUDE_CODE_VERSION": doc["claude_code"], "CODEX_VERSION": doc["codex"],
+        "BLENDER_VERSION": doc["blender"] if doc["with_3d"] and not args.no_3d else "",
+        "BLENDER_SHA256": doc.get("blender_sha256") or "",
+        "FREECAD_VERSION": doc["freecad"] if doc["with_3d"] and not args.no_3d else "",
+        "WITH_3D": "0" if args.no_3d or not doc["with_3d"] else "1",
+        "WITH_FIREFOX": "1" if doc["with_firefox"] else "0",
+        "AGENT_SUDO": "1" if doc["agent_sudo"] else "0",
+        "IMAGE_VERSION": pcctl_version, "IMAGE_REVISION": rev,
+    }
+    cmd = eng + ["build", "-f", os.path.join(HERE, "Dockerfile"), "-t", args.tag]
+    for k, v in build_args.items():
+        cmd += ["--build-arg", f"{k}={v}"]
+    if args.no_cache:
+        cmd.append("--no-cache")
+    cmd.append(REPO)
+    out("+ " + " ".join(shlex.quote(c) for c in cmd))
+    env = dict(os.environ, DOCKER_BUILDKIT="1")
+    if subprocess.run(cmd, env=env).returncode != 0:
+        die("the build failed")
+    if not args.no_audit:
+        out("")
+        if audit(args.tag) != 0:
+            die("the image did not pass the audit: not pushed, do not publish it")
+    if args.push:
+        if subprocess.run(eng + ["push", args.tag]).returncode != 0:
+            die("push failed")
+    out(f"\nImage ready: {args.tag}\nNext: sandboxctl init <directory> --image {args.tag} --domain <name> --email <address>")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------- audit
+AUDIT_SCRIPT = r"""
+set -u
+echo "== home"
+find /home /root -mindepth 2 -maxdepth 4 ! -name .bashrc ! -name .profile ! -name .bash_logout 2>/dev/null | head -50
+echo "== credential files"
+IFS='
+'
+for n in $CRED_NAMES; do
+    find / \( -path /proc -o -path /sys -o -path /dev -o -path /usr/lib -o -path /usr/share -o -path /usr/include \
+        -o -path /opt/blender -o -path /opt/freecad -o -path /var/lib/dpkg \) -prune -o -name "$n" -print 2>/dev/null
+done | head -50
+echo "== private keys"
+grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "-----BEGIN [A-Z ]*PRIVATE KEY-----" \
+    /home /root /etc /opt/pcctl /opt/claude /opt/codex /usr/local /srv /var/lib /tmp 2>/dev/null \
+    | grep -v -e "^/etc/ssl/private/ssl-cert-snakeoil" | head -20
+echo "== unwanted names"
+for w in $DENY_WORDS; do
+    find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -iname "*$w*" -print 2>/dev/null \
+        | grep -iE "(^|[^a-z])$w([^a-z]|$)" | head -10
+done
+echo "== identity"
+for w in $IDENTITY; do
+    grep -rIlF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "$w" \
+        /home /root /etc /opt/pcctl /usr/local /srv /var/log /tmp 2>/dev/null | head -10 | sed "s|^|$w: |"
+    find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -iname "*$w*" -print 2>/dev/null | head -10 | sed "s|^|$w: |"
+done
+echo "== end"
+"""
+
+
+def audit(image, deny=(), quiet=False):
+    eng = docker()
+    doc = load_manifest()
+    words = sorted(set(doc.get("never_include") or []) | set(deny))
+    ident = identity()
+    problems = []
+
+    def check(title, lines, hint=""):
+        lines = [x for x in lines if x.strip()]
+        if lines:
+            problems.append(title)
+            out(f"  [FAIL] {title}" + (f" ({hint})" if hint else ""))
+            for x in lines[:12]:
+                out(f"         {x}")
+        else:
+            out(f"  [ ok ] {title}")
+
+    out(f"Audit of {image}")
+    r = run(eng + ["image", "inspect", image])
+    if r.returncode != 0:
+        die(f"no such image: {image}")
+    cfg = json.loads(r.stdout)[0].get("Config") or {}
+    check("no secret in the image environment",
+          [e.split("=", 1)[0] for e in cfg.get("Env") or [] if SECRET_ENV.search(e.split("=", 1)[0]) and e.split("=", 1)[1]])
+    check("runs as an unprivileged user", [] if cfg.get("User") not in ("", "root", "0", None) else ["User is root"])
+    hist = run(eng + ["history", "--no-trunc", "--format", "{{.CreatedBy}}", image]).stdout
+    check("no identity of the builder in the image history",
+          [f"{w}: found in a build command" for w in ident if w.lower() in hist.lower()])
+    r = run(eng + ["run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "/bin/sh",
+                   "-e", "CRED_NAMES=" + "\n".join(CREDENTIAL_FILES), "-e", "DENY_WORDS=" + "\n".join(words),
+                   "-e", "IDENTITY=" + "\n".join(ident), image, "-c", AUDIT_SCRIPT], timeout=900)
+    if "== end" not in r.stdout:
+        die(f"could not inspect the image contents: {(r.stderr or r.stdout).strip()[-400:]}")
+    sections, name = {}, None
+    for line in r.stdout.splitlines():
+        if line.startswith("== "):
+            name = line[3:]
+            sections[name] = []
+        elif name:
+            sections[name].append(line)
+    check("the home directories are empty", sections.get("home", []), "files baked into a home directory")
+    check("no credential file anywhere", sections.get("credential files", []))
+    check("no private key", sections.get("private keys", []))
+    check(f"none of the unwanted applications ({', '.join(words)})", sections.get("unwanted names", []))
+    check(f"no trace of the builder's identity ({len(ident)} strings checked: user name, host name, git identity)",
+          sections.get("identity", []))
+    size = run(eng + ["image", "inspect", "--format", "{{.Size}}", image]).stdout.strip()
+    out(f"  image size: {int(size) / 1e9:.2f} GB to pull (compressed layers; about four times that unpacked)" if size.isdigit() else "")
+    out("PASSED" if not problems else f"FAILED: {len(problems)} check(s)")
+    return 0 if not problems else 1
+
+
+def cmd_audit(args):
+    return audit(args.image, deny=args.deny or ())
+
+
+# ------------------------------------------------------------------------------------------------- deployment
+COMPOSE = """\
+# Written by sandboxctl init. Start with:  docker compose up -d      Logs:  docker compose logs -f sandbox
+name: ${SANDBOX_NAME:-sandbox}
+
+services:
+  sandbox:
+    image: ${SANDBOX_IMAGE}
+    hostname: ${SANDBOX_NAME:-sandbox}
+    restart: unless-stopped
+    env_file:
+      - ./secrets/accounts.env          # the Claude / OpenAI account of this sandbox (see the file)
+    environment:
+      SANDBOX_NAME: ${SANDBOX_NAME:-sandbox}
+      SANDBOX_RESOLUTION: ${SANDBOX_RESOLUTION:-1920x1080}
+      PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
+      TZ: ${TZ:-UTC}
+    volumes:
+      - home:/home/agent                # work, logins made inside, journal, screen recordings
+      - ./secrets/gateway:/etc/sandbox/keys:ro
+    tmpfs:
+      - /run/user/1000:uid=1000,gid=1000,mode=0700
+      - /tmp:mode=1777
+    shm_size: 2gb                       # browsers and 3D applications use shared memory
+    expose:
+      - "8765"                          # the MCP gateway: reachable through the proxy only
+    networks: [inside]
+
+  proxy:
+    image: %(proxy_image)s
+    restart: unless-stopped
+    depends_on: [sandbox]
+    environment:
+      CERTBOT_EMAIL: ${CERTBOT_EMAIL}
+      STAGING: ${STAGING:-0}
+      USE_LOCAL_CA: ${USE_LOCAL_CA:-0}
+    ports:
+      - "${HTTP_PORT:-80}:80"           # Let's Encrypt challenge and redirect to HTTPS
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - ./nginx/user_conf.d:/etc/nginx/user_conf.d:ro
+      - ./nginx/keys:/etc/nginx/sandbox_keys:ro
+    networks: [inside]
+
+volumes:
+  home:
+  letsencrypt:
+
+networks:
+  inside:
+"""
+
+COMPOSE_GPU = """\
+# Added to compose.yaml when the host has an NVIDIA card and the NVIDIA Container Toolkit (COMPOSE_FILE in
+# .env lists both files). The card is used for computing: Cycles (OptiX/CUDA), CUDA programs, video encoding.
+services:
+  sandbox:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+"""
+
+NGINX_CONF = r"""# Written by sandboxctl init: reverse proxy of the sandbox, TLS by certbot, access by API key.
+# The image's own configuration answers on port 80 (Let's Encrypt challenges, redirect to HTTPS).
+
+map_hash_bucket_size 256;
+
+# The key arrives as `Authorization: Bearer <key>` or as `X-API-Key: <key>`.
+map $http_authorization $sandbox_bearer {
+    default "";
+    "~*^Bearer\s+(?<sandbox_token>[A-Za-z0-9._~+/=-]+)$" $sandbox_token;
+}
+# api_keys.map lists the valid keys ("<key>" <name>;) and is rewritten by `sandboxctl key`.
+map $sandbox_bearer $sandbox_client_a {
+    default "";
+    include /etc/nginx/sandbox_keys/api_keys.map;
+}
+map $http_x_api_key $sandbox_client_b {
+    default "";
+    include /etc/nginx/sandbox_keys/api_keys.map;
+}
+map "$sandbox_client_a$sandbox_client_b" $sandbox_denied {
+    default 0;
+    ""      1;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name %(domain)s;
+
+    ssl_certificate         /etc/letsencrypt/live/%(cert)s/fullchain.pem;
+    ssl_certificate_key     /etc/letsencrypt/live/%(cert)s/privkey.pem;
+    ssl_trusted_certificate /etc/letsencrypt/live/%(cert)s/chain.pem;
+    ssl_dhparam             /etc/letsencrypt/dhparams/dhparam.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Docker's DNS, asked again every few seconds: the sandbox may be recreated with another address.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $sandbox_backend http://sandbox:8765;
+
+    client_max_body_size 8g;                 # uploads to /files/
+    server_tokens off;
+    default_type application/json;
+
+    location = /healthz {
+        access_log off;
+        proxy_pass $sandbox_backend;
+    }
+
+    location / {
+        if ($sandbox_denied) {
+            return 401 '{"error": "missing or wrong API key: send Authorization: Bearer <key> or X-API-Key: <key>"}\n';
+        }
+        proxy_pass $sandbox_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;                 # tool results and downloads go straight through
+        proxy_request_buffering off;         # so do uploads
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 1900s;            # a shell command may run for half an hour
+        proxy_send_timeout 1900s;
+    }
+}
+"""
+
+ACCOUNTS_ENV = """\
+# The accounts attached to this sandbox when it is created. Keep this file private (mode 600): it is read by
+# Docker, and its values become environment of the container. Fill in what you have, leave the rest empty.
+
+# --- Claude Code ---------------------------------------------------------------------------------------
+# A Claude subscription: run `claude setup-token` on any machine where you are logged in, paste the token.
+CLAUDE_CODE_OAUTH_TOKEN=
+# ...or an Anthropic API key (billed per use). If both are set the subscription token is used.
+ANTHROPIC_API_KEY=
+
+# --- Codex ---------------------------------------------------------------------------------------------
+# An OpenAI API key...
+OPENAI_API_KEY=
+# ...or a ChatGPT login: the content of ~/.codex/auth.json of a machine where `codex login` was done, as
+# one line of base64 (`base64 -w0 ~/.codex/auth.json`). Used the first time only; Codex renews it by itself
+# in the home volume. Better still, log in inside the sandbox once:
+#     docker compose exec -it sandbox codex login --device-auth
+CODEX_AUTH_JSON=
+
+# --- How the agents work --------------------------------------------------------------------------------
+# 1 = Claude Code and Codex act without asking for permission: nobody is there to answer, and the container
+# is the boundary. 0 = they ask, as on a workstation (then somebody must be attached to answer).
+SANDBOX_AUTONOMOUS=1
+"""
+
+KEY_RE = re.compile(r"^[A-Za-z0-9_-]{24,}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+
+
+def _write(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+def _keys_path(d):
+    return os.path.join(d, "secrets", "api_keys")
+
+
+def read_keys(d):
+    """{name: key} of a deployment (the only place where the keys are in clear, mode 600)."""
+    keys = {}
+    try:
+        with open(_keys_path(d), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    name, _, key = line.partition(":")
+                    keys[name] = key
+    except FileNotFoundError:
+        pass
+    return keys
+
+
+def write_keys(d, keys):
+    """The three views of the keys: the list in clear for the owner, the map nginx checks requests against,
+    and the digests the gateway inside the sandbox checks them against again (so that the agents working in
+    the sandbox cannot read the keys that open it)."""
+    _write(_keys_path(d), "# name:key, managed by `sandboxctl key`. These keys open the sandbox: keep them private.\n"
+           + "".join(f"{n}:{k}\n" for n, k in sorted(keys.items())), 0o600)
+    _write(os.path.join(d, "nginx", "keys", "api_keys.map"),
+           "# Written by sandboxctl: do not edit.\n" + "".join(f'"{k}" "{n}";\n' for n, k in sorted(keys.items())), 0o600)
+    _write(os.path.join(d, "secrets", "gateway", "api_keys"),
+           "# Written by sandboxctl: do not edit.\n"
+           + "".join(f"{n}:sha256:{hashlib.sha256(k.encode()).hexdigest()}\n" for n, k in sorted(keys.items())), 0o644)
+    os.chmod(os.path.join(d, "secrets"), 0o700)
+    os.chmod(os.path.join(d, "secrets", "gateway"), 0o755)
+    os.chmod(os.path.join(d, "nginx", "keys"), 0o700)
+
+
+def new_key():
+    return "sbx_" + secrets_mod.token_urlsafe(32)
+
+
+def _env(d):
+    env = {}
+    try:
+        with open(os.path.join(d, ".env"), encoding="utf-8") as f:
+            for line in f:
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.rstrip("\n").split("=", 1)
+                    env[k.strip()] = v.strip()
+    except FileNotFoundError:
+        die(f"{d} is not a deployment (no .env): create it with `sandboxctl init {d} ...`")
+    return env
+
+
+def cmd_init(args):
+    d = os.path.abspath(args.dir)
+    if os.path.exists(os.path.join(d, "compose.yaml")) and not args.force:
+        die(f"{d} already holds a deployment (use --force to rewrite its files; keys and accounts are kept)")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", args.domain):
+        die("--domain must be a host name, e.g. sandbox.example.org (or localhost with --local-ca)")
+    if not args.local_ca and (not args.email or "@" not in args.email):
+        die("--email is required: Let's Encrypt wants a contact address (or use --local-ca for a test without "
+            "a public name)")
+    name = args.name or "sandbox"
+    if not NAME_RE.fullmatch(name):
+        die("--name: letters, digits, dots, dashes and underscores only")
+    os.makedirs(d, exist_ok=True)
+    files = ["compose.yaml"] + (["compose.gpu.yaml"] if args.gpu else [])
+    env = {
+        "SANDBOX_NAME": name, "SANDBOX_IMAGE": args.image, "SANDBOX_DOMAIN": args.domain,
+        "SANDBOX_RESOLUTION": args.resolution, "TZ": args.tz, "CERTBOT_EMAIL": args.email or "nobody@example.org",
+        "STAGING": "1" if args.staging else "0", "USE_LOCAL_CA": "1" if args.local_ca else "0",
+        "HTTP_PORT": str(args.http_port), "HTTPS_PORT": str(args.https_port), "COMPOSE_FILE": ":".join(files),
+    }
+    _write(os.path.join(d, ".env"), "# Written by sandboxctl init: settings of this deployment (no secrets here).\n"
+           + "".join(f"{k}={v}\n" for k, v in env.items()))
+    _write(os.path.join(d, "compose.yaml"), COMPOSE % {"proxy_image": PROXY_IMAGE})
+    _write(os.path.join(d, "compose.gpu.yaml"), COMPOSE_GPU)
+    _write(os.path.join(d, "nginx", "user_conf.d", "sandbox.conf"), NGINX_CONF % {"domain": args.domain, "cert": name})
+    accounts = os.path.join(d, "secrets", "accounts.env")
+    if not os.path.exists(accounts):
+        _write(accounts, ACCOUNTS_ENV, 0o600)
+    keys = read_keys(d)
+    created = None
+    if not keys:
+        created = keys["admin"] = new_key()
+    write_keys(d, keys)
+    _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\n")
+    out(f"Deployment written to {d}\n"
+        f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/\n")
+    out("1. Accounts: put the Claude and OpenAI credentials in secrets/accounts.env (or log in inside later).")
+    if args.local_ca:
+        out("2. Certificate: a local CA is used (test setup); clients must trust it or skip verification.")
+    else:
+        out(f"2. DNS: point {args.domain} to this host; ports {args.http_port} and {args.https_port} must be "
+            "reachable from the internet\n   (Let's Encrypt checks port 80).")
+    out(f"3. Start: cd {shlex.quote(d)} && docker compose up -d")
+    if created:
+        out(f"\nAPI key 'admin' (shown once more with `sandboxctl key {shlex.quote(args.dir)} list --show`):\n  {created}")
+    out(f"\nThen `sandboxctl connect {shlex.quote(args.dir)}` prints the commands for Claude Code and Codex.")
+    return 0
+
+
+def _reload_proxy(d):
+    if not shutil.which("docker") and not os.environ.get("SANDBOX_DOCKER"):
+        return
+    r = run(docker() + ["compose", "kill", "-s", "HUP", "proxy"], cwd=d)
+    if r.returncode == 0:
+        out("  proxy reloaded: the change is in effect")
+    else:
+        why = (r.stderr or r.stdout).strip().splitlines()[-1:] or ["unknown error"]
+        out(f"  the proxy was NOT reloaded ({why[0][:160]}).\n"
+            f"  If it is running, the change takes effect after:  cd {shlex.quote(d)} && docker compose kill -s HUP proxy")
+
+
+def cmd_key(args):
+    d = os.path.abspath(args.dir)
+    _env(d)
+    keys = read_keys(d)
+    if args.action == "list":
+        if not keys:
+            out("No API keys: nobody can reach this sandbox. Add one with `sandboxctl key DIR add NAME`.")
+        for n, k in sorted(keys.items()):
+            out(f"{n:24} {k if args.show else k[:8] + '…' + k[-4:]}")
+        return 0
+    if not args.name or not NAME_RE.fullmatch(args.name):
+        die("give the key a name: letters, digits, dots, dashes and underscores")
+    if args.action == "add":
+        if args.name in keys and not args.rotate:
+            die(f"a key named {args.name} exists (use --rotate to replace it)")
+        key = args.value or new_key()
+        if not KEY_RE.fullmatch(key):
+            die("a key must be at least 24 characters of letters, digits, - and _")
+        keys[args.name] = key
+        write_keys(d, keys)
+        out(f"API key '{args.name}':\n  {key}")
+    else:
+        if args.name not in keys:
+            die(f"no key named {args.name}")
+        del keys[args.name]
+        write_keys(d, keys)
+        out(f"API key '{args.name}' revoked.")
+    _reload_proxy(d)
+    return 0
+
+
+def cmd_connect(args):
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    keys = read_keys(d)
+    name = args.key or ("admin" if "admin" in keys else next(iter(sorted(keys)), None))
+    if name not in keys:
+        die("no such API key; see `sandboxctl key DIR list`")
+    key = keys[name] if args.show else "$SANDBOX_API_KEY"
+    port = env.get("HTTPS_PORT", "443")
+    base = f"https://{env.get('SANDBOX_DOMAIN', 'localhost')}" + ("" if port == "443" else f":{port}")
+    label = env.get("SANDBOX_NAME", "sandbox")
+    if not args.show:
+        out(f"export SANDBOX_API_KEY=...   # the key '{name}': sandboxctl key {shlex.quote(args.dir)} list --show\n")
+    out("Claude Code:")
+    out(f'  claude mcp add --transport http {label} {base}/mcp --header "Authorization: Bearer {key}"\n')
+    out("Codex (reads the key from the environment):")
+    out(f"  codex mcp add {label} --url {base}/mcp --bearer-token-env-var SANDBOX_API_KEY\n")
+    out("Any MCP client: Streamable HTTP at " + base + "/mcp, header `Authorization: Bearer <key>` or `X-API-Key: <key>`.\n")
+    out("Files (screen recordings, models, renders):")
+    out(f'  curl -H "Authorization: Bearer {key}" {base}/files/home/Videos/pcctl/            # list')
+    out(f'  curl -H "Authorization: Bearer {key}" -O {base}/files/home/work/model.stl          # download')
+    out(f'  curl -H "Authorization: Bearer {key}" -T local.blend {base}/files/home/work/local.blend   # upload\n')
+    out("A shell inside, in the desktop session:  docker compose exec -it sandbox sandbox-run")
+    if env.get("USE_LOCAL_CA") == "1":
+        out("\nThis deployment uses a local CA: add `-k` to curl, or trust the CA certificate\n"
+            "  docker compose exec proxy cat /etc/local_ca/caCert.pem")
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="sandboxctl", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog=__doc__.split("\n\n", 1)[1])
+    sub = p.add_subparsers(dest="cmd", metavar="command")
+    s = sub.add_parser("snapshot", help="read this machine: versions to reproduce, and what stays out")
+    s.add_argument("--dry-run", action="store_true", help="show, do not write manifest.json")
+    s = sub.add_parser("build", help="build the image, then audit it")
+    s.add_argument("-t", "--tag", default=DEFAULT_TAG, help=f"image name (default {DEFAULT_TAG}); use "
+                                                              "registry/user/name:tag to push it")
+    s.add_argument("--push", action="store_true", help="push the image after a successful audit")
+    s.add_argument("--no-3d", action="store_true", help="leave Blender, FreeCAD and OpenSCAD out (smaller image)")
+    s.add_argument("--no-cache", action="store_true")
+    s.add_argument("--no-audit", action="store_true")
+    s = sub.add_parser("audit", help="check that no account, key or personal trace is inside an image")
+    s.add_argument("image")
+    s.add_argument("--deny", action="append", metavar="WORD", help="one more name that must not appear (repeatable)")
+    s = sub.add_parser("init", help="write a deployment directory: compose, nginx reverse proxy, secrets")
+    s.add_argument("dir")
+    s.add_argument("--domain", required=True, help="public host name of the sandbox, e.g. sandbox.example.org")
+    s.add_argument("--email", help="contact address for Let's Encrypt")
+    s.add_argument("--image", default=DEFAULT_TAG, help="the sandbox image to run (as pushed to your registry)")
+    s.add_argument("--name", help="name of this sandbox (default: sandbox)")
+    s.add_argument("--gpu", action="store_true", help="the host has an NVIDIA card and the NVIDIA Container Toolkit")
+    s.add_argument("--local-ca", action="store_true", help="test setup: certificates from a local CA, no Let's "
+                                                           "Encrypt (works for localhost)")
+    s.add_argument("--staging", action="store_true", help="use Let's Encrypt's staging server while trying things out")
+    s.add_argument("--resolution", default="1920x1080", help="size of the virtual monitor (default 1920x1080)")
+    s.add_argument("--tz", default="UTC")
+    s.add_argument("--http-port", type=int, default=80)
+    s.add_argument("--https-port", type=int, default=443)
+    s.add_argument("--force", action="store_true")
+    s = sub.add_parser("key", help="manage the API keys of a deployment")
+    s.add_argument("dir")
+    s.add_argument("action", choices=["add", "list", "revoke"])
+    s.add_argument("name", nargs="?")
+    s.add_argument("--value", help="add: use this key instead of generating one")
+    s.add_argument("--rotate", action="store_true", help="add: replace the key of that name")
+    s.add_argument("--show", action="store_true", help="list: print the keys in full")
+    s = sub.add_parser("connect", help="how to reach a deployment from Claude Code, Codex, curl")
+    s.add_argument("dir")
+    s.add_argument("--key", help="name of the API key to use (default: admin)")
+    s.add_argument("--show", action="store_true", help="print the key itself instead of $SANDBOX_API_KEY")
+    args = p.parse_args(argv)
+    if not args.cmd:
+        p.print_help()
+        return 0
+    return {"snapshot": cmd_snapshot, "build": cmd_build, "audit": cmd_audit, "init": cmd_init, "key": cmd_key,
+            "connect": cmd_connect}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    import signal
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)        # `sandboxctl ... | head` ends quietly
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Run a command inside the desktop session of the sandbox (its display, its session bus, the attached
+# accounts), from a shell that is not part of it:   docker exec -it <container> sandbox-run claude
+# Without arguments it opens a shell there.
+env_file="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sandbox.env"
+if [ -r "$env_file" ]; then
+    . "$env_file"
+else
+    echo "sandbox-run: the desktop session is not running yet ($env_file is missing)" >&2
+fi
+[ $# -eq 0 ] && set -- bash -l
+exec "$@"

@@ -215,7 +215,8 @@ def ensure_link(rep):
     if rep.check:
         return
     os.makedirs(os.path.dirname(link), exist_ok=True)
-    os.chmod(BIN, 0o755)
+    if not os.access(BIN, os.X_OK):          # an installation owned by root (an image) is executable already
+        os.chmod(BIN, 0o755)
     if os.path.lexists(link):
         os.unlink(link)
     os.symlink(BIN, link)

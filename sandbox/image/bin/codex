@@ -1,0 +1,19 @@
+#!/bin/sh
+# Codex as the sandbox runs it. With SANDBOX_AUTONOMOUS=1 nobody is there to approve a command or to trust the
+# hooks that feed the activity journal (Codex asks for both interactively), so the sessions that run tools get
+# the two switches Codex provides for externally sandboxed machines. Everything else goes through unchanged.
+REAL=/opt/codex/codex
+case "${SANDBOX_AUTONOMOUS:-}" in
+    1|true|yes|on) ;;
+    *) exec "$REAL" "$@" ;;
+esac
+FLAGS="--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+case "${1:-}" in
+    exec|e|review|resume|fork)
+        sub="$1"; shift
+        exec "$REAL" "$sub" $FLAGS "$@" ;;
+    login|logout|mcp|mcp-server|app-server|completion|sandbox|debug|apply|a|cloud|features|help|update|plugin|-h|--help|-V|--version)
+        exec "$REAL" "$@" ;;
+    *)
+        exec "$REAL" $FLAGS "$@" ;;
+esac

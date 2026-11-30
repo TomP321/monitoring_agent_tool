@@ -23,6 +23,10 @@ a shell command) on this GNOME/Wayland desktop.
 
 No pip, no Node, no root: system Python 3 with PyGObject (part of the GNOME desktop) and nothing else.
 
+The same setup as a Docker image for machines without a screen or a graphics card, reachable over MCP behind
+an nginx reverse proxy with API keys: see [`sandbox/`](sandbox/README.md). `pcctl mcp --http HOST:PORT` is the
+MCP server over HTTP that it uses (`pcctl/gateway.py`): the desktop tools plus `shell`, `files`, `log`, `agents`.
+
 ## Use
 
 Agents get an MCP server named `pc` with the tools `screenshot`, `record`, `click`, `move`, `drag`, `scroll`, `type`,
@@ -293,6 +297,7 @@ python3 -m unittest tests.test_activity                  # what hooks report, re
 python3 -m unittest tests.test_recorder                  # screen recorder: files, formats, limits, bookkeeping
 python3 -m unittest tests.test_panel                     # panel logic that needs no display
 python3 -m unittest tests.test_videos                    # the list of recordings
+python3 -m unittest tests.test_gateway                   # MCP over HTTP: keys, sessions, shell, files (20 tests)
 python3 tests/isolated_ensure_test.py "$(mktemp -d)"     # registration logic against a throw-away HOME
 pcctl selftest                                           # live end-to-end checks
 ```
