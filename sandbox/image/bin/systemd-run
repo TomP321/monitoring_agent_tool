@@ -1,0 +1,35 @@
+#!/bin/sh
+# systemd-run for the sandbox's desktop: there is no systemd user manager in the container, so
+# `systemd-run --user --scope ... CMD` (what Ptyxis does for every tab and `ptyxis -- CMD`) would fail with
+# "Failed to connect to user scope bus". Without that manager the options are dropped and CMD runs as it is;
+# with it, or for anything else, the real systemd-run is used.
+real=/usr/bin/systemd-run
+uid=$(id -u)
+if [ -S "${XDG_RUNTIME_DIR:-/run/user/$uid}/systemd/private" ]; then
+    exec "$real" "$@"
+fi
+user=; scope=
+for a in "$@"; do
+    case "$a" in
+        --user) user=1 ;;
+        --scope) scope=1 ;;
+        --) break ;;
+        -*) ;;
+        *) break ;;
+    esac
+done
+if [ -z "$user" ] || [ -z "$scope" ]; then
+    exec "$real" "$@"
+fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --) shift; break ;;
+        # options whose value is the next argument
+        -p|--property|-E|--setenv|-u|--unit|--description|--slice|--uid|--gid|--nice|--working-directory|-M|--machine|-H|--host|--on-active|--on-boot|--on-startup|--on-unit-active|--on-unit-inactive|--on-calendar|--timer-property|--path-property|--socket-property|--service-type)
+            shift; [ $# -gt 0 ] && shift ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || { echo "systemd-run: no command given" >&2; exit 1; }
+exec "$@"
