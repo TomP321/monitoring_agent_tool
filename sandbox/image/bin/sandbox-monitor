@@ -49,7 +49,9 @@ tokens are not billed one by one, but they are what the subscription's limits ar
     SANDBOX_MONITOR_WORKERS  /workers   the homes of the tasks' own containers (sandbox-launcher), read-only
 
 Tasks run in containers of their own (see sandbox-launcher): each has its own home in the workers volume, and
-the monitor keeps the same records for each of them under workers/<task id>/ of its store. A session that
+the monitor keeps the same records for each of them under workers/<task id>/ of its store. An MCP session
+can have a container of its own as well (workers/s-<session id>/): then its screen.mp4, journal, programs
+and usage come from that container, not from the sandbox's. A session that
 started tasks gets, for each one, video/screen-<task id>.mp4 (that container's screen from start to end) and a
 section in log/journal.log, log/exec.log and log/usage.txt; the sandbox's own screen (screen.mp4) only when the
 session used the desktop tools itself.
@@ -87,6 +89,7 @@ SESSIONS_SRC = ".local/state/pcctl/sessions"
 WORKERS_SRC = os.environ.get("SANDBOX_MONITOR_WORKERS") or "/workers"
 WORKERS_STORE = os.path.join(STORE, "workers")
 TASK_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+MACHINE_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 NOT_DESKTOP = {"task", "log", "agents", "files"}     # tools that do not use the sandbox's own screen
 BUSY_MAX = 3 * 3600                  # a call "in progress" for longer than this is taken as lost (gateway died)
 SESSION_QUIET = int(os.environ.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)   # then its extras are made
@@ -459,7 +462,7 @@ class Workers:
     def poll(self, n):
         if n % 5 == 1:
             try:
-                names = [x for x in os.listdir(WORKERS_SRC) if TASK_ID.fullmatch(x)]
+                names = [x for x in os.listdir(WORKERS_SRC) if MACHINE_ID.fullmatch(x)]
             except OSError:
                 names = []
             for tid in names:
@@ -571,11 +574,14 @@ class Sessions:
         sid = meta.get("id") or os.path.basename(d)
         desktop = bool(set(meta.get("tools") or {}) - NOT_DESKTOP) or not tids
         stores = {t: os.path.join(WORKERS_STORE, t) for t in tids}
+        own = "s-" + sid                         # the session's own container, if it had one
+        own_store = os.path.join(WORKERS_STORE, own) if os.path.isdir(os.path.join(WORKERS_STORE, own)) else None
+        here = [own_store] if own_store else [STORE]
         fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
         if done.get("for_last") != last:
             key = f"remote-{sid[:8]}"
-            entries = sorted((e for e in stored_lines("journal", start - 60, [STORE])
-                              if str(e.get("key", "")).endswith(key) and start - 5 <= e["t"] <= last + 60),
+            entries = sorted((e for e in stored_lines("journal", start - 60, here)
+                              if (own_store or str(e.get("key", "")).endswith(key)) and start - 5 <= e["t"] <= last + 60),
                              key=lambda e: e["t"])
             text = ("\n".join(journal.format_entry(e, date=True) for e in entries) + "\n" if entries else
                     "No journal entries for this session.\n")
@@ -588,8 +594,9 @@ class Sessions:
                 f.write(text)
             line = lambda e: (f"{fmt(e['t'])}  pid {e.get('pid')} (parent {e.get('ppid')})  {e.get('cwd')}  "
                               f"$ {e.get('cmd')}\n")
-            ex = [e for e in stored_lines("exec", start - 60, [STORE]) if start - 2 <= e["t"] <= last + 2]
-            text = "# every program started in the sandbox while the session ran (by anyone)\n" + "".join(map(line, ex))
+            ex = [e for e in stored_lines("exec", start - 60, here) if start - 2 <= e["t"] <= last + 2]
+            text = ("# every program started in the session's own container\n" if own_store else
+                    "# every program started in the sandbox while the session ran (by anyone)\n") + "".join(map(line, ex))
             for t, st in stores.items():
                 text += f"\n# task {t}: every program started in its own container\n" + "".join(
                     map(line, sorted(stored_lines("exec", start - 60, [st]), key=lambda e: e["t"])))
@@ -608,19 +615,20 @@ class Sessions:
                 parts.append(f"=== Task {t}: its own container {ws.get('container') or ''}, "
                              f"{fmt(t0)} -> {fmt(t1)} ===\n" + usage_text(u, t0, t1))
             if desktop:
-                u = usage_summary(start - 5, last + 5, 60, [STORE])
+                u = usage_summary(start - 5, last + 5, 60, here)
                 # the windows' readings come one per task start and end, the agents' requests one per call: take
                 # exactly the session's span, or what the session before or after did would be counted in this one
-                u["limits"] = limits_summary(start, last, [STORE])
-                rows, lim = agent_summary(start, last, by="model", stores=[STORE])
+                u["limits"] = limits_summary(start, last, here)
+                rows, lim = agent_summary(start, last, by="model", stores=here)
                 u["agents"] = {"by_model": rows, "limits": lim}
-                parts.append(("=== The sandbox's own container (gateway and desktop tools) ===\n" if stores else "")
-                             + usage_text(u, start, last))
+                title = ("=== The session's own container (desktop, shell, files) ===\n" if own_store else
+                         "=== The sandbox's own container (gateway and desktop tools) ===\n")
+                parts.append((title if stores or own_store else "") + usage_text(u, start, last))
             with open(os.path.join(d, "log", "usage.txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(parts))
         results = []
         if desktop:
-            results.append(self.video(d, start - 2, last + 2))
+            results.append(self.video(d, start - 2, last + 2, own_store, os.path.join(WORKERS_SRC, own) if own_store else None))
         for t, st in stores.items():
             ws = worker_state(t)
             results.append(self.video(d, min(ws.get("starts") or [start]) - 2, (ws.get("removed") or last) + 2,

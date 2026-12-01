@@ -40,6 +40,8 @@ class FakeDocker(BaseHTTPRequestHandler):
 
     def do_GET(self):
         st, path = self.state, unquote(urlsplit(self.path).path)[len("/v1.45"):]
+        if path == "/containers/json" and "com.docker.compose.service" in unquote(self.path):
+            return self.reply(200, [{"Id": "main-container"}])
         if path == "/containers/json":
             return self.reply(200, [{"Labels": {"sandbox.worker.project": "sbx", "sandbox.worker.task": t},
                                      "State": "running" if c["running"] else "exited", "Status": "", "Names": ["/" + n]}
@@ -52,8 +54,14 @@ class FakeDocker(BaseHTTPRequestHandler):
             return self.reply(200, {"State": {"Running": c["running"], "Status": "running" if c["running"] else "exited"}})
         if path.startswith("/exec/"):
             return self.reply(200, {"Running": False, "ExitCode": 0})
+        if path == "/networks":
+            return self.reply(200, [{"Name": "sbx_s-cc136373d463", "Labels": {"sandbox.worker.project": "sbx",
+                                    "sandbox.worker.task": "s-cc136373-d463-4ebf-b05a-0d1426fce718"}}])
         if path.startswith("/networks/"):
-            return self.reply(200, {"Name": path.split("/")[2]})
+            name = path.split("/")[2]
+            if "_s-" in name and not any(n[1] and n[1].get("Name") == name for n in self.state["networks"]):
+                return self.reply(404, {"message": "no such network"})
+            return self.reply(200, {"Name": name})
         if path == "/version":
             return self.reply(200, {"Version": "29", "ApiVersion": "1.52"})
         self.reply(404, {"message": path})
@@ -73,8 +81,21 @@ class FakeDocker(BaseHTTPRequestHandler):
             st["execs"].append(body["Cmd"])
             return self.reply(201, {"Id": "x%d" % len(st["execs"])})
         if path.startswith("/exec/"):
+            if body and body.get("Detach") is False:     # a command's output: a binary stream, not JSON
+                data = b"\x02\x00\x00\x00\x00\x00\x00\x08curl: (7"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             return self.reply(200, {})
+        if path.startswith("/networks/"):
+            st["networks"].append((path, body))
+            return self.reply(201 if path.endswith("/create") else 200, {})
         self.reply(404, {"message": path})
+
+
+FakeDocker.do_DELETE = lambda self: (self.state["networks"].append((unquote(urlsplit(self.path).path)[len("/v1.45"):], "DELETE")),
+                                     self.reply(204))
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -86,7 +107,7 @@ class LauncherTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         sock = os.path.join(self.tmp, "docker.sock")
-        FakeDocker.state = self.state = {"containers": {}, "created": [], "execs": []}
+        FakeDocker.state = self.state = {"containers": {}, "created": [], "execs": [], "networks": []}
         srv = Server(sock, FakeDocker)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.shutdown)
@@ -180,3 +201,43 @@ class LauncherTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionLauncherTest(LauncherTest):
+    def test_a_session_gets_a_container_with_its_own_gateway_and_network(self):
+        sid = "aa136373-d463-4ebf-b05a-0d1426fce718"
+        answer = self.m.start_session(sid)
+        self.assertEqual(answer["container"], "sbx-session-aa136373d463")
+        self.assertEqual(answer["url"], "http://sbx-session-aa136373d463:8765")
+        self.assertGreaterEqual(len(answer["key"]), 24)
+        body = self.state["created"][-1]
+        self.assertIn(f"PCCTL_GATEWAY_KEY=session:{answer['key']}", body["Env"])
+        self.assertIn("SANDBOX_MCP_LISTEN=0.0.0.0:8765", body["Env"])
+        mounts = body["HostConfig"]["Mounts"]
+        self.assertEqual([(m["Source"], m["Target"], m["VolumeOptions"]["Subpath"]) for m in mounts],
+                         [("sbx_workers", "/home/agent", "s-" + sid)])          # no task folder, nothing else
+        self.assertEqual(body["HostConfig"]["NetworkMode"], "sbx_s-aa136373d463")
+        made = [b for p, b in self.state["networks"] if p == "/networks/create"]
+        self.assertEqual(made[-1]["Name"], "sbx_s-aa136373d463")
+        self.assertIn(("/networks/sbx_s-aa136373d463/connect", {"Container": "main-container"}), self.state["networks"])
+        self.assertEqual(self.m.start_session(sid)["key"], answer["key"])          # the same container again
+        self.assertEqual(len(self.state["created"]), 1)
+        with self.assertRaises(ValueError):
+            self.m.start_session("../x")
+
+    def test_tasks_and_sessions_are_capped_separately(self):
+        self.m.MAX_SESSIONS = 1
+        self.m.start_session("aa136373-d463-4ebf-b05a-0d1426fce718")
+        tid = "t-20261201-000001-aaaa"
+        self.task(tid)
+        self.m.run_turn(tid, 1)                       # a task still has room
+        with self.assertRaises(RuntimeError) as e:
+            self.m.start_session("bb136373-d463-4ebf-b05a-0d1426fce718")
+        self.assertIn("SANDBOX_MAX_SESSIONS=1", str(e.exception))
+
+
+class SweepTest(LauncherTest):
+    def test_a_session_network_without_its_container_is_removed(self):
+        self.m.sweep_networks()
+        self.assertIn(("/networks/sbx_s-cc136373d463/disconnect", {"Container": "main-container", "Force": True}),
+                      self.state["networks"])

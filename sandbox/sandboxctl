@@ -435,6 +435,7 @@ services:
       PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
       PCCTL_TASK_LAUNCHER: http://launcher:8767     # every task in a container of its own (see `launcher`)
       PCCTL_TASK_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
+      PCCTL_SESSION_CONTAINERS: "1"     # every MCP session works in a container of its own, too
       TZ: ${TZ:-UTC}
     volumes:
       - home:/home/agent                # logins made inside, journal, screen recordings
@@ -474,9 +475,9 @@ services:
       - "8766"
     networks: [inside]
 
-  # The only service that may talk to Docker: it starts one container per task, from the same image, with a
-  # fixed configuration (its own desktop, home, task folder and network; see sandbox-launcher), and removes
-  # it when the task has been idle for SANDBOX_WORKER_IDLE_S. The agents cannot reach it.
+  # The only service that may talk to Docker: it starts one container per task and one per MCP session, from
+  # the same image, with a fixed configuration (its own desktop, home and network; see sandbox-launcher), and
+  # removes it when idle (SANDBOX_WORKER_IDLE_S, SANDBOX_SESSION_IDLE_S). The agents cannot reach it.
   launcher:
     image: ${SANDBOX_IMAGE}
     restart: unless-stopped
@@ -492,6 +493,8 @@ services:
       SANDBOX_WORKER_CPUS: ${SANDBOX_WORKER_CPUS:-0}
       SANDBOX_WORKER_MEMORY: ${SANDBOX_WORKER_MEMORY:-8g}
       SANDBOX_WORKER_IDLE_S: ${SANDBOX_WORKER_IDLE_S:-300}
+      SANDBOX_MAX_SESSIONS: ${SANDBOX_MAX_SESSIONS:-6}
+      SANDBOX_SESSION_IDLE_S: ${SANDBOX_SESSION_IDLE_S:-1800}
       SANDBOX_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
       TZ: ${TZ:-UTC}
     volumes:

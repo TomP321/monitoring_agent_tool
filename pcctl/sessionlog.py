@@ -55,6 +55,7 @@ class SessionLog:
         self.dir = os.path.join(root or ROOT, self.id)
         self.lock = threading.Lock()
         self.n = 0
+        self.fetch = None                    # path -> bytes, for a file made in the session's own container
         self.meta = {"id": self.id, "key": key_name, "peer": peer, "client": None, "started": time.time(),
                      "started_at": stamp(), "last": time.time(), "ended": None, "calls": 0, "tools": {},
                      "busy": 0, "busy_since": None}
@@ -212,8 +213,14 @@ class SessionLog:
                 try:
                     dst = os.path.join(self.dir, "video", os.path.basename(m.group(1)))
                     if not os.path.exists(dst):
-                        shutil.copyfile(m.group(1), dst)
-                except OSError:
+                        if self.fetch:               # made in the session's own container: fetched from there
+                            os.makedirs(os.path.dirname(dst), exist_ok=True)
+                            with open(dst + ".part", "wb") as f:
+                                f.write(self.fetch(m.group(1)))
+                            os.replace(dst + ".part", dst)
+                        else:
+                            shutil.copyfile(m.group(1), dst)
+                except Exception:
                     pass
         if name == "task" and a.get("message"):            # the request itself, as markdown, beside its files
             tid = texts[0].split()[1] if texts and texts[0].startswith("Task t-") else a.get("id")

@@ -12,6 +12,11 @@ Besides the desktop tools of the stdio server, remote clients get what a local a
 and a remote one lacks: `shell` (run a command in the desktop session), `files`, `log` (the activity journal)
 and `agents` (who is working on the machine). Standard library only, like the rest of pcctl.
 
+On a sandbox with session containers (PCCTL_SESSION_CONTAINERS=1, and a launcher: see pcctl/tasks.py) this
+gateway is only the door: the first call of a session that needs the machine asks the launcher for a
+container of the session's own, and every call of the session but `task` goes to the same gateway running in
+there (its files at /s/<session id>/files/...). Tasks get containers of their own anyway.
+
 API keys come from PCCTL_GATEWAY_KEYS (a file: one key per line, optionally `name:key`, or `name:sha256:<hex>`
 to store only the digest of a key, `#` comments; read again whenever it changes) and/or PCCTL_GATEWAY_KEY (one or more keys, separated by commas). Without any key
 the gateway answers only to loopback clients, unless it was started with --no-auth (for a proxy that already
@@ -31,6 +36,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -46,6 +53,10 @@ MAX_SESSIONS = 64
 OUTPUT_LIMIT = 30_000                        # characters of command output returned to the model
 INLINE_FILE_LIMIT = 256 * 1024               # bytes of a file returned through the `files` tool
 JOBS_DIR = os.path.join(config.STATE_DIR, "jobs")
+SESSION_CONTAINERS = (os.environ.get("PCCTL_SESSION_CONTAINERS") or "").strip().lower() in ("1", "true", "yes", "on")
+LOCAL_TOOLS = {"task"}                       # answered here even when the session has a container of its own
+PREFIX_RE = re.compile(r"^/s/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+FORWARD_TIMEOUT = 2100                       # a `shell` call may take 1800 s
 HOME = os.path.expanduser("~")
 
 REMOTE_INSTRUCTIONS = """\
@@ -163,6 +174,13 @@ REMOTE_TOOLS = [
 REMOTE_NAMES = {t["name"] for t in REMOTE_TOOLS}
 
 
+def _quiet(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except Exception:
+        return None
+
+
 def load_keys(environ=None):
     """{key: name} from PCCTL_GATEWAY_KEYS (file) and PCCTL_GATEWAY_KEY."""
     env = os.environ if environ is None else environ
@@ -258,6 +276,68 @@ class LockedClient(Client):
             return super().call(method, **params)
 
 
+class RemoteGone(Exception):
+    """The session's container cannot be reached (removed, restarting): ask the launcher again."""
+
+
+class Remote:
+    """The container of one MCP session: the same gateway runs there, reached with that container's key."""
+
+    def __init__(self, info, prefix):
+        self.url, self.key, self.prefix = info["url"].rstrip("/"), info["key"], prefix
+        self.container = info.get("container")
+        self.msid = None
+        self.n = 0
+        self.lock = threading.Lock()
+
+    def headers(self, fwd):
+        h = {"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
+             "Accept": "application/json", "MCP-Protocol-Version": "2025-06-18", "X-Forwarded-Prefix": self.prefix}
+        if fwd and fwd[1]:
+            h["X-Forwarded-Proto"], h["X-Forwarded-Host"] = fwd[0] or "http", fwd[1]
+        if self.msid:
+            h["Mcp-Session-Id"] = self.msid
+        return h
+
+    def post(self, msg, fwd, timeout=FORWARD_TIMEOUT):
+        req = urllib.request.Request(self.url + "/mcp", json.dumps(msg).encode(), self.headers(fwd), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                self.msid = r.headers.get("Mcp-Session-Id") or self.msid
+                body = r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:                    # its gateway restarted and forgot the session
+                self.msid = None
+            raise RemoteGone(f"HTTP {e.code}") from None
+        except (OSError, ValueError) as e:
+            raise RemoteGone(str(e)) from None
+        return json.loads(body) if body.strip() else None
+
+    def call(self, name, args, client_info, fwd):
+        with self.lock:
+            self.n += 1
+            if self.msid is None:
+                self.post({"jsonrpc": "2.0", "id": f"init-{self.n}", "method": "initialize",
+                           "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                      "clientInfo": client_info or {"name": "pcctl-gateway"}}}, fwd, timeout=60)
+                self.post({"jsonrpc": "2.0", "method": "notifications/initialized"}, fwd, timeout=60)
+            n = self.n
+        reply = self.post({"jsonrpc": "2.0", "id": n, "method": "tools/call",
+                           "params": {"name": name, "arguments": args}}, fwd)
+        if not isinstance(reply, dict) or "result" not in reply:
+            err = (reply or {}).get("error") if isinstance(reply, dict) else None
+            return {"content": [{"type": "text", "text": f"Error: {(err or {}).get('message') or 'no answer'}"}],
+                    "isError": True}
+        return reply["result"]
+
+    def fetch(self, path):
+        """A file of the container, as bytes (for the session's record of a video it made)."""
+        from urllib.parse import quote
+        req = urllib.request.Request(self.url + "/files/root" + quote(path), headers={"Authorization": "Bearer " + self.key})
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return r.read()
+
+
 class RemoteServer(Server):
     """One MCP session of a remote client."""
 
@@ -274,6 +354,11 @@ class RemoteServer(Server):
         self.used = time.monotonic()
         self.reply = None
         self.base_url = ""                   # https://host:port as the client reached us (set per request)
+        self.fwd = None                      # (proto, host) as the client reached us
+        self.client_info = {}
+        self.remote = None                   # the session's own container, once it has one
+        self.containers = False              # whether the session works in a container of its own (Gateway)
+        self.remote_lock = threading.Lock()
 
     def send(self, msg):
         self.reply = msg
@@ -293,6 +378,7 @@ class RemoteServer(Server):
             reply = self.reply
         if reply and method == "initialize" and "result" in reply:
             info = params.get("clientInfo") or {}
+            self.client_info = info if isinstance(info, dict) else {}
             kind = agent.from_name(info.get("name")) or "other"
             self.who = {"kind": kind, "key": f"{kind}:remote-{self.log.id[:8]}"}
             self.log.client(info)
@@ -310,12 +396,47 @@ class RemoteServer(Server):
         t0 = time.monotonic()
         self.log.begin(name)
         try:
-            result = super().call_tool(name, args)
+            if self.containers and tasks.LAUNCHER and name not in LOCAL_TOOLS:
+                result = self.forward(name, args)
+            else:
+                result = super().call_tool(name, args)
         except Exception:
             self.log.finish()
             raise
         self.log.call(name, args, result, (time.monotonic() - t0) * 1000)
         return result
+
+    # ------------------------------------------------------------------ the session's container
+    def container(self):
+        """The session's own container, started (or started again) by the launcher."""
+        with self.remote_lock:
+            if self.remote is None:
+                info = tasks.launcher("POST", "/session", {"session": self.log.id}, timeout=300)
+                self.remote = Remote(info, f"/s/{self.log.id}")
+                self.log.fetch = self.remote.fetch
+            return self.remote
+
+    def forward(self, name, args):
+        for attempt in (1, 2):
+            try:
+                remote = self.container()
+                return remote.call(name, args, self.client_info, self.fwd)
+            except tasks.TaskError as e:
+                return {"content": [{"type": "text", "text": f"Error: no machine for this session: {e}"}],
+                        "isError": True}
+            except RemoteGone as e:
+                with self.remote_lock:
+                    self.remote = None           # removed while idle, or restarting: the launcher brings it back
+                if attempt == 2:
+                    return {"content": [{"type": "text", "text": f"Error: this session's machine does not answer "
+                                                                 f"({e}); try again"}], "isError": True}
+        return None
+
+    def end(self):
+        """The client closed the session: its container can go."""
+        if self.remote is not None:
+            threading.Thread(target=lambda: _quiet(tasks.launcher, "POST", "/session/end",
+                                                   {"session": self.log.id}, timeout=30), daemon=True).start()
 
     # ------------------------------------------------------------------ journal
     def report(self, op, detail, ms=None, err=None, cwd=None):
@@ -418,7 +539,7 @@ class RemoteServer(Server):
             return [{"type": "text", "text":
                      f"{path}\n{kind}, {st.st_size} bytes, modified "
                      f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime))}\n"
-                     f"download: GET {url_path(path)} on this server, with the same API key"}]
+                     f"download: GET {self.link(path)} on this server, with the same API key"}]
         if action == "write":
             if a.get("content_base64") is not None:
                 try:
@@ -446,7 +567,7 @@ class RemoteServer(Server):
                 if mime in ("image/png", "image/jpeg", "image/webp", "image/gif"):
                     if size > 4 * 1024 * 1024:
                         raise ToolError(f"{path} is a {size} byte picture: too big to return, fetch "
-                                        f"{url_path(path)} instead")
+                                        f"{self.link(path)} instead")
                     with open(path, "rb") as f:
                         data = f.read()
                     self.report("read", {"path": path})
@@ -554,8 +675,9 @@ class RemoteServer(Server):
 
 
 class Gateway:
-    def __init__(self, keys=None, no_auth=False, keys_file=None):
+    def __init__(self, keys=None, no_auth=False, keys_file=None, containers=None):
         self.keys = keys or {}
+        self.containers = SESSION_CONTAINERS if containers is None else containers
         self.no_auth = no_auth
         self.keys_file = keys_file           # re-read when it changes: keys are added and revoked without a restart
         self.keys_stamp = self._stamp()
@@ -613,11 +735,13 @@ class Gateway:
                     self.sessions.pop(oldest).daemon.close()
                 sid = str(uuid.uuid4())          # also the name of the session's folder (sessionlog)
                 self.sessions[sid] = RemoteServer(sid, key_name, peer)
+                self.sessions[sid].containers = self.containers
                 return self.sessions[sid]
             if sid is None:                  # a client that keeps no session: one shared by key and address
                 sid = f"anon-{key_name}-{peer}"
                 if sid not in self.sessions:
                     self.sessions[sid] = RemoteServer(sid, key_name, peer)
+                    self.sessions[sid].containers = self.containers
             return self.sessions.get(sid)
 
     def drop(self, sid):
@@ -625,8 +749,16 @@ class Gateway:
             s = self.sessions.pop(sid, None)
         if s:
             s.log.end()
+            s.end()
             s.daemon.close()
         return s is not None
+
+    def by_log_id(self, sid):
+        with self.lock:
+            for s in self.sessions.values():
+                if s.log.id == sid:
+                    return s
+        return None
 
 
 def make_handler(gw):
@@ -689,6 +821,8 @@ def make_handler(gw):
             if path == "/mcp":
                 return self.answer(405, {"error": "this server answers POST requests only (no event stream)"},
                                    {"Allow": "POST, DELETE"})
+            if path.startswith("/s/"):
+                return self.relay()
             if path.startswith("/files/"):
                 target = from_url(path[len("/files/"):])
                 if target is not None:
@@ -711,6 +845,8 @@ def make_handler(gw):
             if name is None:
                 return None
             path = self.route()
+            if path.startswith("/s/"):
+                return self.relay()
             target = from_url(path[len("/files/"):]) if path.startswith("/files/") else None
             if target is None or path.endswith("/"):
                 return self.refuse(404, "upload with PUT /files/home/<path> or /files/root/<absolute path>")
@@ -744,12 +880,61 @@ def make_handler(gw):
                                          "error": {"code": -32001, "message": "unknown session: initialize again"}})
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
             if host:
-                sess.base_url = f"{self.headers.get('X-Forwarded-Proto') or 'http'}://{host}"
+                proto = self.headers.get("X-Forwarded-Proto") or "http"
+                prefix = self.headers.get("X-Forwarded-Prefix") or ""
+                sess.base_url = f"{proto}://{host}" + (prefix if PREFIX_RE.match(prefix) else "")
+                sess.fwd = (proto, host)
             replies = [r for r in (sess.handle(m) for m in batch) if r is not None]
             headers = {"Mcp-Session-Id": sess.sid} if not sess.sid.startswith("anon-") else {}
             if not replies:
                 return self.answer(202, None, headers)
             return self.answer(200, replies if isinstance(msg, list) else replies[0], headers)
+
+        # -------------------------------------------------------------- a session's container
+        def relay(self):
+            """/s/<session>/files/...: a file of that session's container (same key as for this server)."""
+            import http.client
+            raw = urlsplit(self.path)
+            parts = raw.path.split("/", 3)            # "", "s", sid, rest
+            sess = gw.by_log_id(parts[2]) if len(parts) == 4 else None
+            if sess is None or sess.remote is None or not parts[3].startswith("files/"):
+                return self.refuse(404, "no such session machine, or not a file path")
+            target = urlsplit(sess.remote.url)
+            conn = http.client.HTTPConnection(target.hostname, target.port or 80, timeout=600)
+            headers = {"Authorization": "Bearer " + sess.remote.key}
+            for h in ("Range", "Content-Length", "Content-Type"):
+                if self.headers.get(h):
+                    headers[h] = self.headers[h]
+            try:
+                conn.putrequest(self.command, "/" + parts[3] + (("?" + raw.query) if raw.query else ""),
+                                skip_accept_encoding=True)
+                for k, v in headers.items():
+                    conn.putheader(k, v)
+                conn.endheaders()
+                left = int(self.headers.get("Content-Length") or 0) if self.command == "PUT" else 0
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+                    left -= len(chunk)
+                r = conn.getresponse()
+                self.send_response(r.status)
+                for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                    if r.getheader(k):
+                        self.send_header(k, r.getheader(k))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                while self.command != "HEAD":
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except OSError as e:
+                return self.refuse(502, f"the session's machine does not answer: {e}")
+            finally:
+                conn.close()
+            return None
 
         # -------------------------------------------------------------- files
         def send_file(self, path):

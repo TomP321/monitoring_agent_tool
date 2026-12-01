@@ -331,6 +331,32 @@ class TaskContainersTest(unittest.TestCase):
         self.assertNotIn("own container (gateway", usage)      # no desktop tools: no section for the sandbox
 
 
+    def test_a_session_with_its_own_container_takes_its_records_from_there(self):
+        t = float(int(time.time()) - 900)
+        sid = "5b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        self.worker("s-" + sid, t, "claude-opus-5-5")
+        d = os.path.join(self.src, ".local/state/pcctl/sessions", sid)
+        os.makedirs(os.path.join(d, "log"))
+        json.dump({"id": sid, "started": t, "last": t + 30, "calls": 2, "tools": {"shell": 2}},
+                  open(os.path.join(d, "session.json"), "w"))
+        os.makedirs(os.path.join(self.store, "journal"))
+        with open(os.path.join(self.store, "journal", time.strftime("journal-%Y%m%d.jsonl", time.localtime(t))), "w") as f:
+            f.write(json.dumps({"t": t + 6, "key": f"other:remote-{sid[:8]}", "agent": "other", "op": "shell",
+                                "d": {"cmd": "on-the-sandbox"}}) + "\n")
+        w = self.m.Workers()
+        for n in range(1, 12):
+            w.poll(n)
+        self.m.Sessions().poll()
+        out = os.path.join(self.tmp, "sessions", sid)
+        journal_log = open(os.path.join(out, "log", "journal.log")).read()
+        self.assertIn(f"blender s-{sid}", journal_log)              # what happened in the session's container
+        self.assertNotIn("on-the-sandbox", journal_log)
+        self.assertIn(f"ffmpeg-s-{sid}", open(os.path.join(out, "log", "exec.log")).read())
+        usage = open(os.path.join(out, "log", "usage.txt")).read()
+        self.assertIn("session's own container", usage)
+        self.assertIn("claude-opus-5-5", usage)
+
+
 class LimitsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

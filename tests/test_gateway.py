@@ -370,3 +370,79 @@ class HttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionContainerTest(HttpTest):
+    """A session's calls go to the session's own container (here a second gateway in this process), all but
+    `task`; its files are reached through /s/<session>/files/ with the sandbox's key."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from pcctl import tasks
+        cls.gw.containers = True
+        cls.worker = gateway.Gateway({"w" * 24: "session"}, containers=False)
+        handler = gateway.make_handler(cls.worker)
+        handler.log_message = lambda *a: None
+        cls.whttpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.whttpd.daemon_threads = True
+        threading.Thread(target=cls.whttpd.serve_forever, daemon=True).start()
+        calls = cls.launcher_calls = []
+        wurl = f"http://127.0.0.1:{cls.whttpd.server_address[1]}"
+
+        class Launcher(gateway.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.path, doc))
+                body = json.dumps({"url": wurl, "key": "w" * 24, "container": "sbx-session-x"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        cls.lhttpd = ThreadingHTTPServer(("127.0.0.1", 0), Launcher)
+        cls.lhttpd.daemon_threads = True
+        threading.Thread(target=cls.lhttpd.serve_forever, daemon=True).start()
+        tok = os.path.join(cls.tmp, "launcher-token")
+        with open(tok, "w") as f:
+            f.write("t" * 20)
+        cls.saved_launcher = (tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE)
+        tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE = f"http://127.0.0.1:{cls.lhttpd.server_address[1]}", tok
+
+    @classmethod
+    def tearDownClass(cls):
+        from pcctl import tasks
+        tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE = cls.saved_launcher
+        for h in (cls.whttpd, cls.lhttpd):
+            h.shutdown()
+            h.server_close()
+        cls.gw.containers = False
+        super().tearDownClass()
+
+    def test_calls_go_to_the_session_container_and_files_through_its_prefix(self):
+        self.init("claude-code")
+        before = len(self.worker.sessions)
+        out = self.tool("shell", command="echo from-the-container > forwarded.txt; echo ok")
+        self.assertIn("ok", out["content"][0]["text"])
+        self.assertEqual(len(self.worker.sessions), before + 1)            # it went to the session's gateway
+        self.assertEqual(self.launcher_calls[-1], ("/session", {"session": self.sid}))
+        info = self.tool("files", action="info", path="forwarded.txt")["content"][0]["text"]
+        self.assertIn(f"/s/{self.sid}/files/home/forwarded.txt", info)
+        r, data = self.request("GET", f"/s/{self.sid}/files/home/forwarded.txt")
+        self.assertEqual((r.status, data), (200, b"from-the-container\n"))
+        r, _ = self.request("GET", f"/s/{self.sid}/files/home/forwarded.txt", key="x" * 24)
+        self.assertEqual(r.status, 401)                                    # the sandbox's key, as everywhere
+        r, _ = self.request("GET", "/s/00000000-0000-4000-8000-000000000000/files/home/forwarded.txt")
+        self.assertEqual(r.status, 404)
+        calls = sum(len(s.log.meta.get("tools", {})) for s in self.worker.sessions.values())
+        self.tool("task", action="list")                                   # answered here, not over there
+        self.assertEqual(sum(len(s.log.meta.get("tools", {})) for s in self.worker.sessions.values()), calls)
+        self.request("DELETE", "/mcp", headers={"Mcp-Session-Id": self.sid})
+        for _ in range(50):
+            if self.launcher_calls[-1][0] == "/session/end":
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.launcher_calls[-1], ("/session/end", {"session": self.sid}))

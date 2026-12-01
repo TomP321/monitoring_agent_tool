@@ -348,6 +348,19 @@ the requester); a reply continues the same agent session (`claude --resume`, `co
 as download links (`/files/home/...`, same API key). The agent runs on the sandbox's own account and its
 tokens show up in `/monitor/usage/agents`.
 
+#### One container per session and per task
+
+An agent never shares its machine. Every MCP session gets a container of its own the first time it uses the
+desktop, `shell`, `files`, `record`, `log` or `agents`: the gateway asks the launcher for it (10-20 seconds the
+first time) and from then on passes the session's calls on to the same gateway running in there, opened by a
+key of that container's own, on a network that only the sandbox's gateway joins. Its files are at
+`/s/<session id>/files/home/...` (the links the tools give already point there; same API key); the plain
+`/files/...` paths are the sandbox's own container. The container is removed when the client ends the session
+(`DELETE /mcp`) or after `SANDBOX_SESSION_IDLE_S` (1800 s) without calls, at most `SANDBOX_MAX_SESSIONS` (6) at
+a time; a session that goes on afterwards gets it back on the same home. The session's `screen.mp4`, journal,
+programs and usage come from its container. `task` is answered by the sandbox's gateway, and each task gets
+its own container as below.
+
 #### One container per task
 
 Tasks never share an environment. The gateway does not run a task's agent itself: the `launcher` service,
@@ -358,7 +371,8 @@ works there. Each task's container has
 - its own home (volume `<name>_workers`, sub-folder `<task id>`) and only its own task folder (volume
   `<name>_tasks`, sub-folder `<task id>`, at the same path `~/work/tasks/<id>/`); the gateway sees every task
   folder, a task's container only its own;
-- its own network, `<name>_workers`: the internet, but not the gateway, the monitor or the launcher;
+- its own network, `<name>_workers`: the internet, but not the gateway, the monitor, the launcher or the other
+  tasks (no traffic between containers on it);
 - limits: `SANDBOX_WORKER_CPUS` (default 0, no limit), `SANDBOX_WORKER_MEMORY` (8g), at most
   `SANDBOX_MAX_WORKERS` (6) at the same time (one more is refused with that reason); in `.env`.
 

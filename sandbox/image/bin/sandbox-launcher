@@ -23,10 +23,18 @@ credentials given in the environment (accounts.env). Agents renew their logins b
 replaces the previous login; the newest one is copied every few seconds from wherever it was renewed to the
 sandbox's home and to every running worker, so that no two copies drift apart.
 
+Sessions: an MCP session of a remote client gets a container of its own too, the first time it uses the
+desktop, `shell` or `files` (the gateway asks for it and passes the session's calls on to it). It runs the
+same gateway inside, with a key of its own, on a network of its own that only the sandbox's gateway joins; it is
+removed when the session ends or has been idle for SANDBOX_SESSION_IDLE_S (1800), and comes back on the same
+home if the session goes on. At most SANDBOX_MAX_SESSIONS (6) at a time.
+
 The API, for the gateway only (Bearer token from SANDBOX_LAUNCHER_TOKEN_FILE; this service is on the internal
 network, which workers are not on). It can do nothing but this, with a fixed configuration:
 
     POST /turn      {"task": id, "turn": n}  start (or reuse) the task's worker and run the agent's turn n
+    POST /session   {"session": uuid}        start (or reuse) the session's container: {"url", "key"}
+    POST /session/end {"session": uuid}      the session is over: remove its container
     GET  /task/<id>                          {"worker": "running"|"absent"|..., "turn": {"exec", "running", "exit"}}
     GET  /workers                            the workers and their state
     GET  /healthz
@@ -35,6 +43,7 @@ Standard library only: Docker is spoken to over its Unix socket (API 1.45 or lat
 """
 
 import hmac
+import secrets as secrets_mod
 import http.client
 import json
 import os
@@ -67,6 +76,11 @@ START_TIMEOUT = int(os.environ.get("SANDBOX_WORKER_START_S") or 180)
 HOME_IN = "/home/agent"
 UID = GID = 1000
 ID_RE = re.compile(r"^t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
+SID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MAX_SESSIONS = int(os.environ.get("SANDBOX_MAX_SESSIONS") or 6)
+SESSION_IDLE_S = int(os.environ.get("SANDBOX_SESSION_IDLE_S") or 1800)
+MAIN_SERVICE = os.environ.get("SANDBOX_MAIN_SERVICE") or "sandbox"     # the compose service of the gateway
+SESSIONS_LOG = os.path.join(MAIN_HOME, ".local", "state", "pcctl", "sessions")   # the gateway's session records
 # passed on to the workers as they are (the accounts and the agents' settings; see sandbox-accounts)
 PASS_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_AUTH_JSON", "SANDBOX_AUTONOMOUS",
             "SANDBOX_CLAUDE_MODEL", "SANDBOX_CODEX_MODEL", "SANDBOX_CLAUDE_EFFORT", "SANDBOX_CODEX_EFFORT",
@@ -102,8 +116,9 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
-def docker(method, path, body=None, timeout=60, ok=(200, 201, 204, 304)):
+def docker(method, path, body=None, timeout=60, ok=(200, 201, 204, 304), raw=False):
     conn = UnixConnection(DOCKER, timeout)
+    want_raw = raw
     try:
         data = json.dumps(body).encode() if body is not None else None
         conn.request(method, "/v1.45" + path, data, {"Content-Type": "application/json"} if data else {})
@@ -117,23 +132,45 @@ def docker(method, path, body=None, timeout=60, ok=(200, 201, 204, 304)):
         except ValueError:
             msg = raw.decode("utf-8", "replace")[:300]
         raise DockerError(r.status, msg)
+    if want_raw:                                 # the output of a command (a multiplexed stream), not JSON
+        return raw
     return json.loads(raw) if raw.strip() else None
 
 
 def ensure_network():
-    """The tasks' own network: out to the internet, not to the sandbox's services (another bridge)."""
+    """The tasks' own network: out to the internet, not to the sandbox's services (another bridge), and with
+    no traffic between the containers on it."""
     try:
         docker("GET", f"/networks/{NETWORK}")
     except DockerError as e:
         if e.status != 404:
             raise
-        docker("POST", "/networks/create", {"Name": NETWORK, "Driver": "bridge",
+        docker("POST", "/networks/create", {"Name": NETWORK, "Driver": "bridge",       # tasks do not see each other
+                                            "Options": {"com.docker.network.bridge.enable_icc": "false"},
                                             "Labels": {"sandbox.worker.project": PROJECT}})
         say(f"network {NETWORK} created")
 
 
-def name_of(tid):
-    return f"{PROJECT}-task-{tid[2:]}"            # t-20261201-002731-fd9b -> sandbox-task-20261201-002731-fd9b
+def is_session(wid):
+    return wid.startswith("s-")
+
+
+def name_of(wid):
+    """t-20261201-002731-fd9b -> <project>-task-20261201-002731-fd9b; s-<uuid> -> <project>-session-<12 hex>"""
+    if is_session(wid):
+        return f"{PROJECT}-session-{wid[2:].replace('-', '')[:12]}"
+    return f"{PROJECT}-task-{wid[2:]}"
+
+
+def session_network(wid):
+    return f"{PROJECT}_s-{wid[2:].replace('-', '')[:12]}"
+
+
+def main_container():
+    from urllib.parse import quote
+    found = docker("GET", "/containers/json?filters=" + quote(json.dumps(
+        {"label": [f"com.docker.compose.project={PROJECT}", f"com.docker.compose.service={MAIN_SERVICE}"]})))
+    return found[0]["Id"] if found else None
 
 
 def inspect(tid):
@@ -240,10 +277,11 @@ def prepare_home(tid):
     first = not os.path.isdir(home)
     os.makedirs(home, exist_ok=True)
     os.chown(home, UID, GID)
-    os.makedirs(os.path.join(home, "work", "tasks", tid), exist_ok=True)       # the mount point of its task
-    for folder in (os.path.join(home, "work"), os.path.join(home, "work", "tasks"),
-                   os.path.join(home, "work", "tasks", tid)):
-        os.chown(folder, UID, GID)
+    if not is_session(tid):
+        os.makedirs(os.path.join(home, "work", "tasks", tid), exist_ok=True)   # the mount point of its task
+        for folder in (os.path.join(home, "work"), os.path.join(home, "work", "tasks"),
+                       os.path.join(home, "work", "tasks", tid)):
+            os.chown(folder, UID, GID)
     if first:
         for n in os.listdir("/etc/skel"):
             src = os.path.join("/etc/skel", n)
@@ -279,18 +317,23 @@ def size(text):
     return int(float(text))
 
 
-def create(tid):
+def create(tid, key=None):
     env = [f"{k}={os.environ[k]}" for k in PASS_ENV if os.environ.get(k) is not None]
-    env += [f"SANDBOX_NAME={name_of(tid)}", "SANDBOX_MCP_LISTEN=", f"SANDBOX_WORKER={tid}"]
+    mounts = [{"Type": "volume", "Source": WORKERS_VOLUME, "Target": HOME_IN, "VolumeOptions": {"Subpath": tid}}]
+    if is_session(tid):                       # its own gateway, opened by its own key, for the sandbox's gateway
+        env += [f"SANDBOX_NAME={name_of(tid)}", "SANDBOX_MCP_LISTEN=0.0.0.0:8765", f"PCCTL_GATEWAY_KEY=session:{key}",
+                f"SANDBOX_WORKER={tid}"]
+        health = ["CMD-SHELL", "curl -fsS http://127.0.0.1:8765/healthz >/dev/null"]
+    else:
+        env += [f"SANDBOX_NAME={name_of(tid)}", "SANDBOX_MCP_LISTEN=", f"SANDBOX_WORKER={tid}"]
+        mounts.append({"Type": "volume", "Source": TASKS_VOLUME, "Target": f"{HOME_IN}/work/tasks/{tid}",
+                       "VolumeOptions": {"Subpath": tid}})
+        health = ["CMD-SHELL", "test -S /run/user/1000/pcctl/daemon.sock"]
     host = {
-        "Mounts": [
-            {"Type": "volume", "Source": WORKERS_VOLUME, "Target": HOME_IN, "VolumeOptions": {"Subpath": tid}},
-            {"Type": "volume", "Source": TASKS_VOLUME, "Target": f"{HOME_IN}/work/tasks/{tid}",
-             "VolumeOptions": {"Subpath": tid}},
-        ],
+        "Mounts": mounts,
         "Tmpfs": {"/run/user/1000": "uid=1000,gid=1000,mode=0700", "/tmp": "mode=1777"},
         "ShmSize": size(SHM),
-        "NetworkMode": NETWORK,
+        "NetworkMode": session_network(tid) if is_session(tid) else NETWORK,
         "RestartPolicy": {"Name": "no"},
         "Init": False,
     }
@@ -299,9 +342,9 @@ def create(tid):
     if size(MEMORY):
         host["Memory"] = size(MEMORY)
     body = {
-        "Image": IMAGE, "Hostname": f"task-{tid[-4:]}", "Env": env, "User": "agent",
-        "Labels": {"sandbox.worker.project": PROJECT, "sandbox.worker.task": tid},
-        "Healthcheck": {"Test": ["CMD-SHELL", "test -S /run/user/1000/pcctl/daemon.sock"],
+        "Image": IMAGE, "Hostname": (f"session-{tid[2:6]}" if is_session(tid) else f"task-{tid[-4:]}"), "Env": env,
+        "User": "agent", "Labels": {"sandbox.worker.project": PROJECT, "sandbox.worker.task": tid},
+        "Healthcheck": {"Test": health,
                         "Interval": 30 * 10**9, "Timeout": 5 * 10**9, "StartPeriod": 120 * 10**9},
         "HostConfig": host,
     }
@@ -315,13 +358,15 @@ def exec_in(tid, argv, detach=True, timeout=30):
     if detach:
         docker("POST", f"/exec/{ex['Id']}/start", {"Detach": True})
         return ex["Id"], None
-    docker("POST", f"/exec/{ex['Id']}/start", {"Detach": False}, timeout=timeout)
+    docker("POST", f"/exec/{ex['Id']}/start", {"Detach": False}, timeout=timeout, raw=True)
     return ex["Id"], docker("GET", f"/exec/{ex['Id']}/json")
 
 
 def ready(tid):
+    test = (["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"] if is_session(tid)
+            else ["test", "-S", "/run/user/1000/pcctl/daemon.sock"])
     try:
-        _id, info = exec_in(tid, ["test", "-S", "/run/user/1000/pcctl/daemon.sock"], detach=False, timeout=10)
+        _id, info = exec_in(tid, test, detach=False, timeout=10)
         return info and info.get("ExitCode") == 0
     except DockerError:
         return False
@@ -336,16 +381,26 @@ def ensure_worker(tid):
     with lock:
         info = inspect(tid)
         if info is None:
-            busy = [t for t, c in workers().items() if c.get("State") in ("running", "created", "restarting")]
-            if len(busy) >= MAX_WORKERS:
-                raise RuntimeError(f"{len(busy)} tasks are already running, the most this sandbox allows "
-                                   f"(SANDBOX_MAX_WORKERS={MAX_WORKERS}): wait until one is done")
+            busy = [t for t, c in workers().items() if c.get("State") in ("running", "created", "restarting")
+                    and is_session(t or "") == is_session(tid)]
+            cap, what = (MAX_SESSIONS, "SANDBOX_MAX_SESSIONS") if is_session(tid) else (MAX_WORKERS, "SANDBOX_MAX_WORKERS")
+            if len(busy) >= cap:
+                raise RuntimeError(f"{len(busy)} {'sessions' if is_session(tid) else 'tasks'} already have a "
+                                   f"container, the most this sandbox allows ({what}={cap}): wait until one is done")
             prepare_home(tid)
-            ensure_network()
-            create(tid)
+            st = load_state(tid)
+            if is_session(tid):
+                st["key"] = secrets_mod.token_urlsafe(24)
+                save_state(tid, st)
+                ensure_session_network(tid)
+            else:
+                ensure_network()
+            create(tid, st.get("key"))
             info = inspect(tid)
         if not info["State"]["Running"]:
             prepare_home(tid)                    # a renewed login since the last time
+            if is_session(tid):
+                ensure_session_network(tid)
             docker("POST", f"/containers/{name_of(tid)}/start")
             st = load_state(tid)
             st["starts"].append(time.time())
@@ -405,6 +460,71 @@ def task_status(tid):
     return out
 
 
+def ensure_session_network(wid):
+    """A network for this session's container alone, joined by the sandbox's gateway, which talks to it."""
+    net = session_network(wid)
+    try:
+        docker("GET", f"/networks/{net}")
+    except DockerError as e:
+        if e.status != 404:
+            raise
+        docker("POST", "/networks/create", {"Name": net, "Driver": "bridge",
+                                            "Labels": {"sandbox.worker.project": PROJECT, "sandbox.worker.task": wid}})
+    main = main_container()
+    if main:
+        try:
+            docker("POST", f"/networks/{net}/connect", {"Container": main})
+        except DockerError as e:
+            if e.status not in (403, 409) and "already exists" not in str(e):
+                raise
+
+
+def drop_session_network(wid):
+    net = session_network(wid)
+    main = main_container()
+    try:
+        if main:
+            docker("POST", f"/networks/{net}/disconnect", {"Container": main, "Force": True})
+    except DockerError:
+        pass
+    try:
+        docker("DELETE", f"/networks/{net}")
+    except DockerError:
+        pass
+
+
+def start_session(sid):
+    if not SID_RE.match(str(sid)):
+        raise ValueError("session must be a session id (uuid)")
+    wid = "s-" + sid
+    try:
+        ensure_worker(wid)
+    finally:
+        with lock:
+            if RUNNING.get(wid) == "starting":
+                RUNNING[wid] = "running"
+    return {"url": f"http://{name_of(wid)}:8765", "key": load_state(wid).get("key"), "container": name_of(wid)}
+
+
+def end_session(sid):
+    if not SID_RE.match(str(sid)):
+        raise ValueError("session must be a session id (uuid)")
+    if inspect("s-" + sid) is not None:
+        threading.Thread(target=stop, args=("s-" + sid, "the session ended"), daemon=True).start()
+    return {"ok": True}
+
+
+def session_idle(wid):
+    """Seconds the session has been idle, or None while a call runs; ended sessions are idle for good."""
+    doc = read_json(os.path.join(SESSIONS_LOG, wid[2:], "session.json")) or {}
+    if doc.get("ended"):
+        return 10**9
+    if doc.get("busy"):
+        return None
+    last = doc.get("last") or (load_state(wid).get("starts") or [time.time()])[-1]
+    return time.time() - last
+
+
 def stop(tid, why):
     with lock:
         if RUNNING.get(tid) == "stopping":
@@ -423,6 +543,8 @@ def stop(tid, why):
         except DockerError as e:
             if e.status != 404:
                 raise
+        if is_session(tid):
+            drop_session_network(tid)
         st = load_state(tid)
         st["removed"] = time.time()
         save_state(tid, st)
@@ -443,11 +565,27 @@ def sync_logins_from(tid):
             say(f"login {rel}: renewed by {tid}, kept")
 
 
+def sweep_networks():
+    """Session networks left without their container (a start that failed, a crash) are removed."""
+    from urllib.parse import quote
+    nets = docker("GET", "/networks?filters=" + quote(json.dumps({"label": [f"sandbox.worker.project={PROJECT}"]})))
+    alive = set(workers())
+    for n in nets or []:
+        wid = (n.get("Labels") or {}).get("sandbox.worker.task")
+        if wid and is_session(wid) and wid not in alive and RUNNING.get(wid) is None:
+            drop_session_network(wid)
+            say(f"network {n.get('Name')} removed: its session container is gone")
+
+
 def reaper():
     """Stops the workers whose agent has answered and that stayed idle; keeps the logins in step."""
+    n = 0
     while True:
         time.sleep(10)
+        n += 1
         try:
+            if n % 30 == 1:
+                sweep_networks()
             sync_logins()
             for tid, c in workers().items():
                 if not tid or RUNNING.get(tid) in ("starting", "stopping"):
@@ -458,6 +596,11 @@ def reaper():
                     continue
                 with lock:
                     RUNNING.setdefault(tid, "running")
+                if is_session(tid):
+                    idle = session_idle(tid)
+                    if idle is not None and idle >= SESSION_IDLE_S:
+                        threading.Thread(target=stop, args=(tid, f"session idle for {int(idle)} s"), daemon=True).start()
+                    continue
                 s = task_status(tid)
                 turn = s.get("turn") or {}
                 if turn.get("running"):
@@ -539,6 +682,10 @@ class Handler(BaseHTTPRequestHandler):
             doc = json.loads(self.rfile.read(min(length, 65536)) or b"{}")
             if self.path == "/turn":
                 return self.answer(200, run_turn(doc.get("task"), doc.get("turn")))
+            if self.path == "/session":
+                return self.answer(200, start_session(doc.get("session")))
+            if self.path == "/session/end":
+                return self.answer(200, end_session(doc.get("session")))
         except (ValueError, RuntimeError) as e:
             return self.answer(409 if isinstance(e, RuntimeError) else 400, {"error": str(e)})
         except Exception as e:
