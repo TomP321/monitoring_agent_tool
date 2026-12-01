@@ -10,7 +10,7 @@
                                         (run in a terminal, init asks what it needs: where, and how Claude
                                         Code and Codex log in: subscription or API key)
     sandboxctl login DIR [claude|codex] choose or change the login of the agents, and log in
-    sandboxctl key DIR add|list|revoke  manage the API keys of a deployment
+    sandboxctl key DIR add|list|revoke  manage the API keys of a deployment (sync: take $SANDBOX_API_KEY)
     sandboxctl connect DIR              how to reach a deployment from Claude Code, Codex, curl
 
 The image is built from a list (the Dockerfile and manifest.json), not copied from the disk: nothing that is on
@@ -320,10 +320,13 @@ def cuda_repo(cuda, ubuntu):
 
 
 def variant_tag(tag, variant):
-    """agent-sandbox:1 -> agent-sandbox:1-cuda; a name without a tag -> name:cuda."""
+    """agent-sandbox:cpu -> agent-sandbox:cuda (the published pair); agent-sandbox:1 -> agent-sandbox:1-cuda;
+    a name without a tag -> name:cuda."""
     if variant == "plain":
         return tag
     name, sep, version = tag.rpartition(":")
+    if sep and version == "cpu":
+        return f"{name}:cuda"
     return f"{tag}-cuda" if sep and "/" not in version else f"{tag}:cuda"
 
 
@@ -430,10 +433,14 @@ services:
       SANDBOX_NAME: ${SANDBOX_NAME:-sandbox}
       SANDBOX_RESOLUTION: ${SANDBOX_RESOLUTION:-1920x1080}
       PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
+      PCCTL_TASK_LAUNCHER: http://launcher:8767     # every task in a container of its own (see `launcher`)
+      PCCTL_TASK_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
       TZ: ${TZ:-UTC}
     volumes:
-      - home:/home/agent                # work, logins made inside, journal, screen recordings
+      - home:/home/agent                # logins made inside, journal, screen recordings
+      - tasks:/home/agent/work/tasks    # every task's folder (each task's container sees only its own)
       - ./secrets/gateway:/etc/sandbox/keys:ro
+      - ./secrets/launcher:/etc/sandbox/launcher:ro
     tmpfs:
       - /run/user/1000:uid=1000,gid=1000,mode=0700
       - /tmp:mode=1777
@@ -451,10 +458,13 @@ services:
     environment:
       PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
       SANDBOX_MONITOR_KEEP_GB: ${SANDBOX_MONITOR_KEEP_GB:-50}
+      SANDBOX_MONITOR_SESSIONS: /var/lib/sandbox-sessions
       TZ: ${TZ:-UTC}
     volumes:
       - home:/sandbox-home:ro
-      - records:/var/lib/sandbox-monitor
+      - workers:/workers:ro                   # the homes of the tasks' containers
+      - ./records:/var/lib/sandbox-monitor    # the copies: journal/, exec/, usage/, agents/, videos/ (MP4s)
+      - ./sessions:/var/lib/sandbox-sessions  # one folder per MCP session: sessions/<uuid4>/
       - ./secrets/gateway:/etc/sandbox/keys:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8766/healthz"]
@@ -462,6 +472,40 @@ services:
       timeout: 5s
     expose:
       - "8766"
+    networks: [inside]
+
+  # The only service that may talk to Docker: it starts one container per task, from the same image, with a
+  # fixed configuration (its own desktop, home, task folder and network; see sandbox-launcher), and removes
+  # it when the task has been idle for SANDBOX_WORKER_IDLE_S. The agents cannot reach it.
+  launcher:
+    image: ${SANDBOX_IMAGE}
+    restart: unless-stopped
+    user: root
+    entrypoint: ["tini", "--", "/usr/local/bin/sandbox-launcher"]
+    env_file:
+      - ./secrets/accounts.env          # handed on to the tasks' containers
+    environment:
+      SANDBOX_PROJECT: ${SANDBOX_NAME:-sandbox}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE}
+      SANDBOX_RESOLUTION: ${SANDBOX_RESOLUTION:-1920x1080}
+      SANDBOX_MAX_WORKERS: ${SANDBOX_MAX_WORKERS:-6}
+      SANDBOX_WORKER_CPUS: ${SANDBOX_WORKER_CPUS:-0}
+      SANDBOX_WORKER_MEMORY: ${SANDBOX_WORKER_MEMORY:-8g}
+      SANDBOX_WORKER_IDLE_S: ${SANDBOX_WORKER_IDLE_S:-300}
+      SANDBOX_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - home:/sandbox-home              # the logins: copied into each task's container, renewed ones back
+      - tasks:/tasks                    # made the agent's when new; a turn needs its prompt there
+      - workers:/workers                # one sub-folder per task: the home of its container
+      - ./secrets/launcher:/etc/sandbox/launcher:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8767/healthz"]
+      interval: 30s
+      timeout: 5s
+    expose:
+      - "8767"
     networks: [inside]
 
   proxy:
@@ -484,12 +528,15 @@ services:
 
 volumes:
   home:
-  records:                              # the monitor's copies: keep this one when you throw a sandbox away
+  tasks:                                # the tasks' folders
+  workers:                              # the homes of the tasks' containers
   letsencrypt:
   local_ca:
 
 networks:
   inside:
+# The tasks' containers are on a network of their own, <name>_workers, made by the launcher: the internet,
+# not the services above.
 """
 
 COMPOSE_GPU = """\
@@ -671,6 +718,14 @@ def write_keys(d, keys):
     os.chmod(os.path.join(d, "nginx", "keys"), 0o700)
 
 
+def launcher_token(d):
+    """The token with which the gateway asks the launcher for a task's container (kept if it exists)."""
+    path = os.path.join(d, "secrets", "launcher", "token")
+    if not os.path.exists(path):
+        _write(path, secrets_mod.token_urlsafe(32) + "\n", 0o644)
+    os.chmod(os.path.dirname(path), 0o755)
+
+
 def new_key():
     return "sbx_" + secrets_mod.token_urlsafe(32)
 
@@ -774,7 +829,10 @@ def choose_login(d, agent, method=None, key=None):
                                    [a["sub"], a["api"], "not now (no account for it in this sandbox)"])]
     acc, pending = {}, None
     if method == "api-key":
-        key = key or os.environ.get(a["key_var"]) if not interactive() else key
+        env_key = (os.environ.get(a["key_var"]) or "").strip()
+        if not key and env_key:
+            key = env_key
+            out(f"  {a['key_var']}: taken from the environment (.env)")
         if not key:
             if not interactive():
                 die(f"--{agent} api-key: put the key in ${a['key_var']} of this shell")
@@ -996,10 +1054,25 @@ def cmd_init(args):
         _write(accounts, ACCOUNTS_ENV, 0o600)
     keys = read_keys(d)
     created = None
-    if not keys:
+    env_key = (os.environ.get("SANDBOX_API_KEY") or "").strip()
+    if env_key:
+        if not KEY_RE.fullmatch(env_key):
+            die("SANDBOX_API_KEY: at least 24 characters of letters, digits, - and _")
+        if keys.get("admin") != env_key:
+            keys["admin"] = env_key
+            out("API key 'admin': the one in SANDBOX_API_KEY (.env)")
+    elif not keys:
         created = keys["admin"] = new_key()
     write_keys(d, keys)
-    _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\nlocal-ca*.pem\n")
+    launcher_token(d)
+    _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\n")
+    for sub in ("records", "sessions"):          # written by the monitor container, which runs as uid 1000
+        path = os.path.join(d, sub)
+        os.makedirs(path, exist_ok=True)
+        if os.getuid() == 0:
+            os.chown(path, 1000, 1000)
+        elif os.getuid() != 1000:
+            os.chmod(path, 0o777)
     pending = [p for p in (choose_login(d, "claude", args.claude), choose_login(d, "codex", args.codex)) if p]
     if not args.gpu:
         out("Graphics card: not used (the default). Desktop and 3D are drawn by the CPU; add --gpu to give the "
@@ -1009,7 +1082,8 @@ def cmd_init(args):
         out(f"Note: --gpu with {args.image}: the card will be used by Blender and video encoding; for work that "
             "needs the CUDA toolkit use the -cuda image.")
     out(f"Deployment written to {d}\n"
-        f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/\n")
+        f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/,\n"
+        f"  records/ (the monitor's copies, videos included) and sessions/ (one folder per MCP session)\n")
     env_now = _env(d)
     logins = {ag: env_now.get(AGENTS[ag]["env"], "") for ag in AGENTS}
     if any(logins.values()):
@@ -1054,6 +1128,23 @@ def cmd_key(args):
     d = os.path.abspath(args.dir)
     _env(d)
     keys = read_keys(d)
+    if args.action == "sync":
+        # the key of a name (default admin) follows SANDBOX_API_KEY of the environment, e.g. from a .env file
+        value = (os.environ.get("SANDBOX_API_KEY") or "").strip()
+        name = args.name or "admin"
+        if not value:
+            out("SANDBOX_API_KEY is not set: nothing to do.")
+            return 0
+        if not KEY_RE.fullmatch(value):
+            die("SANDBOX_API_KEY: at least 24 characters of letters, digits, - and _")
+        if keys.get(name) == value:
+            out(f"API key '{name}' already matches SANDBOX_API_KEY.")
+            return 0
+        keys[name] = value
+        write_keys(d, keys)
+        out(f"API key '{name}' set from SANDBOX_API_KEY.")
+        _reload_proxy(d)
+        return 0
     if args.action == "list":
         if not keys:
             out("No API keys: nobody can reach this sandbox. Add one with `sandboxctl key DIR add NAME`.")
@@ -1191,7 +1282,8 @@ def main(argv):
     s.add_argument("--status", action="store_true", help="only show which accounts the sandbox has")
     s = sub.add_parser("key", help="manage the API keys of a deployment")
     s.add_argument("dir")
-    s.add_argument("action", choices=["add", "list", "revoke"])
+    s.add_argument("action", choices=["add", "list", "revoke", "sync"],
+                   help="sync: make the key NAME (default admin) equal to $SANDBOX_API_KEY (e.g. from a .env)")
     s.add_argument("name", nargs="?")
     s.add_argument("--value", help="add: use this key instead of generating one")
     s.add_argument("--rotate", action="store_true", help="add: replace the key of that name")

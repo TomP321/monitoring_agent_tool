@@ -31,10 +31,11 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
-from . import __version__, agent, config, journal, tasks
+from . import __version__, agent, config, journal, sessionlog, tasks
 from .client import Client, DaemonError, DaemonUnavailable
 from .mcp import TOOLS, Server, ToolError, _schema
 
@@ -72,8 +73,10 @@ gives the URL path of a file. `record` makes a video of the screen \
 
 The machine has its own agents (Claude Code, Codex) on its own account: `task` hands one of them a job with a \
 message and files, and returns its answer with the files it produced (small ones inside the result, larger \
-ones as download links); `reply` continues the same conversation. Use it to delegate whole jobs; use the \
-tools above to do the work yourself."""
+ones as download links); `reply` continues the same conversation. On a sandbox each task runs in a container \
+of its own (its own desktop, files and network), so several tasks can run at the same time without seeing \
+each other; the desktop tools above act on the sandbox's own screen, not on the tasks'. Use it to delegate \
+whole jobs; use the tools above to do the work yourself."""
 
 REMOTE_TOOLS = [
     {"name": "shell",
@@ -261,8 +264,9 @@ class RemoteServer(Server):
     def __init__(self, sid, key_name, peer):
         super().__init__()
         self.sid, self.key_name, self.peer = sid, key_name, peer
+        self.log = sessionlog.SessionLog(None if sid.startswith("anon-") else sid, key_name, peer)
         self.daemon = LockedClient(self.client_name)
-        self.who = {"kind": "other", "key": f"other:remote-{sid[:6]}"}
+        self.who = {"kind": "other", "key": f"other:remote-{self.log.id[:8]}"}
         self.daemon.agent = self.who
         self.client_label = f"remote:{key_name}@{peer}"
         self.daemon.name = self.client_label
@@ -290,7 +294,8 @@ class RemoteServer(Server):
         if reply and method == "initialize" and "result" in reply:
             info = params.get("clientInfo") or {}
             kind = agent.from_name(info.get("name")) or "other"
-            self.who = {"kind": kind, "key": f"{kind}:remote-{self.sid[:6]}"}
+            self.who = {"kind": kind, "key": f"{kind}:remote-{self.log.id[:8]}"}
+            self.log.client(info)
             self.daemon.agent = self.who
             self.client_label = f"remote:{info.get('name') or '?'}:{self.key_name}@{self.peer}"
             self.daemon.name = self.client_name = self.client_label
@@ -299,6 +304,18 @@ class RemoteServer(Server):
         elif reply and method == "tools/list" and "result" in reply:
             reply["result"]["tools"] = reply["result"]["tools"] + REMOTE_TOOLS
         return reply
+
+    def call_tool(self, name, args):
+        """Every tool call, desktop or remote, goes into the session's record (sessionlog)."""
+        t0 = time.monotonic()
+        self.log.begin(name)
+        try:
+            result = super().call_tool(name, args)
+        except Exception:
+            self.log.finish()
+            raise
+        self.log.call(name, args, result, (time.monotonic() - t0) * 1000)
+        return result
 
     # ------------------------------------------------------------------ journal
     def report(self, op, detail, ms=None, err=None, cwd=None):
@@ -594,7 +611,7 @@ class Gateway:
                 if len(self.sessions) >= MAX_SESSIONS:
                     oldest = min(self.sessions, key=lambda k: self.sessions[k].used)
                     self.sessions.pop(oldest).daemon.close()
-                sid = secrets.token_urlsafe(24)
+                sid = str(uuid.uuid4())          # also the name of the session's folder (sessionlog)
                 self.sessions[sid] = RemoteServer(sid, key_name, peer)
                 return self.sessions[sid]
             if sid is None:                  # a client that keeps no session: one shared by key and address
@@ -607,6 +624,7 @@ class Gateway:
         with self.lock:
             s = self.sessions.pop(sid, None)
         if s:
+            s.log.end()
             s.daemon.close()
         return s is not None
 

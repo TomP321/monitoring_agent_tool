@@ -7,7 +7,7 @@ from making its own recording, and an agent's `record stop` does not end them. S
 
     SANDBOX_WATCH            1      0 = no continuous recording
     SANDBOX_WATCH_SEGMENT_S  300    length of a segment
-    SANDBOX_WATCH_FPS        8      frames per second at most (a still screen costs next to nothing)
+    SANDBOX_WATCH_FPS        12     frames per second at most (a still screen costs next to nothing)
     SANDBOX_WATCH_MAX_SIDE   1280   longest side of the video, 0 = the monitor's resolution
     SANDBOX_WATCH_FORMAT     mp4    mp4 or webm
     SANDBOX_WATCH_KEEP_GB    10     oldest segments are deleted beyond this (the monitor keeps its own copies)
@@ -22,7 +22,7 @@ from pcctl.client import Client, DaemonError, DaemonUnavailable  # noqa: E402
 HOME = os.path.expanduser("~")
 DIR = os.path.join(HOME, "Videos", "pcctl", "watch")
 SEGMENT = max(30, int(os.environ.get("SANDBOX_WATCH_SEGMENT_S") or 300))
-FPS = int(os.environ.get("SANDBOX_WATCH_FPS") or 8)
+FPS = int(os.environ.get("SANDBOX_WATCH_FPS") or 12)
 MAX_SIDE = int(os.environ.get("SANDBOX_WATCH_MAX_SIDE") or 1280)
 FORMAT = (os.environ.get("SANDBOX_WATCH_FORMAT") or "mp4").lower()
 KEEP = float(os.environ.get("SANDBOX_WATCH_KEEP_GB") or 10) * 1e9

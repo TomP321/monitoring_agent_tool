@@ -29,6 +29,12 @@ DEFAULTS = {
     "capture_fps": 30,
     "disable_animations": False,   # True = GNOME animations off while an agent session is open
     "key_delay_ms": 6,
+    "pointer_glide_ms": 0,         # >0: the pointer glides this long to where it clicks or moves (so a screen
+                                   # recording shows it travel); 0 = it jumps, as fast as possible
+    "task_window": False,          # a task of the HTTP gateway (sandbox/) shows its work live in a terminal window
+                                   # of the desktop: True, "maximized", or False (the agent works out of sight)
+    "task_window_linger_s": 20,    # ...which stays this long after the agent finished
+    "task_window_font_pt": 13,
     # Performance alerts
     "perf_interval_s": 2.0,
     "perf_alert_min_interval_s": 20,

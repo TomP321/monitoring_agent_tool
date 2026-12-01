@@ -72,6 +72,7 @@ GSETTINGS = [
     ("org.gnome.desktop.lockdown", "disable-lock-screen", "true"),
     ("org.gnome.desktop.notifications", "show-in-lock-screen", "false"),
     ("org.gnome.mutter", "check-alive-timeout", "uint32 60000"),   # software rendering: slow is not hung
+    ("org.gnome.desktop.interface", "cursor-size", "36"),   # big enough to follow in the screen recordings
 ]
 
 out_lock = threading.Lock()
@@ -217,10 +218,24 @@ def register_agents():
     for folder in ("work", os.path.join("Videos", "pcctl")):         # where agents are told to put things
         os.makedirs(os.path.join(HOME, folder), exist_ok=True)
     cfg = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "pcctl", "config.json")
-    if not os.path.exists(cfg):
+    # the pointer glides to where it clicks (pointer_glide_ms): in the recordings one sees it travel instead of
+    # standing still and reappearing elsewhere; and every task shows its work live in a terminal window
+    # (task_window), so the video shows what an agent does even when it works only in its shell (0 = off).
+    # Missing keys are added to an existing file, set ones kept.
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            current = json.load(f)
+    except (OSError, ValueError):
+        current = {}
+    wanted = {"default_monitor": 0, "idle_close_s": 0,
+              "pointer_glide_ms": int(os.environ.get("SANDBOX_POINTER_GLIDE_MS") or 300),
+              "task_window": {"0": False, "off": False, "false": False, "1": True, "on": True, "true": True}.get(
+                  (os.environ.get("SANDBOX_TASK_WINDOW") or "maximized").lower(), "maximized")}
+    merged = {**wanted, **current}
+    if merged != current:
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
-            json.dump({"default_monitor": 0, "idle_close_s": 0}, f, indent=2)
+            json.dump(merged, f, indent=2)
             f.write("\n")
     try:
         r = subprocess.run([PCCTL, "ensure", "--quiet"], capture_output=True, text=True, timeout=180)

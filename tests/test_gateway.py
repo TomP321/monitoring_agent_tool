@@ -125,8 +125,10 @@ class HttpTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         cls.saved = (gateway.LockedClient, gateway.Client, gateway.HOME, gateway.JOBS_DIR)
+        cls.saved_sessions = gateway.sessionlog.ROOT
         gateway.LockedClient = gateway.Client = FakeDaemon
         gateway.HOME, gateway.JOBS_DIR = cls.tmp, os.path.join(cls.tmp, "jobs")
+        gateway.sessionlog.ROOT = os.path.join(cls.tmp, "sessions")
         cls.gw = gateway.Gateway({KEY: "tester"})
         handler = gateway.make_handler(cls.gw)
         handler.log_message = lambda *a: None            # no request log among the test results
@@ -140,6 +142,7 @@ class HttpTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         gateway.LockedClient, gateway.Client, gateway.HOME, gateway.JOBS_DIR = cls.saved
+        gateway.sessionlog.ROOT = cls.saved_sessions
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
@@ -180,6 +183,34 @@ class HttpTest(unittest.TestCase):
         r, doc = self.rpc("tools/call", {"name": name, "arguments": args})
         self.assertEqual(r.status, 200, doc)
         return doc["result"]
+
+    # ------------------------------------------------------------------ the session's record
+    def test_each_session_gets_a_uuid4_folder_with_what_went_in_and_out(self):
+        self.init("claude-code")
+        self.assertRegex(self.sid, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        d = os.path.join(gateway.sessionlog.ROOT, self.sid)
+        self.tool("files", action="write", path="w/in.txt", content="sent by the client\n")
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 20).decode()
+        self.tool("files", action="write", path="w/p.png", content_base64=png)
+        self.tool("files", action="read", path="w/in.txt")
+        self.tool("files", action="read", path="w/p.png")                 # comes back as a picture
+        self.tool("shell", command="echo hello-from-shell")
+        self.request("DELETE", "/mcp", headers={"Mcp-Session-Id": self.sid})
+        meta = json.load(open(os.path.join(d, "session.json")))
+        self.assertEqual((meta["id"], meta["key"], meta["client"]["name"], meta["calls"]),
+                         (self.sid, "tester", "claude-code", 5))
+        self.assertIsNotNone(meta["ended"])
+        lines = [json.loads(x) for x in open(os.path.join(d, "log", "transcript.jsonl"))]
+        self.assertEqual([x["tool"] for x in lines], ["files", "files", "files", "files", "shell"])
+        self.assertIn("saved as input/", lines[1]["args"]["content_base64"])
+        self.assertEqual(open(os.path.join(d, lines[0]["files_in"][0])).read(), "sent by the client\n")
+        self.assertEqual(open(os.path.join(d, lines[2]["files_out"][0])).read(), "sent by the client")
+        self.assertTrue(open(os.path.join(d, lines[3]["screenshots"][0]), "rb").read().startswith(b"\x89PNG"))
+        self.assertIn("hello-from-shell", lines[4]["result"][0]["text"])
+        md = open(os.path.join(d, "messages", "transcript.md")).read()
+        self.assertIn("hello-from-shell", md)
+        self.assertIn("](../screenshot/", md)
+        self.assertEqual(sorted(os.listdir(d)), ["input", "log", "messages", "output", "screenshot", "session.json", "video"])
 
     # ------------------------------------------------------------------ door
     def test_key_is_required_everywhere_but_healthz(self):

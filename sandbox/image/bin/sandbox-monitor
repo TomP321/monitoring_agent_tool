@@ -25,6 +25,16 @@ It also answers read-only HTTP requests (behind the reverse proxy, with the sand
                                         programs over a period, and what the agents consumed in it
     GET /monitor/usage/agents?since=1h[&by=session|model][&format=json]   tokens and estimated cost of
                                         Claude Code and Codex, per session or per model
+    GET /monitor/limits?since=1d[&format=json]   the subscriptions' 5-hour and weekly windows: how much is
+                                        used, when they reset, how much the period took (also first in /usage)
+
+Sessions: every MCP session of a remote client gets a folder named after its UUID (uuid4) with what it asked
+and got back, the pictures and files that went each way (written by the gateway, pcctl/sessionlog.py). The
+monitor copies those folders to SANDBOX_MONITOR_SESSIONS and, once a session has been quiet for a while, adds
+what only it can vouch for: video/screen.mp4 (the screen during the session, cut from the continuous
+recording), log/journal.log, log/exec.log (programs started meanwhile) and log/usage.txt.
+
+    GET /monitor/sessions/              the sessions, newest first; add <uuid>/ and a path to fetch a file
 
 Usage comes from two places: the samples sandbox-usage writes inside the sandbox (copied like the journal),
 and the agents' own session files (Claude Code ~/.claude/projects, Codex ~/.codex/sessions), which the monitor
@@ -36,11 +46,19 @@ tokens are not billed one by one, but they are what the subscription's limits ar
     SANDBOX_MONITOR_STORE    /var/lib/sandbox-monitor the volume of the copies
     SANDBOX_MONITOR_LISTEN   0.0.0.0:8766
     SANDBOX_MONITOR_KEEP_GB  50     beyond this the oldest videos are deleted (text records are kept)
+    SANDBOX_MONITOR_WORKERS  /workers   the homes of the tasks' own containers (sandbox-launcher), read-only
+
+Tasks run in containers of their own (see sandbox-launcher): each has its own home in the workers volume, and
+the monitor keeps the same records for each of them under workers/<task id>/ of its store. A session that
+started tasks gets, for each one, video/screen-<task id>.mp4 (that container's screen from start to end) and a
+section in log/journal.log, log/exec.log and log/usage.txt; the sandbox's own screen (screen.mp4) only when the
+session used the desktop tools itself.
 """
 
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -62,7 +80,16 @@ SOURCES = {                  # name -> file in the sandbox's home
     "journal": ".local/state/pcctl/activity.jsonl",
     "exec": ".local/state/sandbox/exec.jsonl",
     "usage": ".local/state/sandbox/usage.jsonl",
+    "limits": ".local/state/sandbox/limits.jsonl",
 }
+SESSIONS = os.environ.get("SANDBOX_MONITOR_SESSIONS") or os.path.join(STORE, "sessions")
+SESSIONS_SRC = ".local/state/pcctl/sessions"
+WORKERS_SRC = os.environ.get("SANDBOX_MONITOR_WORKERS") or "/workers"
+WORKERS_STORE = os.path.join(STORE, "workers")
+TASK_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+NOT_DESKTOP = {"task", "log", "agents", "files"}     # tools that do not use the sandbox's own screen
+BUSY_MAX = 3 * 3600                  # a call "in progress" for longer than this is taken as lost (gateway died)
+SESSION_QUIET = int(os.environ.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)   # then its extras are made
 USAGE_SILENT_AFTER = 90      # seconds without a usage sample before sampling counts as stopped
 PRICES = os.environ.get("SANDBOX_PRICES") or "/usr/local/share/sandbox/prices.json"
 state_lock = threading.Lock()
@@ -84,9 +111,9 @@ class Tail:
     """Copies what is appended to a file of the sandbox into daily files of the store. The file being
     rotated is normal; the file getting shorter, or vanishing while it had content, is recorded as an event."""
 
-    def __init__(self, name, path):
+    def __init__(self, name, path, store=None):
         self.name, self.path = name, path
-        self.dir = os.path.join(STORE, name)
+        self.dir = os.path.join(store or STORE, name)
         os.makedirs(self.dir, exist_ok=True)
         self.f = None
         self.ino = None
@@ -167,12 +194,13 @@ class Videos:
     """Copies the video files of the sandbox. A file that is still growing is copied again as it grows; one
     that changes after it was complete is kept under both versions."""
 
-    def __init__(self):
-        self.src = os.path.join(SRC, "Videos", "pcctl")
-        self.dst = os.path.join(STORE, "videos")
+    def __init__(self, home=None, store=None, main=True):
+        self.src = os.path.join(home or SRC, "Videos", "pcctl")
+        self.dst = os.path.join(store or STORE, "videos")
         os.makedirs(self.dst, exist_ok=True)
         self.seen = {}                               # relative path -> (size, mtime_ns, copied at, final)
         self.alive = None
+        self.main = main                             # the sandbox's own screen (a task's container: False)
 
     def scan(self):
         found = {}
@@ -220,6 +248,8 @@ class Videos:
             if not old[3]:                           # removed while it was being written
                 event("video_removed_while_recording", file=rel)
         alive = newest_watch is not None and now - newest_watch < SILENT_AFTER
+        if not self.main:
+            return
         if self.alive is not None and alive != self.alive:
             event("screen_recording_resumed" if alive else "screen_recording_silent",
                   last_frame=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(newest_watch)) if newest_watch else None)
@@ -256,8 +286,9 @@ class AgentUsage:
 
     ROOTS = {"claude": os.path.join(".claude", "projects"), "codex": os.path.join(".codex", "sessions")}
 
-    def __init__(self):
-        self.dir = os.path.join(STORE, "agents")
+    def __init__(self, home=None, store=None):
+        self.home = home or SRC
+        self.dir = os.path.join(store or STORE, "agents")
         os.makedirs(self.dir, exist_ok=True)
         self.state_path = os.path.join(self.dir, ".state.json")
         try:
@@ -348,13 +379,13 @@ class AgentUsage:
     def poll(self):
         recs = []
         for agent, sub in self.ROOTS.items():
-            root = os.path.join(SRC, sub)
+            root = os.path.join(self.home, sub)
             for folder, _dirs, names in os.walk(root):
                 for n in names:
                     if not n.endswith(".jsonl"):
                         continue
                     path = os.path.join(folder, n)
-                    rel = os.path.relpath(path, SRC)
+                    rel = os.path.relpath(path, self.home)
                     try:
                         sz = os.stat(path)
                     except OSError:
@@ -387,6 +418,369 @@ class AgentUsage:
             self.save()
 
 
+def worker_state(tid):
+    """What the launcher wrote about a task's container: starts, turns, removed (None while it exists)."""
+    try:
+        with open(os.path.join(WORKERS_SRC, ".launcher", tid + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class Machine:
+    """The records of one task's container: the same copies as for the sandbox, in workers/<task id>/."""
+
+    def __init__(self, tid):
+        self.tid = tid
+        self.home = os.path.join(WORKERS_SRC, tid)
+        self.store = os.path.join(WORKERS_STORE, tid)
+        os.makedirs(self.store, exist_ok=True)
+        self.tails = [Tail(name, os.path.join(self.home, rel), self.store) for name, rel in SOURCES.items()]
+        self.videos = Videos(self.home, self.store, main=False)
+        self.agents = AgentUsage(self.home, self.store)
+        self.quiet_since = None
+
+    def poll(self, n):
+        for t in self.tails:
+            t.poll()
+        if n % 3 == 0:
+            self.videos.poll()
+        if n % 10 == 0:
+            self.agents.poll()
+
+
+class Workers:
+    """Every task's container, found in the workers volume. A container removed a while ago is read one last
+    time and then left alone (its home stays, nothing writes to it any more)."""
+
+    def __init__(self):
+        self.machines = {}
+
+    def poll(self, n):
+        if n % 5 == 1:
+            try:
+                names = [x for x in os.listdir(WORKERS_SRC) if TASK_ID.fullmatch(x)]
+            except OSError:
+                names = []
+            for tid in names:
+                if tid not in self.machines:
+                    self.machines[tid] = Machine(tid)
+        for tid, m in list(self.machines.items()):
+            if m.quiet_since and time.time() - m.quiet_since > 600:
+                continue                                 # removed long ago: everything was copied
+            try:
+                m.poll(n)
+            except Exception as e:
+                say(f"worker {tid}: {type(e).__name__}: {e}")
+            if n % 30 == 0:
+                removed = worker_state(tid).get("removed")
+                m.quiet_since = removed if removed and time.time() - removed > 120 else None
+                if m.quiet_since:                        # one last full pass before leaving it alone
+                    m.poll(30)
+        if n % 30 == 0:
+            active = [t for t, m in self.machines.items() if not m.quiet_since]
+            with state_lock:
+                status["task_containers"] = {"known": len(self.machines), "followed": active}
+
+
+def session_tasks(d):
+    """The ids of the tasks a session started or continued (from its transcript)."""
+    found = []
+    try:
+        with open(os.path.join(d, "log", "transcript.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("tool") != "task" and e.get("name") != "task":
+                    continue
+                for tid in TASK_ID.findall(line):
+                    if tid not in found:
+                        found.append(tid)
+    except OSError:
+        pass
+    return [t for t in found if os.path.isdir(os.path.join(WORKERS_STORE, t)) or os.path.isdir(os.path.join(WORKERS_SRC, t))]
+
+
+class Sessions:
+    """Copies the sessions' folders out of the sandbox and completes them with the monitor's own records."""
+
+    def __init__(self):
+        self.src = os.path.join(SRC, SESSIONS_SRC)
+        os.makedirs(SESSIONS, exist_ok=True)
+        self.seen = {}                               # source path -> (size, mtime_ns)
+
+    def poll(self):
+        if os.path.isdir(self.src):
+            for folder, _dirs, names in os.walk(self.src):
+                os.makedirs(os.path.join(SESSIONS, os.path.relpath(folder, self.src)), exist_ok=True)  # empty ones too
+                for n in names:
+                    if n.endswith(".tmp"):
+                        continue
+                    p = os.path.join(folder, n)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    key = (st.st_size, st.st_mtime_ns)
+                    if self.seen.get(p) == key:
+                        continue
+                    target = os.path.join(SESSIONS, os.path.relpath(p, self.src))
+                    try:
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        shutil.copyfile(p, target + ".part")
+                        os.replace(target + ".part", target)
+                        self.seen[p] = key
+                    except OSError as e:
+                        say(f"sessions: cannot copy {p}: {e}")
+        for sid in os.listdir(SESSIONS):
+            d = os.path.join(SESSIONS, sid)
+            try:
+                with open(os.path.join(d, "session.json"), encoding="utf-8") as f:
+                    meta = json.load(f)
+            except (OSError, ValueError):
+                continue
+            last = meta.get("ended") or meta.get("last") or meta.get("started")
+            if not last or time.time() - last < SESSION_QUIET:
+                continue
+            if meta.get("busy") and not meta.get("ended") and time.time() - (meta.get("busy_since") or last) < BUSY_MAX:
+                continue                             # a call (a task) still running: the session is not over
+            tids = session_tasks(d)
+            alive = [t for t in tids if not worker_state(t).get("removed")]
+            if alive and time.time() - last < BUSY_MAX:
+                continue                             # a task's container still exists: its screen goes on
+            ends = [worker_state(t).get("removed") or last for t in tids]
+            last = max([last] + ends)
+            try:
+                with open(os.path.join(d, "monitor.json"), encoding="utf-8") as f:
+                    done = json.load(f)
+            except (OSError, ValueError):
+                done = {}
+            if done.get("for_last") == last and done.get("video") in ("done", "none"):
+                continue
+            if done.get("for_last") == last and time.time() - done.get("made", 0) < 60:
+                continue                             # video pending: look again once a minute
+            try:
+                self.complete(d, meta, last, done, tids)
+            except Exception as e:
+                say(f"sessions: {sid}: {type(e).__name__}: {e}")
+
+    def complete(self, d, meta, last, done, tids=()):
+        start = meta.get("started") or last
+        sid = meta.get("id") or os.path.basename(d)
+        desktop = bool(set(meta.get("tools") or {}) - NOT_DESKTOP) or not tids
+        stores = {t: os.path.join(WORKERS_STORE, t) for t in tids}
+        fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+        if done.get("for_last") != last:
+            key = f"remote-{sid[:8]}"
+            entries = sorted((e for e in stored_lines("journal", start - 60, [STORE])
+                              if str(e.get("key", "")).endswith(key) and start - 5 <= e["t"] <= last + 60),
+                             key=lambda e: e["t"])
+            text = ("\n".join(journal.format_entry(e, date=True) for e in entries) + "\n" if entries else
+                    "No journal entries for this session.\n")
+            for t, st in stores.items():
+                es = sorted(stored_lines("journal", start - 60, [st]), key=lambda e: e["t"])
+                text += f"\n# task {t}, in its own container\n" + (
+                    "\n".join(journal.format_entry(e, date=True) for e in es) + "\n" if es else "(nothing recorded)\n")
+            os.makedirs(os.path.join(d, "log"), exist_ok=True)
+            with open(os.path.join(d, "log", "journal.log"), "w", encoding="utf-8") as f:
+                f.write(text)
+            line = lambda e: (f"{fmt(e['t'])}  pid {e.get('pid')} (parent {e.get('ppid')})  {e.get('cwd')}  "
+                              f"$ {e.get('cmd')}\n")
+            ex = [e for e in stored_lines("exec", start - 60, [STORE]) if start - 2 <= e["t"] <= last + 2]
+            text = "# every program started in the sandbox while the session ran (by anyone)\n" + "".join(map(line, ex))
+            for t, st in stores.items():
+                text += f"\n# task {t}: every program started in its own container\n" + "".join(
+                    map(line, sorted(stored_lines("exec", start - 60, [st]), key=lambda e: e["t"])))
+            with open(os.path.join(d, "log", "exec.log"), "w", encoding="utf-8") as f:
+                f.write(text)
+            parts = []
+            for t, st in stores.items():
+                ws = worker_state(t)
+                t0 = min(ws.get("starts") or [start])
+                t1 = ws.get("removed") or last
+                u = usage_summary(t0 - 5, t1 + 5, 60, [st])
+                # the subscription windows are the account's: what other tasks did at the same time counts too
+                u["limits"] = limits_summary(t0, t1, [STORE, st], only_tasks={t})
+                rows, lim = agent_summary(t0, t1, by="model", stores=[st])
+                u["agents"] = {"by_model": rows, "limits": lim}
+                parts.append(f"=== Task {t}: its own container {ws.get('container') or ''}, "
+                             f"{fmt(t0)} -> {fmt(t1)} ===\n" + usage_text(u, t0, t1))
+            if desktop:
+                u = usage_summary(start - 5, last + 5, 60, [STORE])
+                # the windows' readings come one per task start and end, the agents' requests one per call: take
+                # exactly the session's span, or what the session before or after did would be counted in this one
+                u["limits"] = limits_summary(start, last, [STORE])
+                rows, lim = agent_summary(start, last, by="model", stores=[STORE])
+                u["agents"] = {"by_model": rows, "limits": lim}
+                parts.append(("=== The sandbox's own container (gateway and desktop tools) ===\n" if stores else "")
+                             + usage_text(u, start, last))
+            with open(os.path.join(d, "log", "usage.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(parts))
+        results = []
+        if desktop:
+            results.append(self.video(d, start - 2, last + 2))
+        for t, st in stores.items():
+            ws = worker_state(t)
+            results.append(self.video(d, min(ws.get("starts") or [start]) - 2, (ws.get("removed") or last) + 2,
+                                      st, os.path.join(WORKERS_SRC, t), f"screen-{t}.mp4"))
+        video = ("pending" if "pending" in results else "done" if "done" in results else "none")
+        attempts = (done.get("attempts", 0) + 1) if done.get("for_last") == last else 1
+        if video == "pending" and attempts > 60:     # about an hour: give up on a video that cannot be read
+            video = "none"
+        doc = {"for_last": last, "video": video, "made": time.time(), "attempts": attempts, "tasks": list(stores)}
+        tmp = os.path.join(d, "monitor.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        os.replace(tmp, os.path.join(d, "monitor.json"))
+        if video == "done" and done.get("video") != "done":
+            say(f"sessions: {sid}: screen video ready")
+
+    def video(self, d, begin, end, store=None, home=None, name="screen.mp4"):
+        """screen.mp4 from the continuous recording's segments; "pending" while the segment covering the end
+        is still being written (it becomes readable when it closes), "none" without a recording. A task's
+        container: its store and home, and the video's own name."""
+        folder = os.path.join(store or STORE, "videos", "watch")
+        segs = []
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.startswith("watch-") and n.endswith(VIDEO_EXT))
+        except OSError:
+            names = []
+        for i, n in enumerate(names):
+            try:
+                t0 = time.mktime(time.strptime(n[6:21], "%Y%m%d-%H%M%S"))
+            except ValueError:
+                continue
+            segs.append((t0, os.path.join(folder, n), i == len(names) - 1))
+        if not segs:
+            return "none"
+        use = []
+        for k, (t0, path, newest) in enumerate(segs):
+            t1 = segs[k + 1][0] if k + 1 < len(segs) else None
+            if t0 > end or (t1 is not None and t1 < begin):
+                continue
+            if newest:
+                src = os.path.join(home or SRC, "Videos", "pcctl", "watch", os.path.basename(path))
+                if os.path.exists(src) and time.time() - os.path.getmtime(src) < 30:
+                    return "pending"                 # still being recorded
+            dur = probe_duration(path)
+            if dur is None:
+                return "pending"                     # not copied completely yet: try again later
+            use.append((t0, path, dur))
+        if not use:
+            return "none"
+        lst = os.path.join(d, f".{name}.txt")
+        with open(lst, "w", encoding="utf-8") as f:
+            for t0, path, dur in use:
+                f.write(f"file '{path}'\n")
+                if begin > t0:
+                    f.write(f"inpoint {begin - t0:.2f}\n")
+                if end < t0 + dur:
+                    f.write(f"outpoint {max(end - t0, 0.5):.2f}\n")
+        os.makedirs(os.path.join(d, "video"), exist_ok=True)
+        out = os.path.join(d, "video", name)
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy",
+                            "-movflags", "+faststart", out + ".part.mp4"], capture_output=True, text=True, timeout=600)
+        os.unlink(lst)
+        if r.returncode != 0:
+            say(f"sessions: ffmpeg: {r.stderr.strip()[-300:]}")
+            return "pending"
+        os.replace(out + ".part.mp4", out)
+        return "done"
+
+
+def probe_duration(path):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=60)
+        return float(r.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+WINDOW_NAMES = {300: "five_hour", 10080: "seven_day"}
+WINDOW_LABEL = {"five_hour": "5 hours", "seven_day": "week"}
+
+
+def limit_readings(since=None, stores=None, only_tasks=None):
+    """Every reading of the subscription windows, oldest first: (t, agent, {window: {used_pct, resets_at}}).
+    only_tasks: of the readings taken at a task's start and end, those of these tasks only."""
+    out = []
+    for e in stored_lines("limits", since - 7 * 86400 if since else None, stores):
+        if only_tasks is not None and e.get("task") and e["task"] not in only_tasks:
+            continue
+        w = {k: v for k, v in e.items() if k in WINDOW_LABEL and isinstance(v, dict)}
+        if w:
+            out.append((e["t"], e.get("agent") or "claude", w))
+    for r in stored_lines("agents", since - 7 * 86400 if since else None, stores):
+        lim = r.get("limits")
+        if not isinstance(lim, dict):
+            continue
+        w = {}
+        for v in lim.values():
+            if isinstance(v, dict) and v.get("used_pct") is not None:
+                name = WINDOW_NAMES.get(int(v.get("window_min") or 0), f"{v.get('window_min')}min")
+                w[name] = {"used_pct": v["used_pct"], "resets_at": v.get("resets_at")}
+        if w:
+            out.append((r["t"], r.get("agent") or "codex", w))
+    return sorted(out, key=lambda x: x[0])
+
+
+def limits_summary(since=None, until=None, stores=None, only_tasks=None):
+    """Per agent and window: the latest reading (up to `until`) and how much of the window the period used."""
+    res = {}
+    for t, agent, windows in limit_readings(since, stores, only_tasks):
+        if until and t > until:
+            continue
+        for name, v in windows.items():
+            cur = res.setdefault(agent, {}).setdefault(name, {"start": None, "start_resets": None})
+            if since and t <= since:                     # the last reading before the period: its baseline
+                cur["start"], cur["start_resets"] = v["used_pct"], v.get("resets_at")
+            elif cur["start"] is None and since is None:
+                cur["start"], cur["start_resets"] = v["used_pct"], v.get("resets_at")
+            elif cur["start"] is None:
+                cur.setdefault("first_in_period", v["used_pct"])
+            cur.update({"used_pct": v["used_pct"], "resets_at": v.get("resets_at"), "at": t})
+    for agent in res.values():
+        for name, cur in agent.items():
+            base = cur["start"] if cur["start"] is not None else cur.get("first_in_period")
+            if "used_pct" not in cur or base is None:
+                cur["period_used"] = None
+            elif cur.get("start_resets") and cur.get("resets_at") and cur["start_resets"] != cur["resets_at"] \
+                    and cur["start"] is not None:
+                cur["period_used"] = cur["used_pct"]     # the window was reset meanwhile
+            else:
+                cur["period_used"] = round(cur["used_pct"] - base, 1)
+    return res
+
+
+def limits_text(lim, since=None):
+    def when(ts):
+        if not ts:
+            return "?"
+        ts = float(ts)
+        same_day = time.strftime("%Y%m%d", time.localtime(ts)) == time.strftime("%Y%m%d")
+        return time.strftime("%H:%M" if same_day else "%a %d %b %H:%M", time.localtime(ts))
+    lines = ["SUBSCRIPTION LIMITS (5-hour and weekly windows; latest reading, and what this period took)"]
+    if not lim:
+        lines.append("  no reading yet: Claude reports them when it answers a task or shows its status line,")
+        lines.append("  Codex in its session files (a plan may have only one of the two windows)")
+        return lines
+    for agent in sorted(lim):
+        first = True
+        for name in sorted(lim[agent], key=lambda n: (n not in WINDOW_LABEL, n)):
+            c = lim[agent][name]
+            if "used_pct" not in c:
+                continue
+            took = "" if c.get("period_used") is None else f"   this period: {c['period_used']:+.0f}%"
+            bar = "#" * int(round(c["used_pct"] / 5)) + "." * (20 - int(round(c["used_pct"] / 5)))
+            lines.append(f"  {agent if first else '':7} {WINDOW_LABEL.get(name, name):8} [{bar}] {c['used_pct']:5.1f}% used,"
+                         f" resets {when(c.get('resets_at'))}   (read {when(c.get('at'))}){took}")
+            first = False
+    return lines
+
+
 def load_prices():
     try:
         with open(PRICES, encoding="utf-8") as f:
@@ -413,10 +807,10 @@ def cost(r, prices):
             + r.get("cache_write_5m", 0) * w5m + r.get("cache_write_1h", 0) * w1h) / 1e6
 
 
-def agent_summary(since, until, by="session"):
+def agent_summary(since, until, by="session", stores=None):
     prices = load_prices()
     groups, limits = {}, {}
-    for r in stored_lines("agents", since):
+    for r in stored_lines("agents", since, stores):
         if (since and r["t"] < since) or (until and r["t"] > until):
             continue
         key = (r.get("agent"), r.get("session") if by == "session" else None, r.get("model"))
@@ -450,8 +844,10 @@ def tok(n):
     return f"{n / 1e6:.2f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(n)
 
 
-def usage_summary(since, until, step=60):
-    samples = [s for s in stored_lines("usage", since)
+def usage_summary(since, until, step=60, stores=None):
+    """Usage of the sandbox (stores=None: of the sandbox's own container only; the tasks' containers are
+    measured each on its own) and what the agents consumed in the period."""
+    samples = [s for s in stored_lines("usage", since, [STORE] if stores is None else stores)
                if (since is None or s["t"] >= since) and (until is None or s["t"] <= until)]
     out = {"samples": len(samples)}
     if samples:
@@ -503,14 +899,15 @@ def usage_summary(since, until, step=60):
                                   if any(b.get("gpu") for b in bucket) else {})})
                 bucket = []
         out["series"] = series
-    rows, limits = agent_summary(since, until, by="model")
+    rows, limits = agent_summary(since, until, by="model", stores=stores)
     out["agents"] = {"by_model": rows, "limits": limits}
+    out["limits"] = limits_summary(since, until, stores)
     return out
 
 
 def usage_text(u, since, until):
     fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
-    lines = []
+    lines = limits_text(u.get("limits") or {}) + [""]
     if not u["samples"]:
         lines.append("No usage samples in this period (is sandbox-usage running in the sandbox?).")
     else:
@@ -576,6 +973,8 @@ def mirror():
     tails = [Tail(name, os.path.join(SRC, rel)) for name, rel in SOURCES.items()]
     videos = Videos()
     agents = AgentUsage()
+    sessions = Sessions()
+    machines = Workers()
     usage_alive = None
     n = 0
     while True:
@@ -600,6 +999,15 @@ def mirror():
                 say(f"agents: {type(e).__name__}: {e}")
             with state_lock:
                 status["agents"] = {"records": agents.records, "files": len(agents.files)}
+        try:
+            machines.poll(n)
+        except Exception as e:
+            say(f"workers: {type(e).__name__}: {e}")
+        if n % 5 == 0:
+            try:
+                sessions.poll()
+            except Exception as e:
+                say(f"sessions: {type(e).__name__}: {e}")
         if n % 3 == 0:
             try:
                 videos.poll()
@@ -611,9 +1019,15 @@ def mirror():
 
 
 # ------------------------------------------------------------------------------------------------- reading
-def stored_lines(name, since=None):
-    """Parsed lines of a stored record, oldest first; daily files older than `since` are skipped."""
-    folder = os.path.join(STORE, name)
+def all_stores():
+    """The sandbox's own records and those of every task's container."""
+    try:
+        return [STORE] + [os.path.join(WORKERS_STORE, n) for n in sorted(os.listdir(WORKERS_STORE))]
+    except OSError:
+        return [STORE]
+
+
+def _lines(folder, name, since):
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl"))
     except OSError:
@@ -630,6 +1044,16 @@ def stored_lines(name, since=None):
                     continue
                 if isinstance(e, dict) and isinstance(e.get("t"), (int, float)):
                     yield e
+
+
+def stored_lines(name, since=None, stores=None):
+    """Parsed lines of a stored record, oldest first; daily files older than `since` are skipped. `stores`:
+    whose records (default: the sandbox's and every task container's, merged in time order)."""
+    stores = all_stores() if stores is None else stores
+    if len(stores) == 1:
+        yield from _lines(os.path.join(stores[0], name), name, since)
+        return
+    yield from sorted((e for st in stores for e in _lines(os.path.join(st, name), name, since)), key=lambda e: e["t"])
 
 
 def make_handler(gw):
@@ -700,12 +1124,36 @@ def make_handler(gw):
                 if as_json:
                     return self.answer(200, u)
                 return self.text(usage_text(u, since, until))
+            if path.rstrip("/") == "/monitor/limits":
+                lim = limits_summary(since, until)
+                if as_json:
+                    return self.answer(200, {"summary": lim, "readings": [
+                        {"t": t, "agent": a, **w} for t, a, w in limit_readings(since)
+                        if (since is None or t >= since) and (until is None or t <= until)]})
+                return self.text("\n".join(limits_text(lim)) + "\n")
             if path.rstrip("/") == "/monitor/usage/agents":
                 by = "model" if q.get("by") == "model" else "session"
                 rows, limits = agent_summary(since, until, by=by)
                 if as_json:
                     return self.answer(200, {"rows": rows, "limits": limits})
                 return self.text("\n".join(agents_text(rows, limits, by=by)) + "\n")
+            if path.rstrip("/") == "/monitor/sessions":
+                items = []
+                for sid in os.listdir(SESSIONS):
+                    try:
+                        with open(os.path.join(SESSIONS, sid, "session.json"), encoding="utf-8") as f:
+                            m = json.load(f)
+                    except (OSError, ValueError):
+                        continue
+                    items.append({"id": sid, "client": (m.get("client") or {}).get("name"), "key": m.get("key"),
+                                  "started": m.get("started_at"), "last": m.get("last_at"), "calls": m.get("calls"),
+                                  "video": os.path.exists(os.path.join(SESSIONS, sid, "video", "screen.mp4"))})
+                return self.answer(200, sorted(items, key=lambda i: i["started"] or "", reverse=True))
+            if path.startswith("/monitor/sessions/"):
+                target = os.path.normpath(os.path.join(SESSIONS, path[len("/monitor/sessions/"):]))
+                if not (target == SESSIONS or target.startswith(SESSIONS + os.sep)) or not os.path.exists(target):
+                    return self.refuse(404, "no such session or file")
+                return self.send_file(target)
             if path.rstrip("/") == "/monitor/recordings":
                 root, items = os.path.join(STORE, "videos"), []
                 for folder, _dirs, names in os.walk(root):
@@ -724,7 +1172,7 @@ def make_handler(gw):
                     return self.refuse(404, "no such recording")
                 return self.send_file(target)
             return self.refuse(404, "not found: /monitor/status, /monitor/log, /monitor/exec, /monitor/events, "
-                                    "/monitor/recordings/, /monitor/usage, /monitor/usage/agents")
+                                    "/monitor/recordings/, /monitor/usage, /monitor/usage/agents, /monitor/sessions/")
 
         do_HEAD = do_GET
 

@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import time
 import os
 import shutil
 import sys
@@ -184,3 +185,179 @@ class UsageTest(unittest.TestCase):
         text = self.m.usage_text(u, None, None)
         self.assertIn("CPU        avg 12.5%", text)
         self.assertIn("blender", text)
+
+
+class SessionsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src, self.store = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "store")
+        os.makedirs(self.store)
+        os.environ["SANDBOX_MONITOR_SESSIONS"] = os.path.join(self.tmp, "sessions")
+        self.addCleanup(os.environ.pop, "SANDBOX_MONITOR_SESSIONS", None)
+        self.m = load(self.src, self.store)
+
+    def test_session_folder_copied_and_completed_with_its_own_journal(self):
+        sid = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        t = 1796040000.0
+        d = os.path.join(self.src, ".local/state/pcctl/sessions", sid)
+        os.makedirs(os.path.join(d, "screenshot"))
+        os.makedirs(os.path.join(d, "messages"))
+        os.makedirs(os.path.join(d, "input"))                # empty: must still be there in the copy
+        json.dump({"id": sid, "started": t, "last": t + 30, "client": {"name": "claude-code"}, "calls": 2,
+                   "started_at": "x"}, open(os.path.join(d, "session.json"), "w"))
+        open(os.path.join(d, "messages", "transcript.md"), "w").write("# Session\n")
+        open(os.path.join(d, "screenshot", "0001-screenshot.png"), "wb").write(b"\x89PNG")
+        os.makedirs(os.path.join(self.store, "journal"))
+        with open(os.path.join(self.store, "journal", "journal-20261130.jsonl"), "w") as f:
+            for key, op in ((f"claude:remote-{sid[:8]}", "click"), ("codex:remote-00000000", "type")):
+                f.write(json.dumps({"t": t + 10, "key": key, "agent": key.split(":")[0], "op": op, "d": {}}) + "\n")
+        self.m.Sessions().poll()
+        out = os.path.join(self.tmp, "sessions", sid)
+        self.assertEqual(open(os.path.join(out, "messages", "transcript.md")).read(), "# Session\n")
+        self.assertTrue(os.path.exists(os.path.join(out, "screenshot", "0001-screenshot.png")))
+        self.assertTrue(os.path.isdir(os.path.join(out, "input")))
+        log = open(os.path.join(out, "log", "journal.log")).read()
+        self.assertIn("click", log)
+        self.assertNotIn("type", log)                     # another session's entry is not in this one
+        self.assertTrue(os.path.exists(os.path.join(out, "log", "usage.txt")))
+        self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["video"], "none")  # no recording here
+        os.unlink(os.path.join(d, "messages", "transcript.md"))       # removed in the sandbox: the copy stays
+        self.m.Sessions().poll()
+        self.assertTrue(os.path.exists(os.path.join(out, "messages", "transcript.md")))
+
+    def test_tokens_of_the_next_session_are_not_counted(self):
+        sid = "3b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        t = 1796040000.0
+        d = os.path.join(self.src, ".local/state/pcctl/sessions", sid)
+        os.makedirs(d)
+        json.dump({"id": sid, "started": t, "last": t + 30, "calls": 1}, open(os.path.join(d, "session.json"), "w"))
+        os.makedirs(os.path.join(self.store, "agents"))
+        with open(os.path.join(self.store, "agents", "agents-20261130.jsonl"), "w") as f:
+            f.write(json.dumps({"t": t + 10, "agent": "codex", "model": "gpt-6.2-sol", "input": 100, "output": 5}) + "\n")
+            f.write(json.dumps({"t": t + 33, "agent": "claude", "model": "claude-opus-5-5", "input": 7, "output": 1}) + "\n")
+        self.m.Sessions().poll()
+        text = open(os.path.join(self.tmp, "sessions", sid, "log", "usage.txt")).read()
+        self.assertIn("gpt-6.2-sol", text)
+        self.assertNotIn("claude-opus-5-5", text)             # 3 s after the session's last call: another session
+
+    def test_session_with_a_call_in_progress_is_not_completed(self):
+        sid = "2b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        t = time.time() - 600                                  # quiet for 10 minutes, but a task is running
+        d = os.path.join(self.src, ".local/state/pcctl/sessions", sid)
+        os.makedirs(d)
+        meta = {"id": sid, "started": t, "last": t, "busy": 1, "busy_since": t, "calls": 0}
+        json.dump(meta, open(os.path.join(d, "session.json"), "w"))
+        self.m.Sessions().poll()
+        out = os.path.join(self.tmp, "sessions", sid)
+        self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))
+        meta.update(busy=0, busy_since=None, last=t + 300, calls=1)    # the task answered
+        json.dump(meta, open(os.path.join(d, "session.json"), "w"))
+        self.m.Sessions().poll()
+        self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["for_last"], t + 300)
+
+
+class TaskContainersTest(unittest.TestCase):
+    """A task runs in a container of its own: the session waits for it and gets its records, not another's."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src, self.store = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "store")
+        self.workers = os.path.join(self.tmp, "workers")
+        os.makedirs(self.store)
+        os.environ["SANDBOX_MONITOR_SESSIONS"] = os.path.join(self.tmp, "sessions")
+        os.environ["SANDBOX_MONITOR_WORKERS"] = self.workers
+        self.addCleanup(os.environ.pop, "SANDBOX_MONITOR_SESSIONS", None)
+        self.addCleanup(os.environ.pop, "SANDBOX_MONITOR_WORKERS", None)
+        self.m = load(self.src, self.store)
+
+    def worker(self, tid, t, model, removed=None):
+        home = os.path.join(self.workers, tid)
+        os.makedirs(os.path.join(home, ".local/state/pcctl"))
+        os.makedirs(os.path.join(home, ".local/state/sandbox"))
+        os.makedirs(os.path.join(home, ".claude/projects/x"), exist_ok=True)
+        with open(os.path.join(home, ".local/state/pcctl/activity.jsonl"), "w") as f:
+            f.write(json.dumps({"t": t + 5, "key": "claude:abc", "agent": "claude", "op": "shell",
+                                "d": {"cmd": f"blender {tid}"}}) + "\n")
+        with open(os.path.join(home, ".local/state/sandbox/exec.jsonl"), "w") as f:
+            f.write(json.dumps({"t": t + 6, "pid": 7, "ppid": 1, "cwd": "/", "cmd": f"ffmpeg-{tid}"}) + "\n")
+        with open(os.path.join(home, ".claude/projects/x/s.jsonl"), "w") as f:
+            from datetime import datetime, timezone
+            iso = datetime.fromtimestamp(t + 10, timezone.utc).isoformat()
+            f.write(json.dumps({"type": "assistant", "timestamp": iso, "sessionId": "s",
+                                "message": {"id": "m1", "model": model, "usage": {"input_tokens": 3, "output_tokens": 2}}}) + "\n")
+        os.makedirs(os.path.join(self.workers, ".launcher"), exist_ok=True)
+        st = {"task": tid, "starts": [t], "container": f"sandbox-task-{tid[2:]}"}
+        if removed:
+            st["removed"] = removed
+        json.dump(st, open(os.path.join(self.workers, ".launcher", tid + ".json"), "w"))
+
+    def test_session_waits_for_its_container_and_gets_its_records_only(self):
+        t = float(int(time.time()) - 900)
+        mine, other = "t-20261130-100000-aaaa", "t-20261130-100001-bbbb"
+        self.worker(mine, t, "claude-opus-5-5")
+        self.worker(other, t, "gpt-6.2-sol", removed=t + 100)
+        sid = "4b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        d = os.path.join(self.src, ".local/state/pcctl/sessions", sid)
+        os.makedirs(os.path.join(d, "log"))
+        json.dump({"id": sid, "started": t, "last": t + 30, "calls": 1, "tools": {"task": 1}},
+                  open(os.path.join(d, "session.json"), "w"))
+        with open(os.path.join(d, "log", "transcript.jsonl"), "w") as f:
+            f.write(json.dumps({"n": 1, "tool": "task", "args": {"action": "start"},
+                                "result": [{"type": "text", "text": f"Task {mine} · claude · answer"}]}) + "\n")
+        w = self.m.Workers()
+        for n in range(1, 12):
+            w.poll(n)
+        self.m.Sessions().poll()
+        out = os.path.join(self.tmp, "sessions", sid)
+        self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))     # its container still exists
+        st = json.load(open(os.path.join(self.workers, ".launcher", mine + ".json")))
+        st["removed"] = t + 200
+        json.dump(st, open(os.path.join(self.workers, ".launcher", mine + ".json"), "w"))
+        self.m.Sessions().poll()
+        done = json.load(open(os.path.join(out, "monitor.json")))
+        self.assertEqual(done["tasks"], [mine])
+        self.assertEqual(done["for_last"], t + 200)
+        journal_log = open(os.path.join(out, "log", "journal.log")).read()
+        exec_log = open(os.path.join(out, "log", "exec.log")).read()
+        usage = open(os.path.join(out, "log", "usage.txt")).read()
+        self.assertIn(f"blender {mine}", journal_log)
+        self.assertNotIn(other, journal_log)
+        self.assertIn(f"ffmpeg-{mine}", exec_log)
+        self.assertNotIn(f"ffmpeg-{other}", exec_log)
+        self.assertIn("claude-opus-5-5", usage)
+        self.assertNotIn("gpt-6.2-sol", usage)                 # the task running beside it in another container
+        self.assertNotIn("own container (gateway", usage)      # no desktop tools: no section for the sandbox
+
+
+class LimitsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.store = os.path.join(self.tmp, "store")
+        for sub in ("limits", "agents"):
+            os.makedirs(os.path.join(self.store, sub))
+        self.m = load(os.path.join(self.tmp, "home"), self.store)
+
+    def test_five_hour_and_weekly_windows_first_with_what_the_period_took(self):
+        t = 1796040000.0
+        with open(os.path.join(self.store, "limits", "limits-20261130.jsonl"), "w") as f:
+            for dt, five, week in ((0, 20.0, 30.0), (600, 27.0, 33.0)):
+                f.write(json.dumps({"t": t + dt, "agent": "claude", "source": "task",
+                                    "five_hour": {"used_pct": five, "resets_at": t + 9000},
+                                    "seven_day": {"used_pct": week, "resets_at": t + 400000}}) + "\n")
+        with open(os.path.join(self.store, "agents", "agents-20261130.jsonl"), "w") as f:
+            f.write(json.dumps({"t": t + 300, "agent": "codex", "input": 1, "output": 1,
+                                "limits": {"primary": {"used_pct": 29.0, "window_min": 10080, "resets_at": t + 5e5}}}) + "\n")
+        lim = self.m.limits_summary(t + 100, t + 700)          # the period starts after the first reading
+        self.assertEqual(lim["claude"]["five_hour"]["used_pct"], 27.0)
+        self.assertEqual(lim["claude"]["five_hour"]["period_used"], 7.0)
+        self.assertEqual(lim["claude"]["seven_day"]["period_used"], 3.0)
+        self.assertEqual(lim["codex"]["seven_day"]["used_pct"], 29.0)
+        text = "\n".join(self.m.limits_text(lim))
+        self.assertTrue(text.startswith("SUBSCRIPTION LIMITS"))
+        self.assertIn("5 hours", text)
+        self.assertIn("this period: +7%", text)
+        u = self.m.usage_summary(t + 100, t + 700)
+        self.assertTrue(self.m.usage_text(u, None, None).startswith("SUBSCRIPTION LIMITS"))

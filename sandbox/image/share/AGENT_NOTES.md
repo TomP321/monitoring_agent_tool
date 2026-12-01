@@ -4,6 +4,11 @@ You are working inside a container made for AI agents, not on a person's compute
 with one virtual monitor and nobody sitting in front of it. Act on it freely; what matters is the result you
 leave in the files.
 
+A task sent to this sandbox gets a container of its own: the desktop, the home directory and the network you
+see are yours alone for this task (other tasks run at the same time in other containers and cannot see
+yours), and the container is removed a few minutes after you answer. Keep what the requester needs in the
+task's out/ folder; the rest of the home is kept only for a later message in the same task.
+
 - **Desktop**: `pcctl` (MCP server `pc`) is the way to see and drive it: screenshot, click, type, key, windows,
   clipboard, record. Start graphical programs from the shell in the background (`blender &`, `freecad &`,
   `firefox URL &`, `ptyxis &`); they open on the monitor you see. There is one monitor, index 0.

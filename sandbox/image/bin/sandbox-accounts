@@ -118,6 +118,8 @@ def claude(env):
             perms.pop("defaultMode")
             settings.pop("skipDangerousModePermissionPrompt", None)
         settings["_sandbox_autonomous"] = autonomous()
+        # the status line records the subscription limits (5-hour and weekly windows) for the monitor
+        settings["statusLine"] = {"type": "command", "command": "/usr/local/bin/sandbox-limits statusline"}
         if CLAUDE_MODEL:
             settings["model"] = CLAUDE_MODEL
         if CLAUDE_EFFORT:

@@ -302,6 +302,12 @@ class Daemon:
         except Exception:
             return None
 
+    def _default_glide(self):
+        try:
+            return max(0, min(int(self.cfg.get("pointer_glide_ms") or 0), 5000))
+        except (TypeError, ValueError):
+            return 0
+
     def _pointer_now(self):
         """(monitor index, x, y) of the pointer as the shell sees it, or None: the user may have moved it."""
         try:
@@ -653,7 +659,8 @@ class Daemon:
                 if op == "move":
                     mon, x, y = self._where(step)
                     info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y))
-                    glide = max(0, min(int(step.get("duration_ms") or 0), 30000)) if step.get("smooth") else 0
+                    glide = (max(0, min(int(step.get("duration_ms") or 0), 30000)) if step.get("smooth")
+                             else self._default_glide())
                     if glide:
                         info["glide_ms"] = glide
                     d.move(mon, x, y, smooth=bool(glide), duration_ms=glide, start=self._pointer_now() if glide else None)
@@ -664,6 +671,10 @@ class Daemon:
                                 count=step.get("count", 1))
                     if step.get("mods"):
                         info["mods"] = step["mods"]
+                    glide = self._default_glide()
+                    if glide:                    # travel there first, so that a recording shows where it went
+                        info["glide_ms"] = glide
+                        d.move(mon, x, y, smooth=True, duration_ms=glide, start=self._pointer_now())
                     d.click(mon, x, y, step.get("button", "left"), step.get("count", 1), step.get("mods"),
                             step.get("hold_ms", 40))
                     last_monitor = mon

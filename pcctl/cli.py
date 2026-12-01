@@ -200,6 +200,12 @@ def build_parser():
     s = sub.add_parser("agents", help="the agents running on this PC and what each one is doing right now")
     s.add_argument("--json", action="store_true"), s.add_argument("-w", "--watch", action="store_true",
                                                                   help="refresh every second (Ctrl+C to stop)")
+    s = sub.add_parser("task-view", help="follow a task of the HTTP gateway live: TASK_DIR N (what the agent "
+                                         "does in message N)")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = sub.add_parser("task-run", help="run message N of a gateway task here, in the foreground: TASK_DIR N "
+                                        "(inside the task's own container of a sandbox)")
+    s.add_argument("dir"), s.add_argument("n", type=int)
     s = sub.add_parser("panel", help="open the window that follows the agents live")
     s.add_argument("--demo", action="store_true", help="show made-up agents and activity instead of the real ones")
     s = sub.add_parser("log", help="activity journal: what agents did on this PC (commands, files, desktop)",
@@ -276,6 +282,12 @@ def main(argv):
             return journal.main(args)
         except BrokenPipeError:
             return 0
+    if cmd == "task-view":
+        from .taskview import main as taskview_main
+        return taskview_main(args.rest)
+    if cmd == "task-run":
+        from .tasks import run_turn
+        return run_turn(os.path.abspath(args.dir), args.n)
     if cmd == "panel":
         from .panel import main as panel_main
         return panel_main(["--demo"] if args.demo else [])

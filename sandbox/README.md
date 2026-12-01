@@ -14,7 +14,7 @@ with or without a graphics card:
 - a **reverse proxy** (`jonasal/nginx-certbot`) in front: TLS from Let's Encrypt, access by API key;
 - a **monitor**: a second container that keeps, out of the agents' reach, the journal, every program started
   and a continuous recording of the screen;
-- **conda** (Miniforge) to make environments when a job needs one, and, in the `-cuda` image, NVIDIA's CUDA
+- **conda** (Miniforge) to make environments when a job needs one, and, in the `:cuda` image, NVIDIA's CUDA
   toolkit and cuDNN.
 
 The idea: inside, an agent is free to do whatever the work takes (it is root in its container if it wants);
@@ -42,8 +42,8 @@ Three records are made all the time, whether or not anybody asks:
 | agents' tokens | the monitor itself | one record per model request of Claude Code and Codex, read from their session files: tokens by kind, model, session, estimated cost; Codex's plan-limit percentages |
 
 They are written in the sandbox's home, where an agent with root could alter them. So the `monitor` container
-mounts that home **read-only** and copies everything into a volume of its own (`records`) within a second or
-two; it has no other tie to the sandbox, which can neither reach its files nor stop it. Its copy only grows:
+mounts that home **read-only** and copies everything into a folder of its own on the host, `records/` next to
+`compose.yaml` (the videos are plain MP4 files in `records/videos/`), within a second or two; it has no other tie to the sandbox, which can neither reach its files nor stop it. Its copy only grows:
 removing or rewriting the originals does not remove what was copied, and is itself noted as an event
 (`source_removed`, `source_truncated`, `video_removed_while_recording`, `video_changed_after_complete`,
 `screen_recording_silent` / `resumed`). Read it through the proxy, with the same API keys, read-only:
@@ -56,6 +56,22 @@ GET /monitor/events
 GET /monitor/recordings/               list; add a path to download a video (Range supported)
 GET /monitor/usage?since=2h            resources over the period + the agents' tokens  (&format=json&step=60: series)
 GET /monitor/usage/agents?since=1d     tokens and estimated cost per agent session  (&by=model)
+```
+
+**Subscription limits come first.** With a subscription what matters is how much of its windows is used:
+Claude's 5-hour and weekly windows (and Codex's, as its plan has them). Every report starts with them, with
+the latest reading, when the window resets and how much the period (or the session, in its `log/usage.txt`)
+took; `GET /monitor/limits?since=1d` gives them alone (`&format=json`: every reading). They are read where
+the agents report them: Claude in the stream of every `task` answer (`rate_limit_event`) and in its status
+line during interactive sessions (`sandbox-limits`, written to `~/.local/state/sandbox/limits.jsonl` and copied
+by the monitor), Codex in its session files. Real output, `log/usage.txt` of a session in which Claude wrote a
+10-page market analysis in Word:
+
+```
+SUBSCRIPTION LIMITS (5-hour and weekly windows; latest reading, and what this period took)
+  claude  5 hours  [######..............]  31.0% used, resets 17:40   (read 17:07)   this period: +3%
+          week     [#######.............]  34.0% used, resets Fri 04 Dec 10:00   (read 17:07)   this period: +1%
+  codex   week     [######..............]  29.0% used, resets Fri 04 Dec 09:34   (read 16:47)   this period: +0%
 ```
 
 For example (a real one, from a test sandbox a few minutes after it started):
@@ -84,6 +100,26 @@ add OpenAI ones there, or point `SANDBOX_PRICES` of the `monitor` service at you
 subscription nothing is billed per token, but tokens are what its limits are counted in. GPU figures are the
 whole card, which the sandbox may share with the host.
 
+### One folder per session
+
+Every MCP session of a client (Claude Code or Codex using the sandbox from outside, the test scripts, any MCP
+client) gets a folder on the host, `sessions/<uuid4>/` next to `compose.yaml`, named after the session's id:
+
+| Folder / file | What |
+|---|---|
+| `session.json` | client, API key name, address, start, last activity, end, calls per tool |
+| `screenshot/` | every picture returned to the client, numbered by call (`0002-screenshot.png`) |
+| `video/` | `screen.mp4`, the screen during the whole session (cut from the continuous recording), and the videos made with `record` |
+| `input/` | what the client sent: `NNNN-task.md`, each message to an agent as markdown (agent, model, task id, the text, links to its attachments), the attachments in `NNNN-task/`, and the files of `files write` |
+| `output/` | what went back: `NNNN-task.md`, each answer of an agent as markdown with links to the files it returned, those files in `NNNN-task/`, and the files of `files read` |
+| `log/` | `transcript.jsonl` (every call, arguments and result), `journal.log` (the session's actions), `exec.log` (programs started meanwhile), `usage.txt` (resources and tokens) |
+| `messages/` | `transcript.md`, the conversation to read with pictures inline, and one file per answer of the sandbox's agents (`0003-task-t-….md`: request and answer) |
+
+The gateway writes the first part as the session goes; the monitor copies it out of the agents' reach and adds
+`video/screen.mp4` and the files in `log/` other than the transcript two minutes after the session goes quiet (`SANDBOX_MONITOR_SESSION_QUIET_S`), the video as
+soon as the 5-minute segment of the continuous recording that covers the session's end is closed. The list is
+also at `GET /monitor/sessions/` (files under `/monitor/sessions/<uuid>/...`).
+
 What this does and does not guarantee:
 
 - What happened **before** an agent interferes is safe: it has already left the sandbox.
@@ -96,9 +132,16 @@ What this does and does not guarantee:
   price of `apt-get install`; they can still stop processes that run as their own user.
 
 Settings (environment of the `sandbox` service): `SANDBOX_WATCH=0` switches the continuous recording off,
-`SANDBOX_WATCH_SEGMENT_S` (300), `SANDBOX_WATCH_FPS` (8), `SANDBOX_WATCH_MAX_SIDE` (1280),
+`SANDBOX_WATCH_SEGMENT_S` (300), `SANDBOX_WATCH_FPS` (12), `SANDBOX_WATCH_MAX_SIDE` (1280),
 `SANDBOX_WATCH_FORMAT` (mp4), `SANDBOX_WATCH_KEEP_GB` (10), `SANDBOX_USAGE=0` switches the usage sampling
-off, `SANDBOX_USAGE_INTERVAL_S` (5). Of the `monitor` service:
+off, `SANDBOX_USAGE_INTERVAL_S` (5). So that the recordings show where the agents point, the pointer
+glides to every click (`SANDBOX_POINTER_GLIDE_MS`, 300; pcctl's `pointer_glide_ms`) and is drawn at 36 px.
+So that they show what an agent does when it works only in its shell, every message of a task opens a terminal
+window titled "Agent · <task id>" that follows the agent live (what it says, the commands it runs and their
+output, the files it writes, its answer) and closes 20 s after it finished (`SANDBOX_TASK_WINDOW`: `maximized`,
+the default, `1` for a normal window, `0` for none; pcctl's `task_window`, `pcctl task-view DIR N`). The agents'
+notes also ask them to open what they produce (LibreOffice, f3d, Blender, FreeCAD, Firefox) and look at it.
+Of the `monitor` service:
 `SANDBOX_MONITOR_KEEP_GB` (50; beyond it the oldest videos go, text records stay).
 
 ## What gets into the image, and what cannot
@@ -128,15 +171,17 @@ lives in the `home` volume of that container.
 
 ```
 sandbox/sandboxctl snapshot                       # optional: pin the versions this machine runs
-sandbox/sandboxctl build -t registry.example.org/you/agent-sandbox:1 --push
+sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --push      # makes :cpu and :cuda
 ```
 
-`build` makes **two images** from the same Dockerfile and audits both:
+`build` makes **two images** from the same Dockerfile and audits both (a tag ending in `:cpu` gets its pair
+`:cuda`; any other tag `T` gets `T-cuda`). The public images on Docker Hub are `tomp32/agent-sandbox:cpu` and
+`tomp32/agent-sandbox:cuda`, pulled without logging in:
 
 | Tag | | Size to pull |
 |---|---|---|
-| `...:1` | runs anywhere, with or without a graphics card | about 3.3 GB |
-| `...:1-cuda` | the same plus NVIDIA's CUDA toolkit (`nvcc`, libraries, headers) and cuDNN, for hosts with an NVIDIA card | about 8 GB |
+| `...:cpu` | runs anywhere, with or without a graphics card | about 3.5 GB |
+| `...:cuda` | the same plus NVIDIA's CUDA toolkit (`nvcc`, libraries, headers) and cuDNN, for hosts with an NVIDIA card | about 8 GB |
 
 `--only plain` or `--only cuda` builds one. Both images can use a card for Blender and video encoding; the
 `-cuda` one is for work that compiles or links against CUDA. **The CUDA version must not be newer than what
@@ -156,7 +201,7 @@ On the machine that will host the sandbox only Docker is needed, plus the file `
 Python file, standard library only). Run in a terminal, `init` asks what it needs:
 
 ```
-sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:1        # -cuda and --gpu on a host with an NVIDIA card
+sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:cpu      # :cuda and --gpu on a host with an NVIDIA card
 ```
 
 1. **where** it is reached: on this machine to try it out (`https://localhost`, see below), or on a public
@@ -172,7 +217,7 @@ Without a terminal the same answers are given as options:
 
 ```
 ANTHROPIC_API_KEY=... OPENAI_API_KEY=... \
-sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:1 --domain sandbox1.example.org --email you@example.org \
+sandboxctl init ~/sandbox1 --image tomp32/agent-sandbox:cpu --domain sandbox1.example.org --email you@example.org \
                            --claude api-key --codex api-key --start
 ```
 
@@ -189,7 +234,9 @@ sandboxctl connect ~/sandbox1               # the commands to register it in Cla
 
 | File | What |
 |---|---|
-| `compose.yaml` | three services: `sandbox` (the image), `monitor` (the same image, keeping the record) and `proxy` (nginx-certbot); volumes `home`, `records`, `letsencrypt`, `local_ca` |
+| `compose.yaml` | three services: `sandbox` (the image), `monitor` (the same image, keeping the record) and `proxy` (nginx-certbot); volumes `home`, `letsencrypt`, `local_ca` — every volume has a name (the image declares no `VOLUME`, so nothing gets an anonymous one) |
+| `records/` | the monitor's copies: journal, program starts, usage, agents' tokens, the videos (`records/videos/`, MP4) |
+| `sessions/` | one folder per MCP session, `sessions/<uuid4>/` (see above) |
 | `compose.gpu.yaml` | added with `--gpu`: gives the sandbox the host's NVIDIA card |
 | `.env` | name, image, domain, address and ports, resolution of the virtual monitor, how each agent logs in |
 | `nginx/user_conf.d/sandbox.conf` | the HTTPS server: certificate paths, API-key check, proxy to the gateway |
@@ -245,6 +292,11 @@ sandboxctl key DIR list [--show]
 sandboxctl key DIR revoke laptop
 ```
 
+To choose the key yourself instead of having one generated, put it in the environment as `SANDBOX_API_KEY`
+(for instance in a `.env` the scripts read): `init` makes it the `admin` key, and `sandboxctl key DIR sync`
+makes `admin` follow it again after you change it. In the same way `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` in
+the environment are used, without asking, when you choose "API key" as the login of Claude Code / Codex.
+
 A request carries the key as `Authorization: Bearer <key>` or `X-API-Key: <key>`. nginx checks it against
 `nginx/keys/api_keys.map`; the gateway inside the sandbox checks it again against SHA-256 digests
 (`secrets/gateway/api_keys`), so the agents working in the sandbox cannot read the keys that open it, and the
@@ -295,6 +347,31 @@ the requester); a reply continues the same agent session (`claude --resume`, `co
 8 MB (24 MB per answer) come back inside the result as MCP resources, pictures also as images; larger ones
 as download links (`/files/home/...`, same API key). The agent runs on the sandbox's own account and its
 tokens show up in `/monitor/usage/agents`.
+
+#### One container per task
+
+Tasks never share an environment. The gateway does not run a task's agent itself: the `launcher` service,
+the only one allowed to talk to Docker, starts a container for the task from the same image, and the agent
+works there. Each task's container has
+
+- its own desktop (GNOME Shell, pcctl, the live task window, its continuous screen recording);
+- its own home (volume `<name>_workers`, sub-folder `<task id>`) and only its own task folder (volume
+  `<name>_tasks`, sub-folder `<task id>`, at the same path `~/work/tasks/<id>/`); the gateway sees every task
+  folder, a task's container only its own;
+- its own network, `<name>_workers`: the internet, but not the gateway, the monitor or the launcher;
+- limits: `SANDBOX_WORKER_CPUS` (default 0, no limit), `SANDBOX_WORKER_MEMORY` (8g), at most
+  `SANDBOX_MAX_WORKERS` (6) at the same time (one more is refused with that reason); in `.env`.
+
+So any number of tasks run side by side without seeing each other's screen, files or processes. A container
+whose agent has answered is stopped after `SANDBOX_WORKER_IDLE_S` (300 s; its screen recording is closed
+properly) and removed; its home stays, so `reply` later starts a new container on it and the agent goes on with
+the same conversation. The logins of the sandbox (Claude Code, Codex) are copied into each container; when an
+agent renews one, the launcher copies the renewed login to the sandbox's home and to the other running
+containers. The monitor reads the containers' homes read-only: the session that started a task gets
+`video/screen-<task id>.mp4` (that container's screen from start to end) and a section for it in
+`log/journal.log`, `log/exec.log` and `log/usage.txt` (its CPU, memory, programs and tokens only).
+`docker ps --filter label=sandbox.worker.project=<name>` lists the running ones. With `--gpu` the card is
+given to the sandbox's own container only, not to the tasks' containers.
 
 Files that do not fit in a tool result travel over the same door:
 

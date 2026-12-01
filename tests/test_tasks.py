@@ -20,6 +20,9 @@ echo "$@" >> args.log
 mkdir -p out
 case "$prompt" in *"make png"*) printf '\211PNG\r\n\032\nfake' > out/pic.png ;; esac
 printf 'hello %s\n' "$(ls in | tr '\n' ' ')" > out/answer.txt
+printf '{"type":"system","subtype":"init"}\n'
+printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.27,"resetsAt":100},"seven_day":{"utilization":0.33,"resetsAt":200}}}}\n'
+printf '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.31,"resetsAt":100},"seven_day":{"utilization":0.34,"resetsAt":200}}}}\n'
 printf '{"type":"result","result":"done: %s","session_id":"%s","total_cost_usd":0.01}\n' \
   "$(echo "$prompt" | tail -n 1)" "$(echo "$@" | sed -n 's/.*\(--session-id\|--resume\) \([^ ]*\).*/\2/p')"
 """
@@ -32,6 +35,9 @@ class TaskTest(unittest.TestCase):
         old = tasks.ROOT
         tasks.ROOT = os.path.join(self.tmp, "tasks")
         self.addCleanup(setattr, tasks, "ROOT", old)
+        old_limits = tasks.LIMITS
+        tasks.LIMITS = os.path.join(self.tmp, "limits.jsonl")
+        self.addCleanup(setattr, tasks, "LIMITS", old_limits)
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir)
         with open(os.path.join(bindir, "claude"), "w") as f:
@@ -54,6 +60,13 @@ class TaskTest(unittest.TestCase):
         self.wait(d, meta)
         done, code, msg, info = tasks.turn_result(d, meta, 1)
         self.assertEqual((done, code, msg, info["total_cost_usd"]), (True, 0, "done: make png", 0.01))
+        tasks.turn_result(d, meta, 1)                         # read twice: the limits are written down once
+        lim = [json.loads(x) for x in open(tasks.LIMITS)]
+        self.assertEqual(len(lim), 2)                         # start and end of the turn
+        self.assertEqual((lim[0]["source"], lim[0]["five_hour"]["used_pct"], lim[0]["seven_day"]["used_pct"]),
+                         ("task-start", 27.0, 33.0))
+        self.assertEqual((lim[1]["source"], lim[1]["five_hour"]["used_pct"]), ("task-end", 31.0))
+        self.assertLessEqual(lim[0]["t"], lim[1]["t"])
         files = tasks.out_files(d)
         self.assertEqual([f[0] for f in files], ["answer.txt", "pic.png"])
         blocks = tasks.file_blocks(files, lambda p: "https://h" + p)
@@ -93,3 +106,78 @@ class TaskTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LauncherTaskTest(unittest.TestCase):
+    """With a launcher the agent runs in a container of its own: here a fake launcher runs `pcctl task-run`
+    itself, as the container would."""
+
+    wait = TaskTest.wait
+
+    def setUp(self):
+        TaskTest.setUp(self)
+        import http.server
+        import threading
+        calls = self.calls = []
+        test = self
+
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, doc, code=200):
+                body = json.dumps(doc).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                assert self.headers["Authorization"] == "Bearer " + "k" * 20
+                doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append(doc)
+                if test.refuse:
+                    return self.reply({"error": "6 tasks are already running"}, 409)
+                d = os.path.join(tasks.ROOT, doc["task"])
+                test.proc = __import__("subprocess").Popen(
+                    [sys.executable, "-c", "import sys; sys.path.insert(0, %r); from pcctl import tasks, taskview; "
+                     "taskview.open_window = lambda *a: None; sys.exit(tasks.run_turn(%r, %d))"
+                     % (ROOT, d, doc["turn"])], env=test.env)
+                self.reply({"exec": "e%d" % doc["turn"], "container": "sandbox-task-x"})
+
+            def do_GET(self):
+                n = len(calls)
+                self.reply({"worker": "running", "turn": {"n": n, "exec": "e%d" % n,
+                                                          "running": test.proc.poll() is None and not test.gone}})
+
+        self.refuse = self.gone = False
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        tok = os.path.join(self.tmp, "token")
+        open(tok, "w").write("k" * 20)
+        for name, value in (("LAUNCHER", f"http://127.0.0.1:{srv.server_port}"), ("LAUNCHER_TOKEN_FILE", tok)):
+            self.addCleanup(setattr, tasks, name, getattr(tasks, name))
+            setattr(tasks, name, value)
+
+    def test_turns_run_in_the_task_container_and_a_vanished_one_is_lost(self):
+        d, meta, proc = tasks.create("claude", "hello", [], None, self.env)
+        self.assertIsNone(proc)
+        self.assertEqual(self.calls, [{"task": meta["id"], "turn": 1}])
+        self.assertEqual(meta["turns"][0]["exec"], "e1")
+        self.wait(d, meta)
+        done, code, msg, _info = tasks.turn_result(d, meta, 1)
+        self.assertEqual((done, code), (True, 0))
+        self.assertIn("done: hello", msg)
+        self.gone = True                       # the container went away during the next turn, without an answer
+        d, meta, _p = tasks.reply(meta["id"], "again", [], self.env)
+        self.proc.kill()
+        self.proc.wait()
+        st = tasks.state(d, meta)
+        self.assertTrue(st.get("lost") or not st["running"])
+
+    def test_a_refusal_of_the_launcher_is_the_task_error(self):
+        self.refuse = True
+        with self.assertRaises(tasks.TaskError) as e:
+            tasks.create("claude", "hello", [], None, self.env)
+        self.assertIn("already running", str(e.exception))

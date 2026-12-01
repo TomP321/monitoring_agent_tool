@@ -95,6 +95,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
         apt-get update && apt-get install -y --no-install-recommends firefox; \
     fi
 
+# --- office: agents open the documents and spreadsheets they make, so that the screen video shows them -------
+ARG WITH_OFFICE=1
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    if [ "$WITH_OFFICE" = "1" ]; then apt-get update && apt-get install -y --no-install-recommends \
+        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-style-colibre \
+        poppler-utils; fi
+COPY sandbox/image/share/libreoffice-sandbox.xcd /tmp/libreoffice-sandbox.xcd
+RUN if [ -d /usr/lib/libreoffice/share/registry ]; then \
+        install -m 0644 /tmp/libreoffice-sandbox.xcd /usr/lib/libreoffice/share/registry/sandbox.xcd; fi; \
+    rm -f /tmp/libreoffice-sandbox.xcd
+
 # --- the agents: fixed versions, installed for every user, never updating themselves ---------------------------
 ARG CLAUDE_CODE_VERSION=stable
 RUN set -eux; export HOME=/tmp/claude-install; mkdir -p "$HOME"; \
@@ -104,9 +115,13 @@ RUN set -eux; export HOME=/tmp/claude-install; mkdir -p "$HOME"; \
     HOME=/tmp/claude-home /usr/local/bin/claude --version; rm -rf /tmp/claude-home
 
 ARG CODEX_VERSION=0.172.0
-RUN set -eux; cd /tmp; f="codex-x86_64-unknown-linux-musl.tar.gz"; \
+# The whole package, not the lone binary: Codex runs its tools through codex-code-mode-host and codex-exec-server,
+# which it looks for next to itself (without them it answers but cannot run a single command).
+RUN set -eux; cd /tmp; f="codex-package-x86_64-unknown-linux-musl.tar.gz"; \
     curl -fsSL -O "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/$f"; \
-    tar -xzf "$f"; install -D -m 0755 codex-x86_64-unknown-linux-musl /opt/codex/codex; rm -f "$f" codex-x86_64-unknown-linux-musl; \
+    mkdir -p /opt/codex; tar -xzf "$f" -C /opt/codex --no-same-owner; rm -f "$f"; \
+    test -x /opt/codex/bin/codex-code-mode-host -a -x /opt/codex/bin/codex-exec-server; \
+    ln -s bin/codex /opt/codex/codex; \
     HOME=/tmp/codex-home /opt/codex/codex --version; rm -rf /tmp/codex-home
 
 # --- conda (Miniforge, conda-forge): environments are made when a job needs one, and live in the home volume ----
@@ -152,7 +167,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
     set -eux; rel="${CUDA_REPO:-ubuntu$(echo "$UBUNTU_VERSION" | tr -d .)}"; cd /tmp; \
     curl -fsSL -O "https://developer.download.nvidia.com/compute/cuda/repos/$rel/x86_64/cuda-keyring_1.1-1_all.deb"; \
     dpkg -i cuda-keyring_1.1-1_all.deb; rm cuda-keyring_1.1-1_all.deb; \
-    apt-get update && apt-get install -y --no-install-recommends $CUDA_PACKAGES; \
+    for i in 1 2 3 4 5 6; do apt-get update -o APT::Update::Error-Mode=any && break; \
+        echo "NVIDIA's index is being synced, again in 60 s" >&2; sleep 60; done; \
+    apt-get install -y --no-install-recommends $CUDA_PACKAGES; \
     ls -d /usr/local/cuda
 ENV PATH=/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/conda/condabin \
     CUDA_HOME=/usr/local/cuda \
@@ -201,7 +218,9 @@ ENV XDG_RUNTIME_DIR=/run/user/${AGENT_UID} \
 USER agent
 WORKDIR /home/agent
 EXPOSE 8765
-VOLUME /home/agent
+# No VOLUME here: it would give every container without its own mount on /home/agent (the monitor, the test runs
+# of build and audit) an anonymous volume named by a hash. The home persists in the named volume the compose file
+# mounts (`home`); with plain `docker run`, pass `-v NAME:/home/agent` to keep it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8765/healthz >/dev/null || exit 1
 ENTRYPOINT ["tini", "--", "/usr/local/bin/sandbox-session"]
