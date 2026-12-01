@@ -4,8 +4,10 @@ turn ends.
 
 On a machine whose config has `task_window` on (sandbox/), every turn of a task opens this in a window of the
 desktop (a terminal of its own, `--window`), so the screen recording shows what the agent is doing even when it works only in its shell.
+With `task_cast` on (a sandbox without a desktop, and the desktop one too) the same view is also written as a terminal
+recording, asciicast v2 (`--cast FILE`): `asciinema play FILE` replays it, `cat` reads it.
 
-    pcctl task-view TASK_DIR N [--linger S] [--window [--maximize]]
+    pcctl task-view TASK_DIR N [--linger S] [--window [--maximize]] [--cast FILE]
 """
 
 import json
@@ -219,8 +221,63 @@ def follow(d, n, linger=20.0, poll=0.3):
     return 0
 
 
+CAST_COLS, CAST_ROWS = 120, 40
+
+
+class CastWriter:
+    """stdout as an asciicast v2 file: every write becomes one output event with its time."""
+
+    def __init__(self, path, title):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.f = open(path, "w", encoding="utf-8")
+        self.t0 = time.monotonic()
+        self.f.write(json.dumps({"version": 2, "width": CAST_COLS, "height": CAST_ROWS,
+                                 "timestamp": int(time.time()), "title": title,
+                                 "env": {"TERM": "xterm-256color"}}) + "\n")
+        self.f.flush()
+        self.encoding = "utf-8"
+
+    def write(self, text):
+        if text:
+            self.f.write(json.dumps([round(time.monotonic() - self.t0, 3), "o", text.replace("\n", "\r\n")],
+                                    ensure_ascii=False) + "\n")
+        return len(text)
+
+    def flush(self):
+        self.f.flush()
+
+    def isatty(self):
+        return True
+
+
+def cast_path(d, n):
+    return os.path.join(os.path.expanduser("~"), "Videos", "pcctl", "terminal",                  # where the sandbox monitor looks
+                        f"{os.path.basename(os.path.normpath(d))}-turn{n}.cast")
+
+
+def cast(d, n, path):
+    """Follow turn n into a terminal recording instead of a terminal."""
+    os.environ["COLUMNS"], os.environ["LINES"] = str(CAST_COLS), str(CAST_ROWS)
+    w = CastWriter(path, f"{os.path.basename(os.path.normpath(d))} · message {n}")
+    real, sys.stdout = sys.stdout, w
+    try:
+        return follow(d, n, 0)
+    finally:
+        sys.stdout = real
+        w.f.close()
+
+
 def open_window(d, n, env=None):
-    """Show turn n of the task in a window of the desktop (config task_window); never fails the task."""
+    """Show turn n of the task in a window of the desktop (config task_window) and/or write it down as a terminal
+    recording (config task_cast); never fails the task."""
+    try:
+        cfg = config.load()
+        if cfg.get("task_cast"):
+            subprocess.Popen([config.BIN, "task-view", d, str(n), "--cast", cast_path(d, n)], cwd=d, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except Exception:
+        pass
     try:
         cfg = config.load()
         if not cfg.get("task_window"):
@@ -273,7 +330,10 @@ def main(argv):
     p.add_argument("--linger", type=float, default=0.0)
     p.add_argument("--window", action="store_true", help="in a window of its own on the desktop")
     p.add_argument("--maximize", action="store_true")
+    p.add_argument("--cast", metavar="FILE", help="write the view as a terminal recording (asciicast v2)")
     a = p.parse_args(argv)
+    if a.cast:
+        return cast(a.dir, a.n, a.cast)
     if a.window:
         return window(a.dir, a.n, a.linger, a.maximize)
     try:

@@ -11,6 +11,8 @@ and to run the agent's turn in it. A worker is made from the sandbox's own image
                         (the gateway sees every task folder; a worker only its own)
     its own network     `<project>_workers`: the internet, but not the gateway, the monitor or this service
     limits              SANDBOX_WORKER_CPUS, SANDBOX_WORKER_MEMORY; at most SANDBOX_MAX_WORKERS at a time
+    graphics card       SANDBOX_WORKER_GPU: "" (none, the default), "nvidia" (every card, through the NVIDIA
+                        Container Toolkit's Docker runtime) or a CDI device such as "nvidia.com/gpu=all"
 
 So tasks running at the same time share nothing: not the screen, not the files, not the processes. A worker
 idle for SANDBOX_WORKER_IDLE_S after its agent answered is stopped (its screen recording is closed properly)
@@ -72,6 +74,7 @@ IDLE_S = int(os.environ.get("SANDBOX_WORKER_IDLE_S") or 300)
 CPUS = float(os.environ.get("SANDBOX_WORKER_CPUS") or 0)               # 0 = no limit
 MEMORY = os.environ.get("SANDBOX_WORKER_MEMORY") or "8g"               # "" or 0 = no limit
 SHM = os.environ.get("SANDBOX_WORKER_SHM") or "2g"
+GPU = (os.environ.get("SANDBOX_WORKER_GPU") or "").strip()               # "", "nvidia" or a CDI device name
 START_TIMEOUT = int(os.environ.get("SANDBOX_WORKER_START_S") or 180)
 HOME_IN = "/home/agent"
 UID = GID = 1000
@@ -317,6 +320,14 @@ def size(text):
     return int(float(text))
 
 
+def gpu_request(gpu):
+    """The DeviceRequests that give a worker the graphics card: a CDI name (vendor/class=device) as it is,
+    anything else means every NVIDIA card through the NVIDIA runtime."""
+    if "/" in gpu and "=" in gpu:
+        return [{"Driver": "cdi", "DeviceIDs": [gpu]}]
+    return [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}]
+
+
 def create(tid, key=None):
     env = [f"{k}={os.environ[k]}" for k in PASS_ENV if os.environ.get(k) is not None]
     mounts = [{"Type": "volume", "Source": WORKERS_VOLUME, "Target": HOME_IN, "VolumeOptions": {"Subpath": tid}}]
@@ -341,6 +352,9 @@ def create(tid, key=None):
         host["NanoCpus"] = int(CPUS * 1e9)
     if size(MEMORY):
         host["Memory"] = size(MEMORY)
+    if GPU:
+        host["DeviceRequests"] = gpu_request(GPU)
+        env += ["NVIDIA_VISIBLE_DEVICES=all", "NVIDIA_DRIVER_CAPABILITIES=all"]
     body = {
         "Image": IMAGE, "Hostname": (f"session-{tid[2:6]}" if is_session(tid) else f"task-{tid[-4:]}"), "Env": env,
         "User": "agent", "Labels": {"sandbox.worker.project": PROJECT, "sandbox.worker.task": tid},
@@ -704,6 +718,7 @@ def main():
         v = docker("GET", "/version")
         say(f"Docker {v.get('Version')} (API {v.get('ApiVersion')}); workers from {IMAGE}, network {NETWORK}, "
             f"at most {MAX_WORKERS}, {CPUS or 'all'} CPUs and {MEMORY or 'unlimited'} memory each, "
+            f"graphics card: {GPU or 'none'}, "
             f"removed after {IDLE_S} s idle")
     except (OSError, DockerError) as e:
         say(f"cannot reach Docker at {DOCKER}: {e}")

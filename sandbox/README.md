@@ -17,6 +17,9 @@ with or without a graphics card:
 - **conda** (Miniforge) to make environments when a job needs one, and, in the `:cuda` image, NVIDIA's CUDA
   toolkit and cuDNN.
 
+There are also **headless images** (`:cpu-headless`, `:cuda-headless`) without the desktop: same agents, tools,
+gateway and monitor, no GNOME, no screen and no video. See [Without a desktop](#without-a-desktop-the-headless-images).
+
 The idea: inside, an agent is free to do whatever the work takes (it is root in its container if it wants);
 what it does is always written down and filmed, and the record is kept where it cannot change it. Without
 that a sandbox is just a box.
@@ -172,6 +175,7 @@ lives in the `home` volume of that container.
 ```
 sandbox/sandboxctl snapshot                       # optional: pin the versions this machine runs
 sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --push      # makes :cpu and :cuda
+sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --flavor headless --push   # :cpu-headless and :cuda-headless
 ```
 
 `build` makes **two images** from the same Dockerfile and audits both (a tag ending in `:cpu` gets its pair
@@ -182,6 +186,13 @@ sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --push      # makes :cpu an
 |---|---|---|
 | `...:cpu` | runs anywhere, with or without a graphics card | about 3.5 GB |
 | `...:cuda` | the same plus NVIDIA's CUDA toolkit (`nvcc`, libraries, headers) and cuDNN, for hosts with an NVIDIA card | about 8 GB |
+| `...:cpu-headless` | `:cpu` without the desktop (no GNOME, no screen, no video) | about 3.3 GB |
+| `...:cuda-headless` | `:cuda` without the desktop | about 7.9 GB |
+
+The headless images are only a little smaller (Firefox, LibreOffice and Blender bring most of the graphics
+libraries anyway): what they save is the desktop's processes and memory in every container, not download.
+`--flavor headless` builds the two headless images (tags `T-headless` and `T-cuda-headless`, or from `:cpu`
+`:cpu-headless` and `:cuda-headless`), `--flavor all` the four.
 
 `--only plain` or `--only cuda` builds one. Both images can use a card for Blender and video encoding; the
 `-cuda` one is for work that compiles or links against CUDA. **The CUDA version must not be newer than what
@@ -440,6 +451,34 @@ What that means for an agent:
 `-cuda`): no `--gpu`, no card. With `--gpu` (NVIDIA Container Toolkit on the host) the card is given to the sandbox for computing: Cycles
 with OptiX/CUDA, CUDA programs, NVENC. `pcctl perf` shows the GPU line when it is there, and the first line of
 the container log says what draws the screen.
+
+## Without a desktop: the headless images
+
+`:cpu-headless` and `:cuda-headless` are built from the same Dockerfile with `DESKTOP=0`: no GNOME Shell, no
+PipeWire, no Xwayland, no terminal or file manager, no screen recording. They are for machines where agents
+only need a shell (servers without a GPU, many tasks at once, smaller images and less memory per container).
+Everything else is the same: Claude Code and Codex, Blender, FreeCAD, OpenSCAD, f3d, Firefox and LibreOffice
+(in their batch modes: `blender -b`, `freecadcmd`, `firefox --headless`, `soffice --headless`), conda, CUDA in
+the `-cuda` one, the gateway, the launcher with one container per session and per task, and the monitor.
+
+Deploy them like the others (`sandboxctl init DIR --image tomp32/agent-sandbox:cpu-headless`); the image says
+it has no desktop (`SANDBOX_DESKTOP=0` in its environment) and every part adapts:
+
+- **the session** starts only the session bus, pcctld (journal, load, agents) and the gateway: ready in about
+  a second instead of ten;
+- **the MCP gateway** lists `perf`, `shell`, `files`, `task`, `log`, `agents` and tells clients that there is no
+  screen; a desktop tool called anyway answers with an error that says so. Inside, the `pc` server of Claude
+  Code and Codex has only `perf`, and the agents' notes (`AGENT_NOTES-headless.md`) tell them to use batch
+  modes and to look at their work through rendered pictures;
+- **the monitoring is the same minus the video**: the journal (prompts, commands, file changes), every
+  program started, CPU/memory/GPU/disk/network usage, tokens and cost, the session folders. In place of the
+  screen, **each message of each task is written as a terminal recording** (`pcctl task-view --cast`, the
+  same view the desktop images show in a window): the monitor copies it out of the agent's reach and the
+  session folder gets, under `terminal/`, `<task>-turnN.cast` (`asciinema play` replays it), `<task>.txt` (the
+  same as plain text) and `<task>.html` (a player for the browser). `GET /monitor/status` says
+  `"headless": true` instead of reporting a screen recording.
+
+The desktop images write the same terminal recordings too, beside the screen video.
 
 ## Inside the image
 

@@ -368,6 +368,27 @@ class HttpTest(unittest.TestCase):
         self.assertTrue(self.tool("log", since="not-a-time")["isError"])
 
 
+
+class HeadlessTest(unittest.TestCase):
+    """A sandbox without a desktop: the desktop tools are neither listed nor run, and clients are told why."""
+
+    def test_only_telemetry_and_the_remote_tools(self):
+        from unittest import mock
+        from pcctl import mcp
+        with mock.patch.object(mcp, "HEADLESS", True), mock.patch.object(gateway, "HEADLESS", True):
+            s = gateway.RemoteServer("anon-test", "admin", "127.0.0.1")
+            s.log.begin = s.log.finish = s.log.call = lambda *a, **k: None
+            init = s.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                             "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "t"}}})
+            self.assertIn("without a desktop", init["result"]["instructions"])
+            names = [t["name"] for t in s.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
+            self.assertEqual(names, ["perf", "shell", "files", "task", "log", "agents"])
+            r = s.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                          "params": {"name": "screenshot", "arguments": {}}})["result"]
+            self.assertTrue(r["isError"])
+            self.assertIn("no desktop", r["content"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -44,7 +44,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import __version__, agent, config, journal, sessionlog, tasks
 from .client import Client, DaemonError, DaemonUnavailable
-from .mcp import TOOLS, Server, ToolError, _schema
+from .mcp import HEADLESS, TOOLS, Server, ToolError, _schema
 
 MAX_BODY = 32 * 1024 * 1024                  # one MCP message
 MAX_UPLOAD = int(os.environ.get("PCCTL_GATEWAY_MAX_UPLOAD_MB") or 8192) * 1024 * 1024
@@ -88,6 +88,25 @@ ones as download links); `reply` continues the same conversation. On a sandbox e
 of its own (its own desktop, files and network), so several tasks can run at the same time without seeing \
 each other; the desktop tools above act on the sandbox's own screen, not on the tasks'. Use it to delegate \
 whole jobs; use the tools above to do the work yourself."""
+
+REMOTE_INSTRUCTIONS_HEADLESS = """\
+`pc` is a remote machine set up for agents, without a desktop (a headless sandbox): `shell` runs commands on \
+it, `files` reads and writes its files, `perf` reports its load (CPU, RAM, GPU, VRAM), `log` is the journal of \
+everything agents did there and `agents` shows who is working on it now. There is no screen: programs with a \
+window have no display, use their batch modes (`blender -b --python`, `freecadcmd`, `soffice --headless \
+--convert-to`, `firefox --headless --screenshot`). `perf` tells whether a graphics card is there; without one, \
+render with the CPU and keep scenes reasonable.
+
+Files too big for a tool result (videos, models, renders) are served by this server with the same API key, at \
+`/files/home/<path below the home directory>` or `/files/root/<absolute path>`: `files` with action `info` \
+gives the URL path of a file. Everything you do here is written to the journal.
+
+The machine has its own agents (Claude Code, Codex) on its own account: `task` hands one of them a job with a \
+message and files, and returns its answer with the files it produced (small ones inside the result, larger \
+ones as download links); `reply` continues the same conversation. On a sandbox each task runs in a container \
+of its own (its own files and network), so several tasks can run at the same time without seeing each other; \
+their work is recorded as it happens (journal, programs started, a terminal recording of each message). Use \
+it to delegate whole jobs; use `shell` and `files` to do the work yourself."""
 
 REMOTE_TOOLS = [
     {"name": "shell",
@@ -385,7 +404,7 @@ class RemoteServer(Server):
             self.daemon.agent = self.who
             self.client_label = f"remote:{info.get('name') or '?'}:{self.key_name}@{self.peer}"
             self.daemon.name = self.client_name = self.client_label
-            reply["result"]["instructions"] = REMOTE_INSTRUCTIONS
+            reply["result"]["instructions"] = REMOTE_INSTRUCTIONS_HEADLESS if HEADLESS else REMOTE_INSTRUCTIONS
             reply["result"]["serverInfo"]["title"] = "pcctl remote machine"
         elif reply and method == "tools/list" and "result" in reply:
             reply["result"]["tools"] = reply["result"]["tools"] + REMOTE_TOOLS

@@ -3,6 +3,10 @@
 
     session bus -> PipeWire -> WirePlumber -> GNOME Shell (headless, one virtual monitor) -> pcctld -> MCP gateway
 
+The headless images (SANDBOX_DESKTOP=0, no GNOME in them) start only the session bus, pcctld (journal, load,
+agents) and the gateway: no screen, no video. What an agent does is still on record (journal, every program
+started, usage), and each task's work is written as a terminal recording instead of being shown in a window.
+
 There is no systemd and no display manager in the container, and no graphics card is required: Mutter's
 headless backend renders with whatever Mesa finds (llvmpipe when there is no GPU). pcctl talks to that shell
 exactly as it does on a real desktop, so agents get the same tools on a laptop and in a container.
@@ -12,6 +16,7 @@ Standard library only. Everything is configured through the environment (see REA
     SANDBOX_MCP_LISTEN   0.0.0.0:8765   where the MCP gateway listens ("" = do not start it)
     SANDBOX_PCCTL        pcctl          the pcctl command
     SANDBOX_LOG_DIR      ~/.local/state/sandbox/logs
+    SANDBOX_DESKTOP      1              0 = no desktop (the headless images set it; also when GNOME is missing)
 """
 
 import glob
@@ -32,6 +37,8 @@ LISTEN = os.environ.get("SANDBOX_MCP_LISTEN", "0.0.0.0:8765")
 PCCTL = os.environ.get("SANDBOX_PCCTL") or "pcctl"
 ACCOUNTS = os.environ.get("SANDBOX_ACCOUNTS", "sandbox-accounts")      # "" = skip (tests outside the image)
 LOG_DIR = os.environ.get("SANDBOX_LOG_DIR") or os.path.join(HOME, ".local", "state", "sandbox", "logs")
+DESKTOP = ((os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() not in ("0", "false", "no", "off")
+           and shutil.which("gnome-shell") is not None)
 ENV_FILE = os.path.join(RUNTIME, "sandbox.env")
 BUS = f"unix:path={RUNTIME}/bus"
 # An empty "system bus" of our own (see /etc/sandbox/system-bus.conf): at the standard place when the image
@@ -180,6 +187,9 @@ class Service:
 
 
 def apply_settings():
+    if not DESKTOP:
+        register_agents()
+        return
     for schema, key, value in GSETTINGS:
         r = subprocess.run(["gsettings", "set", schema, key, value], capture_output=True, text=True, timeout=20)
         if r.returncode != 0:
@@ -227,11 +237,13 @@ def register_agents():
             current = json.load(f)
     except (OSError, ValueError):
         current = {}
-    wanted = {"default_monitor": 0, "idle_close_s": 0,
+    wanted = {"default_monitor": 0, "idle_close_s": 0, "task_cast": True,
               "pointer_glide_ms": int(os.environ.get("SANDBOX_POINTER_GLIDE_MS") or 300),
               "task_window": {"0": False, "off": False, "false": False, "1": True, "on": True, "true": True}.get(
                   (os.environ.get("SANDBOX_TASK_WINDOW") or "maximized").lower(), "maximized")}
     merged = {**wanted, **current}
+    if not DESKTOP:
+        merged["task_window"] = False        # no screen to show it on: the terminal recording is the record
     if merged != current:
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
@@ -309,6 +321,21 @@ def cuda_match(nvidia):
 def describe_graphics():
     """One line in the log about what will draw the screen, because that is the first thing one asks when a
     3D application is slow."""
+    if not DESKTOP:
+        nvidia = shutil.which("nvidia-smi")
+        r = None
+        if nvidia:
+            try:
+                r = subprocess.run([nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                                   capture_output=True, text=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
+                r = None
+        if r and r.returncode == 0 and r.stdout.strip():
+            say(f"graphics: {r.stdout.strip().splitlines()[0]} available for compute (CUDA/OptiX/NVENC); no desktop")
+            cuda_match(nvidia)
+        else:
+            say("graphics: no GPU and no desktop (headless image): 3D renders run on the CPU")
+        return
     nodes = [n for n in (os.listdir("/dev/dri") if os.path.isdir("/dev/dri") else []) if n.startswith("renderD")]
     nvidia = shutil.which("nvidia-smi")
     if nvidia:
@@ -334,6 +361,12 @@ def main():
     except OSError as e:
         say(f"cannot create {RUNTIME}: {e}")
         return 1
+    if not DESKTOP:
+        for k in ("XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "WAYLAND_DISPLAY", "DISPLAY",
+                  "MOZ_ENABLE_WAYLAND", "QT_QPA_PLATFORM", "NO_AT_BRIDGE"):
+            SESSION_ENV.pop(k, None)
+        SESSION_ENV["PCCTL_HEADLESS"] = "1"
+        SESSION_ENV["QT_QPA_PLATFORM"] = "offscreen"      # a Qt program (FreeCAD) without a display
     os.environ.update(SESSION_ENV)
     attach_accounts()
     write_env_file()
@@ -368,19 +401,22 @@ def main():
         os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
         SESSION_ENV.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
         write_env_file()
-    services += [
-        Service("dbus", ["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={BUS}"],
-                ready=sock("bus"), vital=True, after_start=apply_settings),
-        Service("pipewire", ["pipewire"], ready=sock("pipewire-0")),
-        Service("wireplumber", ["wireplumber", "-p", "sandbox"]),
-        Service("gnome-shell", ["gnome-shell", "--headless", "--wayland", "--virtual-monitor", RESOLUTION],
-                ready=lambda: os.path.exists(os.path.join(RUNTIME, "wayland-0"))
-                and bus_has("org.gnome.Mutter.RemoteDesktop") and bus_has("org.gnome.Mutter.ScreenCast"),
-                ready_timeout=120, on_line=x_display, after_start=x_authority),
-        Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock")),
-                after_start=settle_desktop),
-    ]
-    if shutil.which("sandbox-recorder"):
+    services.append(Service("dbus", ["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={BUS}"],
+                            ready=sock("bus"), vital=True, after_start=apply_settings))
+    if not DESKTOP:
+        services.append(Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock"))))
+    else:
+        services += [
+            Service("pipewire", ["pipewire"], ready=sock("pipewire-0")),
+            Service("wireplumber", ["wireplumber", "-p", "sandbox"]),
+            Service("gnome-shell", ["gnome-shell", "--headless", "--wayland", "--virtual-monitor", RESOLUTION],
+                    ready=lambda: os.path.exists(os.path.join(RUNTIME, "wayland-0"))
+                    and bus_has("org.gnome.Mutter.RemoteDesktop") and bus_has("org.gnome.Mutter.ScreenCast"),
+                    ready_timeout=120, on_line=x_display, after_start=x_authority),
+            Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock")),
+                    after_start=settle_desktop),
+        ]
+    if DESKTOP and shutil.which("sandbox-recorder"):
         services.append(Service("recorder", ["sandbox-recorder"]))
     if shutil.which("sandbox-usage"):
         services.append(Service("usage", ["sandbox-usage"]))
@@ -394,7 +430,8 @@ def main():
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
-    say(f"starting the desktop session: monitor {RESOLUTION}, runtime {RUNTIME}")
+    say(f"starting the desktop session: monitor {RESOLUTION}, runtime {RUNTIME}" if DESKTOP else
+        f"starting the session without a desktop (headless image): runtime {RUNTIME}")
     for s in services:
         if stopping.is_set():
             break

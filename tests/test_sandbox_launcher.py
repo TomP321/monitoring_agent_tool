@@ -171,6 +171,22 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(st["last_turn"], 1)
         self.assertEqual(st["container"], answer["container"])
 
+    def test_no_graphics_card_unless_asked(self):
+        tid = "t-20261201-002731-aaaa"
+        self.task(tid)
+        self.m.run_turn(tid, 1)
+        self.assertNotIn("DeviceRequests", self.state["created"][0]["HostConfig"])
+
+    def test_graphics_card_by_cdi_name_or_nvidia_runtime(self):
+        self.m.GPU = "nvidia.com/gpu=all"
+        tid = "t-20261201-002731-bbbb"
+        self.task(tid)
+        self.m.run_turn(tid, 1)
+        body = self.state["created"][0]
+        self.assertEqual(body["HostConfig"]["DeviceRequests"], [{"Driver": "cdi", "DeviceIDs": ["nvidia.com/gpu=all"]}])
+        self.assertIn("NVIDIA_DRIVER_CAPABILITIES=all", body["Env"])
+        self.assertEqual(self.m.gpu_request("nvidia"), [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}])
+
     def test_too_many_tasks_at_once_are_refused(self):
         for i, tid in enumerate(("t-20261201-000001-aaaa", "t-20261201-000002-bbbb", "t-20261201-000003-cccc")):
             self.task(tid)

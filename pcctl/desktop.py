@@ -18,6 +18,15 @@ from gi.repository import GdkPixbuf, Gio, GLib, Gst  # noqa: E402
 
 from . import keys as K  # noqa: E402
 
+
+def gsettings(schema):
+    """Gio.Settings of a schema, or None when it is not installed: Gio.Settings.new aborts the whole process on
+    a missing schema (a machine without GNOME, such as the headless sandbox images), it cannot be caught."""
+    source = Gio.SettingsSchemaSource.get_default()
+    if source is None or source.lookup(schema, True) is None:
+        return None
+    return Gio.Settings.new(schema)
+
 RD = "org.gnome.Mutter.RemoteDesktop"
 RD_PATH = "/org/gnome/Mutter/RemoteDesktop"
 RS = RD + ".Session"
@@ -71,7 +80,7 @@ class Desktop:
         self.pointer = None                   # (monitor index, x, y) last position we set
         self.last_press = None                # (time, monitor, x, y, button) of the last button press
         try:
-            ms = Gio.Settings.new("org.gnome.desktop.peripherals.mouse").get_int("double-click")
+            ms = gsettings("org.gnome.desktop.peripherals.mouse").get_int("double-click")
         except Exception:
             ms = 400
         self.dclick_s = (ms + 60) / 1000

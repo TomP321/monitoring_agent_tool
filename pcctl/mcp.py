@@ -52,6 +52,17 @@ shows its orange indicator. Do not act on windows unrelated to the task. The sam
 the `pcctl` command (`pcctl --help`)."""
 
 
+# A machine without a desktop (the headless sandbox images): nothing to see or drive, only the telemetry.
+HEADLESS = ((os.environ.get("PCCTL_HEADLESS") or "").strip().lower() in ("1", "true", "yes", "on")
+            or (os.environ.get("SANDBOX_DESKTOP") or "").strip().lower() in ("0", "false", "no", "off"))
+HEADLESS_INSTRUCTIONS = """\
+`pc` is running on a machine without a desktop (a headless sandbox): there is no screen, mouse or keyboard, so \
+there are no screenshot, input, window or recording tools. `perf` reports CPU, RAM, GPU, VRAM, temperatures \
+and the top processes; when load, memory or temperatures change substantially a "PERF CHANGE" note is appended \
+to tool results. Work in the shell; programs with a window have no display here, use their batch modes \
+(`blender -b --python`, `freecadcmd`, `soffice --headless --convert-to`, `firefox --headless --screenshot`)."""
+
+
 def _schema(props, required=()):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
@@ -217,6 +228,9 @@ TOOLS = [
 ]
 
 
+DESKTOP_TOOLS = {t["name"] for t in TOOLS} - {"perf"}
+
+
 class ToolError(Exception):
     pass
 
@@ -269,11 +283,12 @@ class Server:
                 result = {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                           "capabilities": {"tools": {"listChanged": False}},
                           "serverInfo": {"name": "pc", "title": "pcctl desktop control", "version": __version__},
-                          "instructions": for_client(INSTRUCTIONS, self.cfg)}
+                          "instructions": HEADLESS_INSTRUCTIONS if HEADLESS else for_client(INSTRUCTIONS, self.cfg)}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": for_client(TOOLS, self.cfg)}
+                result = {"tools": [t for t in TOOLS if t["name"] not in DESKTOP_TOOLS] if HEADLESS
+                          else for_client(TOOLS, self.cfg)}
             elif method == "tools/call":
                 result = self.call_tool(params.get("name"), params.get("arguments") or {})
             elif method == "resources/list":
@@ -483,6 +498,9 @@ class Server:
     def call_tool(self, name, args):
         try:
             handler = getattr(self, "tool_" + str(name), None)
+            if HEADLESS and name in DESKTOP_TOOLS:
+                raise ToolError(f"{name}: this machine has no desktop (headless), so there is nothing to see or "
+                                "drive; work in the shell")
             if handler is None:
                 raise ToolError(f"unknown tool {name!r}")
             content = handler(args)

@@ -3,6 +3,7 @@
 
     sandboxctl snapshot                 read this machine: the versions to reproduce, and what stays out
     sandboxctl build [-t TAG] [--push]  build the image from sandbox/Dockerfile, then audit it
+                 [--flavor desktop|headless|all]   with the GNOME desktop (default), without it, or both
     sandboxctl audit IMAGE              prove that no account, key or personal trace is inside an image
     sandboxctl init DIR --domain D ...  write a ready-to-run deployment: compose file, nginx reverse proxy
                                         (jonasal/nginx-certbot) with API-key authentication, secrets
@@ -274,12 +275,14 @@ def cmd_build(args):
         build_args["CUDA_REPO"] = cuda_repo(cuda, doc["ubuntu"])
     build_args["CUDA_PACKAGES"] = doc.get("cuda_packages") or (
         f"cuda-toolkit-{cuda.replace('.', '-')} libcudnn9-cuda-{cuda.split('.')[0]} libcudnn9-dev-cuda-{cuda.split('.')[0]}")
-    variants = ["plain", "cuda"] if args.only == "both" else [args.only]
-    tags = {v: variant_tag(args.tag, v) for v in variants}
+    kinds = ["plain", "cuda"] if args.only == "both" else [args.only]
+    flavors = {"desktop": [True], "headless": [False], "all": [True, False]}[args.flavor]
+    variants = [(k, desk) for desk in flavors for k in kinds]
+    tags = {v: variant_tag(args.tag, *v) for v in variants}
     env = dict(os.environ, DOCKER_BUILDKIT="1")
     for variant in variants:                     # the CUDA image shares every layer below its own with the plain one
         cmd = eng + ["build", "-f", os.path.join(HERE, "Dockerfile"), "-t", tags[variant],
-                     "--build-arg", f"VARIANT={variant}"]
+                     "--build-arg", f"VARIANT={variant[0]}", "--build-arg", f"DESKTOP={1 if variant[1] else 0}"]
         for k, v in build_args.items():
             cmd += ["--build-arg", f"{k}={v}"]
         if args.no_cache:
@@ -287,7 +290,7 @@ def cmd_build(args):
         cmd.append(REPO)
         out("+ " + " ".join(shlex.quote(c) for c in cmd))
         if subprocess.run(cmd, env=env).returncode != 0:
-            die(f"the build of the {variant} image failed")
+            die(f"the build of {tags[variant]} failed")
     if not args.no_audit:
         for variant in variants:
             out("")
@@ -297,8 +300,9 @@ def cmd_build(args):
         for variant in variants:
             if subprocess.run(eng + ["push", tags[variant]]).returncode != 0:
                 die(f"push of {tags[variant]} failed")
-    out("\nImages ready:" + "".join(f"\n  {tags[v]}" + ("   (with CUDA: for hosts with an NVIDIA card)" if v == "cuda" else
-                                                         "   (runs anywhere)") for v in variants))
+    out("\nImages ready:" + "".join(f"\n  {tags[v]}" + ("   (with CUDA: for hosts with an NVIDIA card" if v[0] == "cuda" else
+                                                         "   (runs anywhere") + ("" if v[1] else "; no desktop") + ")"
+                                     for v in variants))
     out(f"Next: sandboxctl init <directory> --image {tags[variants[0]]} --domain <name> --email <address>")
     return 0
 
@@ -319,15 +323,21 @@ def cuda_repo(cuda, ubuntu):
     die(f"NVIDIA's repositories do not carry CUDA {cuda} (looked for {want}*): set another `cuda` in manifest.json")
 
 
-def variant_tag(tag, variant):
-    """agent-sandbox:cpu -> agent-sandbox:cuda (the published pair); agent-sandbox:1 -> agent-sandbox:1-cuda;
-    a name without a tag -> name:cuda."""
+def variant_tag(tag, variant, desktop=True):
+    """agent-sandbox:cpu -> agent-sandbox:cuda (the published pair), and without the desktop
+    agent-sandbox:cpu-headless / agent-sandbox:cuda-headless; agent-sandbox:1 -> agent-sandbox:1-cuda,
+    agent-sandbox:1-headless, agent-sandbox:1-cuda-headless; a name without a tag -> name:cuda, name:headless,
+    name:cuda-headless."""
+    suffix = "-headless" if not desktop else ""
     if variant == "plain":
-        return tag
+        if not suffix:
+            return tag
+        name, sep, version = tag.rpartition(":")
+        return f"{tag}{suffix}" if sep and "/" not in version else f"{tag}:headless"
     name, sep, version = tag.rpartition(":")
     if sep and version == "cpu":
-        return f"{name}:cuda"
-    return f"{tag}-cuda" if sep and "/" not in version else f"{tag}:cuda"
+        return f"{name}:cuda{suffix}"
+    return f"{tag}-cuda{suffix}" if sep and "/" not in version else f"{tag}:cuda{suffix}"
 
 
 # ------------------------------------------------------------------------------------------------- audit
@@ -492,6 +502,7 @@ services:
       SANDBOX_MAX_WORKERS: ${SANDBOX_MAX_WORKERS:-6}
       SANDBOX_WORKER_CPUS: ${SANDBOX_WORKER_CPUS:-0}
       SANDBOX_WORKER_MEMORY: ${SANDBOX_WORKER_MEMORY:-8g}
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-}        # "nvidia" or a CDI name such as nvidia.com/gpu=all
       SANDBOX_WORKER_IDLE_S: ${SANDBOX_WORKER_IDLE_S:-300}
       SANDBOX_MAX_SESSIONS: ${SANDBOX_MAX_SESSIONS:-6}
       SANDBOX_SESSION_IDLE_S: ${SANDBOX_SESSION_IDLE_S:-1800}
@@ -557,6 +568,9 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+  launcher:
+    environment:
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-nvidia}   # the tasks' and sessions' containers get the card too
 """
 
 NGINX_CONF = r"""# Written by sandboxctl init: reverse proxy of the sandbox, TLS by certbot, access by API key.
@@ -1080,8 +1094,8 @@ def cmd_init(args):
     if not args.gpu:
         out("Graphics card: not used (the default). Desktop and 3D are drawn by the CPU; add --gpu to give the "
             "sandbox the host's NVIDIA card." + (" The CUDA toolkit is there, but without --gpu it has no card to run on."
-                                                 if args.image.endswith("cuda") else ""))
-    if args.gpu and not args.image.endswith("cuda"):
+                                                 if "cuda" in args.image.rpartition(":")[2] else ""))
+    if args.gpu and "cuda" not in args.image.rpartition(":")[2]:
         out(f"Note: --gpu with {args.image}: the card will be used by Blender and video encoding; for work that "
             "needs the CUDA toolkit use the -cuda image.")
     out(f"Deployment written to {d}\n"
@@ -1246,6 +1260,10 @@ def main(argv):
     s.add_argument("--push", action="store_true", help="push the image after a successful audit")
     s.add_argument("--only", choices=["both", "plain", "cuda"], default="both",
                    help="which image to build: plain (TAG), cuda (TAG-cuda), or both (default)")
+    s.add_argument("--flavor", choices=["desktop", "headless", "all"], default="desktop",
+                   help="with the GNOME desktop (default), headless (no desktop, no screen: TAG-headless, "
+                        "TAG-cuda-headless; agents work in the shell, tasks are recorded as terminal sessions), "
+                        "or all (both)")
     s.add_argument("--no-3d", action="store_true", help="leave Blender, FreeCAD and OpenSCAD out (smaller image)")
     s.add_argument("--no-cache", action="store_true")
     s.add_argument("--no-audit", action="store_true")

@@ -22,7 +22,7 @@ import gi
 from gi.repository import Gio, GLib
 
 from . import __version__, activity, agent as agent_mod, agents as agents_mod, config, journal
-from .desktop import Desktop, DesktopError
+from .desktop import Desktop, DesktopError, gsettings
 from .keys import KeyError_
 from .overlay import KINDS as OVERLAY_KINDS, Overlay
 from .recorder import Recorder, frames as video_frames
@@ -65,7 +65,7 @@ class Keymap:
         except Exception as e:
             log(f"keymap lookup unavailable ({e}); assuming a Latin layout")
         try:
-            self.settings = Gio.Settings.new("org.gnome.desktop.input-sources")
+            self.settings = gsettings("org.gnome.desktop.input-sources")
         except Exception:
             self.settings = None
 

@@ -10,9 +10,10 @@
 # Build it with `sandbox/sandboxctl build` (which passes the versions found on this machine), or by hand from
 # the repository root:  docker build -f sandbox/Dockerfile -t agent-sandbox .
 
-# Two images come out of this file: VARIANT=plain, and VARIANT=cuda with NVIDIA's CUDA toolkit on top. Both run
-# with or without a graphics card; the CUDA one is for hosts that have an NVIDIA card and work that compiles or
-# links against CUDA.
+# Four images come out of this file: VARIANT=plain, and VARIANT=cuda with NVIDIA's CUDA toolkit on top, each
+# with the desktop (DESKTOP=1) or without it (DESKTOP=0, "headless": no GNOME, no screen, no video; agents work
+# in the shell and every task is recorded as a terminal session instead). All run with or without a graphics
+# card; the CUDA ones are for hosts that have an NVIDIA card and work that compiles or links against CUDA.
 ARG UBUNTU_VERSION=26.04
 ARG VARIANT=plain
 FROM ubuntu:${UBUNTU_VERSION} AS os
@@ -20,8 +21,18 @@ FROM ubuntu:${UBUNTU_VERSION} AS os
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 # --- the desktop: GNOME Shell (headless backend), PipeWire for screen capture, Mesa to draw without a GPU ------
+# Without the desktop: the session bus and the GObject bindings pcctl's daemon runs on (journal, load), and
+# Mesa's EGL, with which Blender renders Eevee without a display.
+ARG DESKTOP=1
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update && apt-get install -y --no-install-recommends \
+    rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update && \
+    if [ "$DESKTOP" != "1" ]; then apt-get install -y --no-install-recommends \
+        dbus dbus-daemon dbus-user-session \
+        python3 python3-gi gir1.2-glib-2.0 gir1.2-gstreamer-1.0 gir1.2-gdkpixbuf-2.0 libglib2.0-bin \
+        libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libgbm1 libegl1 libgl1 libgles2 libopengl0 \
+        mesa-vulkan-drivers libvulkan1 \
+        fonts-dejavu-core fonts-liberation fonts-noto-core shared-mime-info; \
+    else apt-get install -y --no-install-recommends \
         gnome-shell gnome-settings-daemon gsettings-desktop-schemas dconf-gsettings-backend dconf-cli \
         dbus dbus-daemon dbus-user-session xwayland \
         pipewire pipewire-bin wireplumber libspa-0.2-modules \
@@ -33,7 +44,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
         mesa-vulkan-drivers libvulkan1 mesa-utils vulkan-tools \
         adwaita-icon-theme fonts-ubuntu fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji \
         xdg-utils xdg-user-dirs shared-mime-info desktop-file-utils libglib2.0-bin \
-        ptyxis nautilus gnome-text-editor loupe
+        ptyxis nautilus gnome-text-editor loupe; fi
 
 # --- what an agent expects from a workstation -----------------------------------------------------------------
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
@@ -97,10 +108,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
 
 # --- office: agents open the documents and spreadsheets they make, so that the screen video shows them -------
 ARG WITH_OFFICE=1
+ARG DESKTOP
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "$WITH_OFFICE" = "1" ]; then apt-get update && apt-get install -y --no-install-recommends \
-        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-style-colibre \
-        poppler-utils; fi
+        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-style-colibre poppler-utils \
+        $([ "$DESKTOP" = "1" ] && echo libreoffice-gtk3); fi
 COPY sandbox/image/share/libreoffice-sandbox.xcd /tmp/libreoffice-sandbox.xcd
 RUN if [ -d /usr/lib/libreoffice/share/registry ]; then \
         install -m 0644 /tmp/libreoffice-sandbox.xcd /usr/lib/libreoffice/share/registry/sandbox.xcd; fi; \
@@ -143,7 +155,7 @@ ARG AGENT_UID=1000
 ARG AGENT_SUDO=1
 RUN set -eux; \
     if getent passwd "$AGENT_UID" >/dev/null; then userdel -r "$(getent passwd "$AGENT_UID" | cut -d: -f1)" 2>/dev/null || true; fi; \
-    groupadd -g "$AGENT_UID" agent; useradd -m -u "$AGENT_UID" -g agent -G video,audio,render -s /bin/bash agent; \
+    groupadd -g "$AGENT_UID" agent; useradd -m -u "$AGENT_UID" -g agent -G "video,audio$(getent group render >/dev/null && echo ,render)" -s /bin/bash agent; \
     if [ "$AGENT_SUDO" = "1" ]; then echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent; chmod 0440 /etc/sudoers.d/agent; fi; \
     install -d -m 0700 -o agent -g agent "/run/user/$AGENT_UID"; \
     install -d -m 0755 -o agent -g agent /run/dbus /run/sandbox /var/lib/sandbox-monitor; \
@@ -202,10 +214,11 @@ RUN set -eux; ln -s /opt/pcctl/bin/pcctl /usr/local/bin/pcctl; \
 RUN echo /usr/local/lib/sandbox-exectrace.so > /etc/ld.so.preload
 
 ARG VARIANT
+ARG DESKTOP=1
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 LABEL org.opencontainers.image.title="agent-sandbox" \
-      org.opencontainers.image.description="Headless GNOME desktop for AI agents: pcctl (screen, input, journal, video), Claude Code, Codex, 3D tools, MCP gateway" \
+      org.opencontainers.image.description="Machine for AI agents: GNOME desktop without a screen (or, headless, no desktop at all), pcctl (screen, input, journal, video), Claude Code, Codex, 3D tools, MCP gateway" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${IMAGE_REVISION}"
 
@@ -213,6 +226,7 @@ ENV XDG_RUNTIME_DIR=/run/user/${AGENT_UID} \
     DISABLE_AUTOUPDATER=1 \
     SANDBOX_IMAGE_VERSION=${IMAGE_VERSION} \
     SANDBOX_VARIANT=${VARIANT} \
+    SANDBOX_DESKTOP=${DESKTOP} \
     NVIDIA_DRIVER_CAPABILITIES=all
 
 USER agent

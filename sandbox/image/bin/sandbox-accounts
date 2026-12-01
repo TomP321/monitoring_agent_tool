@@ -39,7 +39,10 @@ CODEX_AUTH = os.path.join(CODEX_DIR, "auth.json")
 CODEX_TOML = os.path.join(CODEX_DIR, "config.toml")
 CODEX_BIN = "/opt/codex/codex" if os.path.exists("/opt/codex/codex") else "codex"
 WORK = os.path.join(HOME, "work")
-NOTES = os.environ.get("SANDBOX_NOTES") or "/usr/local/share/sandbox/AGENT_NOTES.md"
+NOTES = os.environ.get("SANDBOX_NOTES") or (
+    "/usr/local/share/sandbox/AGENT_NOTES-headless.md"          # an image without a desktop
+    if (os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() in ("0", "false", "no", "off")
+    else "/usr/local/share/sandbox/AGENT_NOTES.md")
 BEGIN, END = "<!-- sandbox:begin -->", "<!-- sandbox:end -->"
 
 

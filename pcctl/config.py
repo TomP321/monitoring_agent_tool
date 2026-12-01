@@ -35,6 +35,8 @@ DEFAULTS = {
                                    # of the desktop: True, "maximized", or False (the agent works out of sight)
     "task_window_linger_s": 20,    # ...which stays this long after the agent finished
     "task_window_font_pt": 13,
+    "task_cast": False,            # ...and/or is written down as a terminal recording (asciicast v2) in
+                                   # <Videos>/pcctl/terminal/: how a machine without a desktop shows the work
     # Performance alerts
     "perf_interval_s": 2.0,
     "perf_alert_min_interval_s": 20,

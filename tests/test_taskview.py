@@ -96,6 +96,31 @@ class ViewTest(unittest.TestCase):
             self.assertIn("--maximize", argv)
             self.assertEqual(argv[argv.index("task-view") + 1:argv.index("task-view") + 3], [self.d, "2"])
 
+    def test_terminal_recording_when_configured(self):
+        with mock.patch.object(taskview.config, "load", return_value={"task_window": False, "task_cast": True}), \
+                mock.patch.object(taskview.subprocess, "Popen") as popen:
+            self.assertIsNone(taskview.open_window(self.d, 3))
+            argv = popen.call_args[0][0]
+            self.assertIn("--cast", argv)
+            self.assertTrue(argv[-1].endswith(os.path.join("Videos", "pcctl", "terminal",
+                                                           os.path.basename(self.d) + "-turn3.cast")))
+            self.assertNotIn("--window", argv)
+
+    def test_cast_is_asciicast_v2_with_the_view(self):
+        self.task("claude", CLAUDE)
+        path = os.path.join(self.d, "rec", "t-1-turn1.cast")
+        with mock.patch.dict(os.environ):
+            self.assertEqual(taskview.cast(self.d, 1, path), 0)
+        lines = open(path, encoding="utf-8").read().splitlines()
+        head = json.loads(lines[0])
+        self.assertEqual((head["version"], head["width"]), (2, taskview.CAST_COLS))
+        events = [json.loads(x) for x in lines[1:]]
+        self.assertTrue(all(e[1] == "o" and isinstance(e[0], float | int) for e in events))
+        text = plain("".join(e[2] for e in events))
+        for want in ("Task t-1 · message 1 · claude", "$ Show a", "finished", "r.txt"):
+            self.assertIn(want, text)
+        self.assertNotIn("\n", text.replace("\r\n", ""))           # a terminal wants CR LF
+
 
 if __name__ == "__main__":
     unittest.main()

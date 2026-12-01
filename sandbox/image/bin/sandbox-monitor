@@ -7,7 +7,8 @@ keeps, in a volume of its own, a copy that only grows:
 
     journal/   every line of the activity journal (prompts, commands, file changes, desktop actions)
     exec/      every program started in the sandbox
-    videos/    the continuous screen recording and the recordings agents made
+    videos/    the continuous screen recording and the recordings agents made; videos/terminal/ the terminal
+               recordings of the tasks (asciicast: on the headless images, the record of what a task did)
     events.jsonl   what the monitor itself noticed: a source file cut short or replaced, a file changed after
                    it was complete, the screen recording going silent and coming back
 
@@ -54,7 +55,9 @@ can have a container of its own as well (workers/s-<session id>/): then its scre
 and usage come from that container, not from the sandbox's. A session that
 started tasks gets, for each one, video/screen-<task id>.mp4 (that container's screen from start to end) and a
 section in log/journal.log, log/exec.log and log/usage.txt; the sandbox's own screen (screen.mp4) only when the
-session used the desktop tools itself.
+session used the desktop tools itself. Each message of a task is also in terminal/: <task>-turnN.cast (the
+terminal recording: `asciinema play`), <task>.txt (the same as plain text) and <task>.html (a player for the
+browser). On the headless images (SANDBOX_DESKTOP=0) there is no screen, so those are the only recordings.
 """
 
 import json
@@ -74,7 +77,9 @@ SRC = os.environ.get("SANDBOX_MONITOR_SOURCE") or "/sandbox-home"
 STORE = os.environ.get("SANDBOX_MONITOR_STORE") or "/var/lib/sandbox-monitor"
 LISTEN = os.environ.get("SANDBOX_MONITOR_LISTEN", "0.0.0.0:8766")
 KEEP = float(os.environ.get("SANDBOX_MONITOR_KEEP_GB") or 50) * 1e9
-VIDEO_EXT = (".mp4", ".webm", ".mkv")
+VIDEO_EXT = (".mp4", ".webm", ".mkv", ".cast")
+HEADLESS = (os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() in ("0", "false", "no", "off")
+PLAYER = "https://cdn.jsdelivr.net/npm/asciinema-player@3.8.0/dist/bundle/asciinema-player"
 SILENT_AFTER = 45            # seconds without a new frame on disk before the recording counts as stopped
 STABLE_AFTER = 90            # seconds without change before a video counts as complete
 
@@ -96,7 +101,10 @@ SESSION_QUIET = int(os.environ.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)   
 USAGE_SILENT_AFTER = 90      # seconds without a usage sample before sampling counts as stopped
 PRICES = os.environ.get("SANDBOX_PRICES") or "/usr/local/share/sandbox/prices.json"
 state_lock = threading.Lock()
-status = {"started": time.time(), "sources": {}, "recording": {"alive": None, "last_frame": None}, "videos": 0}
+status = {"started": time.time(), "sources": {}, "videos": 0,
+          "recording": ({"alive": None, "last_frame": None, "headless": True, "note": "no desktop: no screen to "
+                         "record; tasks are recorded as terminal sessions"} if HEADLESS else
+                        {"alive": None, "last_frame": None})}
 
 
 def say(msg):
@@ -251,7 +259,10 @@ class Videos:
             if not old[3]:                           # removed while it was being written
                 event("video_removed_while_recording", file=rel)
         alive = newest_watch is not None and now - newest_watch < SILENT_AFTER
-        if not self.main:
+        if not self.main or HEADLESS:
+            with state_lock:
+                if self.main:
+                    status["videos"] = len(found)
             return
         if self.alive is not None and alive != self.alive:
             event("screen_recording_resumed" if alive else "screen_recording_silent",
@@ -633,6 +644,11 @@ class Sessions:
             ws = worker_state(t)
             results.append(self.video(d, min(ws.get("starts") or [start]) - 2, (ws.get("removed") or last) + 2,
                                       st, os.path.join(WORKERS_SRC, t), f"screen-{t}.mp4"))
+        for t, st in stores.items():
+            try:
+                self.terminal(d, st, t)
+            except OSError as e:
+                say(f"sessions: {sid}: terminal recordings of {t}: {e}")
         video = ("pending" if "pending" in results else "done" if "done" in results else "none")
         attempts = (done.get("attempts", 0) + 1) if done.get("for_last") == last else 1
         if video == "pending" and attempts > 60:     # about an hour: give up on a video that cannot be read
@@ -644,6 +660,57 @@ class Sessions:
         os.replace(tmp, os.path.join(d, "monitor.json"))
         if video == "done" and done.get("video") != "done":
             say(f"sessions: {sid}: screen video ready")
+
+    @staticmethod
+    def terminal(d, store, tid):
+        """The task's terminal recordings into the session's terminal/: each message's .cast, the whole task as
+        plain text (<task>.txt) and as a page that plays it in a browser (<task>.html)."""
+        folder = os.path.join(store, "videos", "terminal")
+        try:
+            names = sorted((n for n in os.listdir(folder) if n.startswith(tid + "-turn") and n.endswith(".cast")),
+                           key=lambda n: int(__import__("re").sub(r"\D", "", n[len(tid) + 5:]) or 0))
+        except OSError:
+            return
+        if not names:
+            return
+        out = os.path.join(d, "terminal")
+        os.makedirs(out, exist_ok=True)
+        ansi = __import__("re").compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+        text, casts = [], []
+        for n in names:
+            with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as f:
+                raw = f.read()
+            with open(os.path.join(out, n), "w", encoding="utf-8") as f:
+                f.write(raw)
+            casts.append((n, raw))
+            body = []
+            for line in raw.splitlines()[1:]:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, list) and len(ev) == 3 and ev[1] == "o":
+                    body.append(ev[2])
+            text.append(ansi.sub("", "".join(body)).replace("\r\n", "\n"))
+        with open(os.path.join(out, f"{tid}.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(text))
+        players = "".join(
+            f'<h2>{n[:-5]}</h2><div class="p" data-i="{i}"></div>\n' for i, (n, _r) in enumerate(casts))
+        data = json.dumps([r for _n, r in casts]).replace("</", "<\\/")
+        page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Task {tid}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="{PLAYER}.css">
+<style>body{{font-family:system-ui,sans-serif;margin:16px;background:#111;color:#ddd}}h1,h2{{font-weight:600}}
+h2{{font-size:15px;color:#aaa}}.p{{margin-bottom:28px}}</style></head><body>
+<h1>Task {tid}</h1><p>The agent's work as it happened, one player per message (the same text is in {tid}.txt).</p>
+{players}<script src="{PLAYER}.min.js"></script><script>
+const casts = {data};
+document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: casts[+el.dataset.i]}}, el,
+  {{fit: "width", idleTimeLimit: 2, speed: 2, theme: "monokai"}}));
+</script></body></html>
+"""
+        with open(os.path.join(out, f"{tid}.html"), "w", encoding="utf-8") as f:
+            f.write(page)
 
     def video(self, d, begin, end, store=None, home=None, name="screen.mp4"):
         """screen.mp4 from the continuous recording's segments; "pending" while the segment covering the end

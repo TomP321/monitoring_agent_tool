@@ -287,6 +287,10 @@ class TaskContainersTest(unittest.TestCase):
             iso = datetime.fromtimestamp(t + 10, timezone.utc).isoformat()
             f.write(json.dumps({"type": "assistant", "timestamp": iso, "sessionId": "s",
                                 "message": {"id": "m1", "model": model, "usage": {"input_tokens": 3, "output_tokens": 2}}}) + "\n")
+        os.makedirs(os.path.join(home, "Videos/pcctl/terminal"))
+        with open(os.path.join(home, "Videos/pcctl/terminal", f"{tid}-turn1.cast"), "w") as f:
+            f.write(json.dumps({"version": 2, "width": 120, "height": 40}) + "\n"
+                    + json.dumps([0.5, "o", f"\x1b[1mworking on {tid}\x1b[0m\r\n"]) + "\n")
         os.makedirs(os.path.join(self.workers, ".launcher"), exist_ok=True)
         st = {"task": tid, "starts": [t], "container": f"sandbox-task-{tid[2:]}"}
         if removed:
@@ -329,6 +333,10 @@ class TaskContainersTest(unittest.TestCase):
         self.assertIn("claude-opus-5-5", usage)
         self.assertNotIn("gpt-6.2-sol", usage)                 # the task running beside it in another container
         self.assertNotIn("own container (gateway", usage)      # no desktop tools: no section for the sandbox
+        term = os.path.join(out, "terminal")                   # the task's terminal recording, three ways
+        self.assertEqual(sorted(os.listdir(term)), [f"{mine}-turn1.cast", f"{mine}.html", f"{mine}.txt"])
+        self.assertEqual(open(os.path.join(term, f"{mine}.txt")).read(), f"working on {mine}\n")
+        self.assertIn("AsciinemaPlayer.create", open(os.path.join(term, f"{mine}.html")).read())
 
 
     def test_a_session_with_its_own_container_takes_its_records_from_there(self):
