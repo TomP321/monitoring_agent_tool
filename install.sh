@@ -11,6 +11,11 @@ REPO=https://github.com/TomP321/monitoring_agent_tool
 DIR="${PCCTL_DIR:-$HOME/.local/share/pcctl}"
 SRC="${BASH_SOURCE[0]:-}"
 
+if [ "$(uname -s)" != Linux ]; then
+    echo "install.sh: pcctl runs only on Linux with a GNOME desktop on Wayland, not on $(uname -s)." >&2
+    echo "On this machine use the sandbox: $REPO/tree/main/sandbox" >&2
+    exit 1
+fi
 for tool in git python3; do
     command -v "$tool" >/dev/null || { echo "install.sh: $tool is missing: install it and run this again" >&2; exit 1; }
 done

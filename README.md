@@ -3,6 +3,10 @@
 Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, any MCP client) on a GNOME/Wayland
 desktop, with a journal of everything they do. Needs only the Python 3 of the desktop: no pip, no Node, no root.
 
+> [!CAUTION]
+> **Linux with a GNOME desktop on Wayland only.** pcctl does not install on macOS or Windows.
+> There, use the [sandbox](sandbox/README.md): it runs on Apple Silicon Macs and on x86_64, with or without an NVIDIA card.
+
 ## Install on this desktop
 
 ```
