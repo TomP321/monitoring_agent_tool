@@ -4,6 +4,7 @@
     sandboxctl snapshot                 read this machine: the versions to reproduce, and what stays out
     sandboxctl build [-t TAG] [--push]  build the image from sandbox/Dockerfile, then audit it
                  [--flavor desktop|headless|all]   with the GNOME desktop (default), without it, or both
+                 [--platform linux/amd64,linux/arm64]  for PCs and for Apple Silicon Macs under one tag
     sandboxctl audit IMAGE              prove that no account, key or personal trace is inside an image
     sandboxctl init DIR --domain D ...  write a ready-to-run deployment: compose file, nginx reverse proxy
                                         (jonasal/nginx-certbot) with API-key authentication, secrets
@@ -12,7 +13,7 @@
                                         Code and Codex log in: subscription or API key)
     sandboxctl login DIR [claude|codex] choose or change the login of the agents, and log in
     sandboxctl key DIR add|list|revoke  manage the API keys of a deployment (sync: take $SANDBOX_API_KEY)
-    sandboxctl connect DIR              how to reach a deployment from Claude Code, Codex, curl
+    sandboxctl connect DIR              how to reach a deployment from Claude Code, Claude Desktop, Codex, curl
 
 The image is built from a list (the Dockerfile and manifest.json), not copied from the disk: nothing that is on
 this machine gets in unless it is named there, which is how the user's applications and accounts stay out.
@@ -39,6 +40,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 MANIFEST = os.path.join(HERE, "manifest.json")
 PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
+MCP_REMOTE_VERSION = "0.16.6"         # the stdio <-> HTTP bridge Claude Desktop reaches a private sandbox with
 DEFAULT_TAG = "agent-sandbox"
 
 DEFAULT_MANIFEST = {
@@ -276,6 +278,9 @@ def cmd_build(args):
     build_args["CUDA_PACKAGES"] = doc.get("cuda_packages") or (
         f"cuda-toolkit-{cuda.replace('.', '-')} libcudnn9-cuda-{cuda.split('.')[0]} libcudnn9-dev-cuda-{cuda.split('.')[0]}")
     kinds = ["plain", "cuda"] if args.only == "both" else [args.only]
+    platforms = [p.strip() for p in (args.platform or "").split(",") if p.strip()]
+    if "cuda" in kinds and any(not p.endswith("/amd64") for p in platforms):
+        die("the CUDA images are for x86-64 hosts with an NVIDIA card: for other platforms add --only plain")
     flavors = {"desktop": [True], "headless": [False], "all": [True, False]}[args.flavor]
     variants = [(k, desk) for desk in flavors for k in kinds]
     tags = {v: variant_tag(args.tag, *v) for v in variants}
@@ -285,6 +290,8 @@ def cmd_build(args):
                      "--build-arg", f"VARIANT={variant[0]}", "--build-arg", f"DESKTOP={1 if variant[1] else 0}"]
         for k, v in build_args.items():
             cmd += ["--build-arg", f"{k}={v}"]
+        if platforms:                            # several at once: one multi-platform image under the tag
+            cmd += ["--platform", ",".join(platforms)]
         if args.no_cache:
             cmd.append("--no-cache")
         cmd.append(REPO)
@@ -293,9 +300,10 @@ def cmd_build(args):
             die(f"the build of {tags[variant]} failed")
     if not args.no_audit:
         for variant in variants:
-            out("")
-            if audit(tags[variant]) != 0:
-                die("the image did not pass the audit: nothing pushed, do not publish it")
+            for platform in platforms or [None]:
+                out("")
+                if audit(tags[variant], platform=platform) != 0:
+                    die("the image did not pass the audit: nothing pushed, do not publish it")
     if args.push:
         for variant in variants:
             if subprocess.run(eng + ["push", tags[variant]]).returncode != 0:
@@ -371,7 +379,7 @@ echo "== end"
 """
 
 
-def audit(image, deny=(), quiet=False):
+def audit(image, deny=(), quiet=False, platform=None):
     eng = docker()
     doc = load_manifest()
     words = sorted(set(doc.get("never_include") or []) | set(deny))
@@ -388,7 +396,8 @@ def audit(image, deny=(), quiet=False):
         else:
             out(f"  [ ok ] {title}")
 
-    out(f"Audit of {image}")
+    out(f"Audit of {image}" + (f" ({platform})" if platform else ""))
+    plat = ["--platform", platform] if platform else []
     r = run(eng + ["image", "inspect", image])
     if r.returncode != 0:
         die(f"no such image: {image}")
@@ -399,7 +408,7 @@ def audit(image, deny=(), quiet=False):
     hist = run(eng + ["history", "--no-trunc", "--format", "{{.CreatedBy}}", image]).stdout
     check("no identity of the builder in the image history",
           [f"{w}: found in a build command" for w in ident if w.lower() in hist.lower()])
-    r = run(eng + ["run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "/bin/sh",
+    r = run(eng + ["run", "--rm", *plat, "--network", "none", "--user", "root", "--entrypoint", "/bin/sh",
                    "-e", "CRED_NAMES=" + "\n".join(CREDENTIAL_FILES), "-e", "DENY_WORDS=" + "\n".join(words),
                    "-e", "IDENTITY=" + "\n".join(ident), image, "-c", AUDIT_SCRIPT], timeout=900)
     if "== end" not in r.stdout:
@@ -424,7 +433,7 @@ def audit(image, deny=(), quiet=False):
 
 
 def cmd_audit(args):
-    return audit(args.image, deny=args.deny or ())
+    return audit(args.image, deny=args.deny or (), platform=args.platform)
 
 
 # ------------------------------------------------------------------------------------------------- deployment
@@ -1209,6 +1218,17 @@ def cmd_connect(args):
     out(f"  for `codex exec` (nobody there to approve each call) add to ~/.codex/config.toml, under [mcp_servers.{label}]:\n"
         '    default_tools_approval_mode = "approve"\n')
     out("Any MCP client: Streamable HTTP at " + base + "/mcp, header `Authorization: Bearer <key>` or `X-API-Key: <key>`.\n")
+    # Claude Desktop (macOS, Windows): its "custom connectors" are reached from Anthropic's cloud, which cannot see
+    # a sandbox on localhost or on a private network; a local server in its configuration file can, through
+    # mcp-remote (Node.js), which speaks stdio to the app and HTTP to the sandbox.
+    server = {"command": shutil.which("npx") or "npx",
+              "args": ["-y", f"mcp-remote@{MCP_REMOTE_VERSION}", f"{base}/mcp", "--header", "Authorization:${SANDBOX_AUTH}"],
+              "env": {"SANDBOX_AUTH": f"Bearer {keys[name] if args.show else '<key>'}"}}
+    if env.get("USE_LOCAL_CA") == "1":
+        server["env"]["NODE_EXTRA_CA_CERTS"] = os.path.join(d, "local-ca.pem")
+    out("Claude Desktop (needs Node.js): Settings > Developer > Edit Config, then in claude_desktop_config.json")
+    out("  (macOS: ~/Library/Application Support/Claude/) add under \"mcpServers\", and restart the app:")
+    out("  " + json.dumps({label: server}, indent=2).replace("\n", "\n  ") + "\n")
     out("Files (screen recordings, models, renders):")
     out(f'  curl -H "Authorization: Bearer {key}" {base}/files/home/Videos/pcctl/            # list')
     out(f'  curl -H "Authorization: Bearer {key}" -O {base}/files/home/work/model.stl          # download')
@@ -1264,11 +1284,16 @@ def main(argv):
                    help="with the GNOME desktop (default), headless (no desktop, no screen: TAG-headless, "
                         "TAG-cuda-headless; agents work in the shell, tasks are recorded as terminal sessions), "
                         "or all (both)")
+    s.add_argument("--platform", metavar="LIST", help="build for these platforms, e.g. linux/amd64,linux/arm64 (Apple "
+                   "Silicon Macs, ARM servers): one image per tag that each machine pulls in its own architecture; "
+                   "foreign ones are emulated (QEMU binfmt: docker run --privileged --rm tonistiigi/binfmt --install "
+                   "arm64) and need Docker's containerd image store. Default: this machine's")
     s.add_argument("--no-3d", action="store_true", help="leave Blender, FreeCAD and OpenSCAD out (smaller image)")
     s.add_argument("--no-cache", action="store_true")
     s.add_argument("--no-audit", action="store_true")
     s = sub.add_parser("audit", help="check that no account, key or personal trace is inside an image")
     s.add_argument("image")
+    s.add_argument("--platform", help="the platform to check in a multi-platform image, e.g. linux/arm64")
     s.add_argument("--deny", action="append", metavar="WORD", help="one more name that must not appear (repeatable)")
     s = sub.add_parser("init", help="write a deployment directory: compose, nginx reverse proxy, secrets")
     s.add_argument("dir")

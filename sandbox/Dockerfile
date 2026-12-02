@@ -14,6 +14,8 @@
 # with the desktop (DESKTOP=1) or without it (DESKTOP=0, "headless": no GNOME, no screen, no video; agents work
 # in the shell and every task is recorded as a terminal session instead). All run with or without a graphics
 # card; the CUDA ones are for hosts that have an NVIDIA card and work that compiles or links against CUDA.
+# The plain ones are built for x86-64 and ARM64 (linux/arm64: Docker on Apple Silicon Macs, ARM servers); every
+# download below picks the machine's architecture (`uname -m`, which an emulated build reports as its target).
 ARG UBUNTU_VERSION=26.04
 ARG VARIANT=plain
 FROM ubuntu:${UBUNTU_VERSION} AS os
@@ -69,7 +71,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
 
 ARG BLENDER_VERSION=5.3.0
 ARG BLENDER_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
-RUN if [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ]; then set -eux; \
+# Blender publishes Linux builds for x86-64 only: on ARM64 (Apple Silicon Macs, ARM servers) Ubuntu's package.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    if [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ] && [ "$(uname -m)" != x86_64 ]; then \
+        apt-get update && apt-get install -y --no-install-recommends blender; blender --version | head -1; \
+    elif [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ]; then set -eux; \
         series="${BLENDER_VERSION%.*}"; f="blender-${BLENDER_VERSION}-linux-x64.tar.xz"; \
         curl -fsSL -o "/tmp/$f" "https://download.blender.org/release/Blender${series}/$f"; \
         if [ -n "$BLENDER_SHA256" ]; then echo "$BLENDER_SHA256  /tmp/$f" | sha256sum -c -; fi; \
@@ -81,10 +87,13 @@ RUN if [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ]; then set -eux; \
 
 ARG FREECAD_VERSION=1.1.4
 RUN if [ "$WITH_3D" = "1" ] && [ -n "$FREECAD_VERSION" ]; then set -eux; \
-        f="FreeCAD_${FREECAD_VERSION}-Linux-x86_64-py311.AppImage"; \
+        f="FreeCAD_${FREECAD_VERSION}-Linux-$(uname -m)-py311.AppImage"; \
         base="https://github.com/FreeCAD/FreeCAD/releases/download/${FREECAD_VERSION}"; \
         cd /tmp && curl -fsSL -O "$base/$f" && curl -fsSL -O "$base/$f-SHA256.txt"; \
         sha256sum -c "$f-SHA256.txt"; \
+        # An AppImage marks itself with "AI\2" in the ELF header's padding, which hides it from QEMU's binfmt
+        # entry in an emulated build: blank the mark (the runtime does not need it to extract itself).
+        if [ "$(uname -m)" != x86_64 ]; then printf '\0\0\0' | dd of="$f" bs=1 seek=8 count=3 conv=notrunc 2>/dev/null; fi; \
         chmod +x "$f" && "./$f" --appimage-extract >/dev/null && mv squashfs-root /opt/freecad && rm -f "$f" "$f-SHA256.txt"; \
         chmod -R a+rX /opt/freecad; \
         printf '#!/bin/sh\nexec /opt/freecad/AppRun "$@"\n' > /usr/local/bin/freecad; \
@@ -129,7 +138,7 @@ RUN set -eux; export HOME=/tmp/claude-install; mkdir -p "$HOME"; \
 ARG CODEX_VERSION=0.172.0
 # The whole package, not the lone binary: Codex runs its tools through codex-code-mode-host and codex-exec-server,
 # which it looks for next to itself (without them it answers but cannot run a single command).
-RUN set -eux; cd /tmp; f="codex-package-x86_64-unknown-linux-musl.tar.gz"; \
+RUN set -eux; cd /tmp; f="codex-package-$(uname -m)-unknown-linux-musl.tar.gz"; \
     curl -fsSL -O "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/$f"; \
     mkdir -p /opt/codex; tar -xzf "$f" -C /opt/codex --no-same-owner; rm -f "$f"; \
     test -x /opt/codex/bin/codex-code-mode-host -a -x /opt/codex/bin/codex-exec-server; \
@@ -138,7 +147,7 @@ RUN set -eux; cd /tmp; f="codex-package-x86_64-unknown-linux-musl.tar.gz"; \
 
 # --- conda (Miniforge, conda-forge): environments are made when a job needs one, and live in the home volume ----
 ARG MINIFORGE_VERSION=26.9.4-2
-RUN set -eux; cd /tmp; f="Miniforge3-${MINIFORGE_VERSION}-Linux-x86_64.sh"; \
+RUN set -eux; cd /tmp; f="Miniforge3-${MINIFORGE_VERSION}-Linux-$(uname -m).sh"; \
     base="https://github.com/conda-forge/miniforge/releases/download/${MINIFORGE_VERSION}"; \
     curl -fsSL -O "$base/$f"; curl -fsSL -O "$base/$f.sha256"; \
     echo "$(cut -d' ' -f1 "$f.sha256")  $f" | sha256sum -c -; \
@@ -177,7 +186,8 @@ ARG CUDA_REPO=""
 ARG UBUNTU_VERSION
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
     set -eux; rel="${CUDA_REPO:-ubuntu$(echo "$UBUNTU_VERSION" | tr -d .)}"; cd /tmp; \
-    curl -fsSL -O "https://developer.download.nvidia.com/compute/cuda/repos/$rel/x86_64/cuda-keyring_1.1-1_all.deb"; \
+    arch=$(uname -m | sed 's/aarch64/sbsa/'); \
+    curl -fsSL -O "https://developer.download.nvidia.com/compute/cuda/repos/$rel/$arch/cuda-keyring_1.1-1_all.deb"; \
     dpkg -i cuda-keyring_1.1-1_all.deb; rm cuda-keyring_1.1-1_all.deb; \
     for i in 1 2 3 4 5 6; do apt-get update -o APT::Update::Error-Mode=any && break; \
         echo "NVIDIA's index is being synced, again in 60 s" >&2; sleep 60; done; \

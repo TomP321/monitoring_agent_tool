@@ -19,6 +19,8 @@ with or without a graphics card:
 
 There are also **headless images** (`:cpu-headless`, `:cuda-headless`) without the desktop: same agents, tools,
 gateway and monitor, no GNOME, no screen and no video. See [Without a desktop](#without-a-desktop-the-headless-images).
+`:cpu` and `:cpu-headless` run on **Apple Silicon Macs** too (they are built for x86-64 and ARM64): see
+[On a Mac](#on-a-mac-with-apple-silicon).
 
 The idea: inside, an agent is free to do whatever the work takes (it is root in its container if it wants);
 what it does is always written down and filmed, and the record is kept where it cannot change it. Without
@@ -176,7 +178,14 @@ lives in the `home` volume of that container.
 sandbox/sandboxctl snapshot                       # optional: pin the versions this machine runs
 sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --push      # makes :cpu and :cuda
 sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --flavor headless --push   # :cpu-headless and :cuda-headless
+sandbox/sandboxctl build -t tomp32/agent-sandbox:cpu --only plain --flavor all \
+                         --platform linux/amd64,linux/arm64 --push              # :cpu, :cpu-headless for PCs and Macs
 ```
+
+`--platform` builds one image per tag for several architectures; each machine pulls its own. On an x86-64
+machine ARM64 is emulated: register QEMU once (`docker run --privileged --rm tonistiigi/binfmt --install
+arm64`, until the next reboot) and use Docker's containerd image store (the default since Docker 29). The
+emulated build takes about 20 minutes per image on a 24-thread machine. The CUDA images stay x86-64 only.
 
 `build` makes **two images** from the same Dockerfile and audits both (a tag ending in `:cpu` gets its pair
 `:cuda`; any other tag `T` gets `T-cuda`). The public images on Docker Hub are `tomp32/agent-sandbox:cpu` and
@@ -479,6 +488,55 @@ it has no desktop (`SANDBOX_DESKTOP=0` in its environment) and every part adapts
   `"headless": true` instead of reporting a screen recording.
 
 The desktop images write the same terminal recordings too, beside the screen video.
+
+## On a Mac with Apple Silicon
+
+`:cpu` and `:cpu-headless` are also built for `linux/arm64`, so Docker Desktop on an M1 – M5 Mac runs them
+natively (no Rosetta, no emulation). They are the same images, with these differences:
+
+- Blender is Ubuntu's package (5.0) instead of the 5.3 build from blender.org, which exists for x86-64 only;
+- Docker on macOS does not give containers the Mac's GPU: the desktop and 3D are drawn by the CPU (see
+  [Without a graphics card](#without-a-graphics-card)), and the screen recordings use software encoders;
+- the CUDA images do not exist for the Mac.
+
+On the Mac:
+
+1. Install **Docker Desktop** for Apple silicon and start it. In *Settings > Resources* give it memory:
+   every MCP session and every task runs in a container of its own of up to `SANDBOX_WORKER_MEMORY` (8 GB by
+   default). With 8 GB for Docker set `SANDBOX_WORKER_MEMORY=3g` and `SANDBOX_MAX_WORKERS=2` in `.env`.
+2. Copy `sandbox/sandboxctl` onto the Mac (it needs only the `python3` of the Xcode command line tools,
+   `xcode-select --install`, or Homebrew's), then:
+   ```
+   python3 sandboxctl init ~/sandbox-mac --local --image tomp32/agent-sandbox:cpu   # or :cpu-headless
+   ```
+   It asks how Claude Code and Codex log in and starts the sandbox (the first pull is about 3 GB). If port
+   443 is refused, add `--https-port 8443`.
+3. `python3 sandboxctl connect ~/sandbox-mac --show` prints the commands below with the key filled in and
+   saves the local CA as `local-ca.pem`.
+4. **Claude Code**: `claude mcp add --transport http sandbox-local https://localhost/mcp --header
+   "Authorization: Bearer <key>"`, started as `NODE_EXTRA_CA_CERTS=~/sandbox-mac/local-ca.pem claude`.
+5. **Claude Desktop** (the app): its *custom connectors* are reached from Anthropic's cloud, which cannot see
+   `localhost`; a sandbox on the Mac (or on a private network) goes into its configuration file instead,
+   through `mcp-remote`, a bridge that needs Node.js (`brew install node`). *Settings > Developer > Edit
+   Config* opens `~/Library/Application Support/Claude/claude_desktop_config.json`; put the block `connect`
+   prints under `"mcpServers"`, with the full path of `npx` (`which npx`: the app does not see Homebrew's
+   PATH), and restart the app. The same block works for a sandbox on a public domain (without
+   `NODE_EXTRA_CA_CERTS`): custom connectors log in with OAuth, not with the sandbox's API key.
+
+```json
+{
+  "mcpServers": {
+    "sandbox-local": {
+      "command": "/opt/homebrew/bin/npx",
+      "args": ["-y", "mcp-remote@0.16.6", "https://localhost/mcp", "--header", "Authorization:${SANDBOX_AUTH}"],
+      "env": {
+        "SANDBOX_AUTH": "Bearer <key>",
+        "NODE_EXTRA_CA_CERTS": "/Users/<you>/sandbox-mac/local-ca.pem"
+      }
+    }
+  }
+}
+```
 
 ## Inside the image
 
