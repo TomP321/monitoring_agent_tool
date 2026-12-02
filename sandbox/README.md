@@ -33,6 +33,48 @@ python3 sandboxctl test ~/sandbox --agent claude --model claude-sonnet-5-5    # 
 python3 sandboxctl test ~/sandbox --agent codex --model gpt-6.2-sol
 ```
 
+## Integration
+
+`python3 sandboxctl connect ~/sandbox --show` prints these with your address and key. `KEY` is the sandbox's key.
+
+**Claude Code**
+
+```
+claude mcp add --transport http sandbox https://localhost/mcp --header "Authorization: Bearer KEY"
+NODE_EXTRA_CA_CERTS=~/sandbox/local-ca.pem claude          # the variable only for a --local sandbox
+```
+
+**Claude Desktop**: Settings > Developer > Edit Config, then restart the app (needs Node.js; `command` is the output of `which npx`):
+
+```json
+{"mcpServers": {"sandbox": {
+  "command": "/opt/homebrew/bin/npx",
+  "args": ["-y", "mcp-remote@0.16.6", "https://localhost/mcp", "--header", "Authorization:${SANDBOX_AUTH}"],
+  "env": {"SANDBOX_AUTH": "Bearer KEY", "NODE_EXTRA_CA_CERTS": "/Users/YOU/sandbox/local-ca.pem"}}}}
+```
+
+**Anthropic API and OpenAI API**: they call the sandbox from their cloud, so it must be on a public domain
+(`deploy.sh --domain ...`), not `--local`.
+
+```python
+import anthropic
+r = anthropic.Anthropic().beta.messages.create(
+    model="claude-opus-5-5", max_tokens=16000,
+    betas=["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"], fallbacks="default",
+    mcp_servers=[{"type": "url", "name": "sandbox", "url": "https://sandbox.example.org/mcp", "authorization_token": KEY}],
+    tools=[{"type": "mcp_toolset", "mcp_server_name": "sandbox"}],
+    messages=[{"role": "user", "content": "Run `uname -a` in the sandbox."}])
+
+from openai import OpenAI
+r = OpenAI().responses.create(
+    model="gpt-6.2-sol",
+    tools=[{"type": "mcp", "server_label": "sandbox", "server_url": "https://sandbox.example.org/mcp",
+            "headers": {"Authorization": f"Bearer {KEY}"}, "require_approval": "never"}],
+    input="Run `uname -a` in the sandbox.")
+```
+
+Codex, the tools and `task`: [docs/clients](docs/clients/README.md).
+
 ## How it works
 
 | | |
@@ -43,7 +85,6 @@ python3 sandboxctl test ~/sandbox --agent codex --model gpt-6.2-sol
 | One folder per session | [docs/monitoring](docs/monitoring/README.md#one-folder-per-session) |
 | One container per session and per task | [docs/clients](docs/clients/README.md#one-container-per-session-and-per-task), [`sandbox-launcher`](image/bin/sandbox-launcher) |
 | MCP tools, jobs with `task`, files, Claude Desktop | [docs/clients](docs/clients/README.md) |
-| As an MCP tool from the Anthropic or OpenAI API | [docs/clients](docs/clients/README.md#from-the-anthropic-or-openai-api) |
 | Domains, accounts, models, API keys | [docs/deploy](docs/deploy/README.md), [`sandboxctl`](sandboxctl) |
 | The ten test jobs | [docs/tests](docs/tests/README.md) |
 | What gets into the image, building it | [docs/build](docs/build/README.md#what-gets-into-the-image-and-what-cannot) |
