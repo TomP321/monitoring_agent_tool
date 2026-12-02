@@ -2,11 +2,16 @@
 
 Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, any MCP client) on a GNOME/Wayland
 desktop, with a journal of everything they do. Needs only the Python 3 of the desktop: no pip, no Node, no root.
-The same as a Docker machine for agents: [sandbox/](sandbox/README.md).
+
+## Install on this desktop
 
 ```
-git clone https://github.com/TomP321/monitoring_agent_tool ~/.local/share/pcctl
-~/.local/share/pcctl/bin/pcctl ensure     # install or repair: command, daemon, Claude Code and Codex registration
+curl -fsSL https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/install.sh | bash
+```
+
+[`install.sh`](install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
+
+```
 pcctl doctor                              # health of every layer
 pcctl selftest                            # 18 live checks (takes the mouse for about 10 s)
 
@@ -22,6 +27,16 @@ pcctl log -f                              # what agents are doing, live; pcctl l
 ```
 
 Agents get the same features as the MCP server `pc`. `pcctl --help` lists everything.
+
+## The sandbox
+
+The same as a Docker machine for agents, with its own commands ([sandbox/](sandbox/README.md)):
+
+```
+curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/sandboxctl
+python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
+bash sandbox/deploy.sh root@VPS --domain sandbox.example.org --email you@example.org      # a VPS
+```
 
 ## How it works
 
