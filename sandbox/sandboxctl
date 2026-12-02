@@ -13,7 +13,9 @@
                                         Code and Codex log in: subscription or API key)
     sandboxctl login DIR [claude|codex] choose or change the login of the agents, and log in
     sandboxctl key DIR add|list|revoke  manage the API keys of a deployment (sync: take $SANDBOX_API_KEY)
+    sandboxctl start DIR | stop DIR | status DIR      switch a deployment on and off (its data is kept), see it
     sandboxctl connect DIR              how to reach a deployment from Claude Code, Claude Desktop, Codex, curl
+    sandboxctl test DIR [--agent claude|codex] [--model M]   check that it works: ten jobs for the agent inside
 
 The image is built from a list (the Dockerfile and manifest.json), not copied from the disk: nothing that is on
 this machine gets in unless it is named there, which is how the user's applications and accounts stay out.
@@ -41,7 +43,8 @@ REPO = os.path.dirname(HERE)
 MANIFEST = os.path.join(HERE, "manifest.json")
 PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
 MCP_REMOTE_VERSION = "0.16.6"         # the stdio <-> HTTP bridge Claude Desktop reaches a private sandbox with
-DEFAULT_TAG = "agent-sandbox"
+DEFAULT_TAG = "agent-sandbox"                # what `build` makes when no tag is given
+PUBLIC_IMAGE = "tomp32/agent-sandbox:cpu"    # what `init` runs when no image is given: the published one
 
 DEFAULT_MANIFEST = {
     "ubuntu": "26.04",
@@ -1018,6 +1021,20 @@ def pick_port(preferred, fallback, taken=()):
     die(f"no free port found near {fallback}")
 
 
+def worker_limits():
+    """On a small machine (a VPS, Docker Desktop with a few GB) the containers of tasks and sessions get half
+    of Docker's memory each, and as many run at once as fit, plus one. From 24 GB up: the defaults (8g, 6)."""
+    try:
+        gb = int(run(docker() + ["info", "--format", "{{.MemTotal}}"]).stdout.strip()) / 2 ** 30
+    except ValueError:
+        return {}
+    if gb >= 24:
+        return {}
+    mem = max(2, min(8, int(gb // 2)))
+    n = str(max(1, min(6, int(gb // mem) + 1)))
+    return {"SANDBOX_WORKER_MEMORY": f"{mem}g", "SANDBOX_MAX_WORKERS": n, "SANDBOX_MAX_SESSIONS": n}
+
+
 def cmd_init(args):
     d = os.path.abspath(args.dir)
     if os.path.exists(os.path.join(d, "compose.yaml")) and not args.force:
@@ -1069,6 +1086,7 @@ def cmd_init(args):
         "SANDBOX_RESOLUTION": args.resolution, "TZ": args.tz, "CERTBOT_EMAIL": args.email or "nobody@example.org",
         "STAGING": "1" if args.staging else "0", "USE_LOCAL_CA": "1" if args.local_ca else "0",
         "BIND_ADDRESS": args.bind, "HTTP_PORT": str(args.http_port), "HTTPS_PORT": str(args.https_port), "COMPOSE_FILE": ":".join(files),
+        **worker_limits(),
     }
     _write(os.path.join(d, ".env"), "# Written by sandboxctl init: settings of this deployment (no secrets here).\n"
            + "".join(f"{k}={v}\n" for k, v in env.items()))
@@ -1091,7 +1109,7 @@ def cmd_init(args):
         created = keys["admin"] = new_key()
     write_keys(d, keys)
     launcher_token(d)
-    _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\n")
+    _write(os.path.join(d, ".gitignore"), "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\ntest-results/\n")
     for sub in ("records", "sessions"):          # written by the monitor container, which runs as uid 1000
         path = os.path.join(d, sub)
         os.makedirs(path, exist_ok=True)
@@ -1267,6 +1285,519 @@ def cmd_connect(args):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------- start / stop
+def base_url(env):
+    port = env.get("HTTPS_PORT", "443")
+    return f"https://{env.get('SANDBOX_DOMAIN', 'localhost')}" + ("" if port == "443" else f":{port}")
+
+
+def local_ca(d, env):
+    """The CA of a test deployment (--local), saved as local-ca.pem; None when the certificate is a public one
+    or the proxy has not made it yet."""
+    if env.get("USE_LOCAL_CA") != "1":
+        return None
+    ca = os.path.join(d, "local-ca.pem")
+    r = run(docker() + ["compose", "exec", "-T", "proxy", "cat", "/etc/local_ca/caCert.pem"], cwd=d)
+    if r.returncode == 0 and "BEGIN CERTIFICATE" in r.stdout:
+        _write(ca, r.stdout)
+    return ca if os.path.exists(ca) else None
+
+
+def worker_containers(env):
+    """The containers of tasks and MCP sessions: started by the launcher, so `docker compose` does not see them."""
+    name = env.get("SANDBOX_NAME", "sandbox")
+    return run(docker() + ["ps", "-aq", "--filter", f"label=sandbox.worker.project={name}"]).stdout.split()
+
+
+def cmd_start(args):
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    if not start(d):
+        return 1
+    out(f"Reach it at {base_url(env)}/mcp   (key: sandboxctl key {shlex.quote(args.dir)} list --show;   "
+        f"check it: sandboxctl test {shlex.quote(args.dir)})")
+    return 0
+
+
+def cmd_stop(args):
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    workers = worker_containers(env)
+    if workers:
+        out(f"Stopping {len(workers)} container(s) of tasks and sessions...")
+        run(docker() + ["rm", "-f", *workers])
+    if compose(d, "down", interactive_io=True) != 0:
+        die("docker compose down failed; see above")
+    nets = run(docker() + ["network", "ls", "-q", "--filter",       # the launcher's: it makes them again
+                           f"label=sandbox.worker.project={env.get('SANDBOX_NAME', 'sandbox')}"]).stdout.split()
+    if nets:
+        run(docker() + ["network", "rm", *nets])
+    out(f"Stopped. Files, logins, keys and records are kept; start it again with: sandboxctl start {shlex.quote(args.dir)}")
+    return 0
+
+
+def cmd_status(args):
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    out(f"Sandbox {env.get('SANDBOX_NAME', 'sandbox')} in {d}\n  image {env.get('SANDBOX_IMAGE', '?')}\n  address {base_url(env)}/mcp")
+    r = compose(d, "ps", "-a", "--format", "{{.Service}}\t{{.State}}\t{{.Health}}")
+    rows = [l.split("\t") for l in r.stdout.strip().splitlines() if l.strip()]
+    if not rows:
+        out(f"  not running: start it with `sandboxctl start {shlex.quote(args.dir)}`")
+        return 1
+    for row in rows:
+        service, state, health = (row + ["", ""])[:3]
+        out(f"  {service:<9} {state}" + (f" ({health})" if health else ""))
+    out(f"  {len(worker_containers(env))} container(s) of tasks and sessions")
+    if any(row[0] == "sandbox" and row[1] == "running" for row in rows):
+        show_status(d)
+    return 0 if all(row[1] == "running" for row in rows) else 1
+
+
+# ------------------------------------------------------------------------------------------------- test
+# `sandboxctl test`: is the sandbox working? First what needs no agent (proxy, key, MCP, shell, screen, monitor),
+# then ten ordinary jobs given to the agent inside, each in an MCP session of its own, as a remote client would:
+# a message in, an answer and files out. A job passes when the agent answered and the files asked for are there.
+def _sales_csv():
+    """A year of a small shop's daily sales, with a few things wrong in it for job 8 to find."""
+    import datetime
+    import math
+    import random
+    rnd = random.Random(2026)
+    cats = {"coffee": (4.50, 40), "pastries": (3.20, 22), "sandwiches": (6.00, 18), "drinks": (2.50, 25)}
+    rows, day = [], datetime.date(2026, 1, 1)
+    while day.year == 2026:
+        if day not in (datetime.date(2026, 3, 14), datetime.date(2026, 8, 15), datetime.date(2026, 8, 16)):
+            k = (1 + 0.2 * math.sin((day.timetuple().tm_yday - 60) / 365 * 2 * math.pi)) * (1.35 if day.weekday() >= 5 else 1)
+            k *= 1 + 0.15 * (day.timetuple().tm_yday / 365)                  # the shop grows during the year
+            for cat, (price, base) in cats.items():
+                rows.append([day.isoformat(), cat, str(max(1, round(base * k * rnd.uniform(0.75, 1.25)))), f"{price:.2f}"])
+        day += datetime.timedelta(days=1)
+    rows[200][2] = "-" + rows[200][2]                    # a negative quantity
+    rows[415][3] = "450.00"                              # a price a hundred times too high
+    rows[700][2] = ""                                    # a missing quantity
+    rows[903][0] = "2026-02-30"                          # a day that does not exist
+    rows.insert(1100, list(rows[1099]))                  # the same row twice
+    rows[1250][2] = "9999"                               # an impossible quantity
+    return "date,category,quantity,unit_price\n" + "".join(",".join(r) + "\n" for r in rows)
+
+
+def _numbers(text):
+    """The answer with decimal commas and typographic minus signs made plain, to look for figures in it."""
+    return text.replace(",", ".").replace("−", "-").replace(" ", "").replace(" ", "")
+
+
+TESTS = [
+    {"name": "cubic-equation",
+     "text": "Solve the cubic equation x³ − 3x + 1 = 0. Find all its roots in exact form (explain why Cardano's "
+             "formula goes through complex numbers here and how the trigonometric form comes out of it) and "
+             "numerically with at least 10 digits, and verify them by substituting them into the equation.\n"
+             "Put in out/: solution.md with the full working and the verification, and plot.png with the graph of "
+             "the function and the roots marked.\n"
+             "Reply with the three roots as decimal numbers and a two-line summary.",
+     "files": ["solution.md", "plot.png"],
+     "check": lambda a: None if all(x in _numbers(a) for x in ("1.5320888", "0.3472963", "1.8793852"))
+     else "the answer does not give the three roots (1.5320888862, 0.3472963553, -1.8793852416)"},
+    {"name": "market-report-word",
+     "text": "Write a Word document, out/market_analysis.docx, with a market analysis of four products: mid-range "
+             "smartphones, wireless earbuds, smartwatches, urban e-bikes.\n"
+             "For each product: market size and growth, trends, main competitors, price range, strengths and "
+             "weaknesses, opportunities. Add an executive summary at the top, at least one table comparing the "
+             "four products and at least two charts. Cite the sources with the date of the data; when you cannot "
+             "verify a figure, say that it is an estimate.\n"
+             "Before you finish check the document: convert it to PDF (out/market_analysis.pdf) and look at its pages.\n"
+             "Reply with a five-line summary of the conclusions.",
+     "files": ["market_analysis.docx", "market_analysis.pdf"]},
+    {"name": "building-from-coordinates",
+     "text": "Starting from the geographic coordinates 45.48480, 9.20100 (WGS84, Milan), find the building that "
+             "stands at that point using open data (OpenStreetMap: footprint, height or number of floors, parts "
+             "with different heights if any) and rebuild it as a 3D model in metres.\n"
+             "Put in out/: building.glb and building.stl, render.png (a perspective view of the building) and "
+             "notes.md with the building you identified, the source of the data, the dimensions you derived and "
+             "the simplifications you made.\n"
+             "Reply with which building it is, its main dimensions and what out/ contains.",
+     "files": ["building.glb", "building.stl", "render.png", "notes.md"]},
+    {"name": "mortgage-spreadsheet",
+     "text": "Create an Excel workbook, out/mortgage.xlsx, for a loan of 200,000 over 25 years at a fixed annual "
+             "rate of 3.4% with monthly payments: a sheet \"Parameters\" with amount, duration and rate that can "
+             "be changed, a sheet \"Schedule\" with the full monthly plan (payment, interest part, principal "
+             "part, remaining debt) computed with formulas that depend on the parameters, a summary (payment, "
+             "total interest, total paid) and a chart of interest part and principal part over time.",
+     "desktop": "Open it in LibreOffice Calc on the desktop, check that the numbers are right (the payment must be "
+                "the one of the annuity formula) and close it.",
+     "headless": "Check it with LibreOffice without a window (soffice --headless: recalculate and convert it to "
+                 "CSV or PDF): the payment must be the one of the annuity formula.",
+     "end": "Reply with the monthly payment, the total interest and the total paid.",
+     "files": ["mortgage.xlsx"],
+     "check": lambda a: None if re.search(r"990\.\d", _numbers(a)) else "the answer does not give the payment (990.55 a month)"},
+    {"name": "slides-presentation",
+     "text": "Prepare a PowerPoint presentation, out/renewables_italy.pptx, of 7 slides on renewable energy in "
+             "Italy: title, the situation today (shares of solar, wind, hydro, geothermal and bioenergy in "
+             "electricity production, with the source and the year of the data), a chart, the 2030 targets, "
+             "obstacles, opportunities, conclusions. Clean and readable, little text per slide.",
+     "desktop": "Open it in LibreOffice Impress on the desktop, go through the slides to check them and close it; "
+                "also export out/renewables_italy.pdf.",
+     "headless": "Export out/renewables_italy.pdf with LibreOffice without a window (soffice --headless) and look "
+                 "at the pages to check the slides.",
+     "end": "Reply with a three-line summary.",
+     "files": ["renewables_italy.pptx", "renewables_italy.pdf"]},
+    {"name": "cad-bracket",
+     "text": "Design in FreeCAD (from a script, with freecadcmd) an L-shaped aluminium bracket: two legs of "
+             "80 × 60 mm and 50 × 60 mm, 5 mm thick, an inner fillet of 5 mm, two through holes of 6.5 mm in each "
+             "leg (15 mm from the edges) and a triangular stiffening rib in the middle, 4 mm thick.\n"
+             "Put in out/: bracket.FCStd, bracket.step, bracket.stl, render.png (an isometric view) and "
+             "datasheet.md with dimensions, volume and mass (density 2.70 g/cm³).",
+     "desktop": "Open the model on the desktop (FreeCAD or f3d), look at it and close it before you finish.",
+     "headless": "Look at render.png before you finish, to check the shape.",
+     "end": "Reply with volume and mass.",
+     "files": ["bracket.FCStd", "bracket.step", "bracket.stl", "render.png", "datasheet.md"]},
+    {"name": "web-page",
+     "text": "Create an interactive web page in a single file, out/converter.html (HTML, CSS and JavaScript, no "
+             "external libraries): a unit converter with three tabs (length, temperature, weight) that converts "
+             "as you type, swaps the units with a button, looks good and works on a phone too.",
+     "desktop": "Open it in Firefox on the desktop, really try it (type a few values and check the results, for "
+                "instance 100 °C = 212 °F) and take a screenshot, out/screenshot.png; then close Firefox.",
+     "headless": "There is no screen here: check the conversions by running the page's own JavaScript (for "
+                 "instance 100 °C = 212 °F) and make out/screenshot.png with `firefox --headless --screenshot`.",
+     "end": "Reply with what you tried and the results.",
+     "files": ["converter.html", "screenshot.png"]},
+    {"name": "data-analysis-csv",
+     "text": "The attached file sales.csv (in in/) holds the 2026 daily sales of a small shop (date, category, "
+             "quantity, unit price).\n"
+             "Analyse it: revenue by month and by category, the 5 best days, the strongest day of the week, the "
+             "trend over the year and anything wrong in the data (bad rows, impossible values, missing days).\n"
+             "Put in out/: report.md with results and charts, at least three PNG charts, and sales_clean.csv with "
+             "the corrected data (say in the report what you corrected or removed).\n"
+             "Reply with the five most important things you found.",
+     "attach": lambda: [{"name": "sales.csv", "content": _sales_csv()}],
+     "files": ["report.md", "sales_clean.csv", ("*.png", 3)]},
+    {"name": "program-with-tests",
+     "text": "Write a Sudoku solver in Python: out/sudoku.py with a function solve(grid) (backtracking with "
+             "constraint propagation), reading the grid from a text file (9 lines, 0 or . for the empty cells), a "
+             "check that the starting grid is valid and that the solution is unique, and a command line.\n"
+             "Add out/test_sudoku.py with pytest tests (easy, hard, impossible, invalid grids, grids with several "
+             "solutions) and out/examples/ with three grids.\n"
+             "Run the tests and time the hardest grid.\n"
+             "Reply with the result of the tests and the timings.",
+     "files": ["sudoku.py", "test_sudoku.py", ("examples/*", 3)]},
+    {"name": "blender-scene",
+     "text": "In Blender (from a script) make a small product scene: a coffee mug with a handle and a saucer, glossy "
+             "white ceramic, on a wooden table, soft three-point lighting, a 35 mm camera slightly from above.\n"
+             "Render out/mug.png at 1280 × 960 with Cycles (on the graphics card if the machine has one, otherwise "
+             "on the CPU; choose a reasonable number of samples, say which and how long it took) and save "
+             "out/mug.blend.",
+     "desktop": "Open the scene in Blender on the desktop, look at it and close Blender before you finish.",
+     "headless": "Look at mug.png before you finish, to check the scene.",
+     "end": "Reply with the render time and what is in the scene.",
+     "files": ["mug.png", "mug.blend"]},
+]
+TASK_ID = re.compile(r"\bt-\d{8}-\d{6}-[0-9a-f]{4}\b")
+FILE_LINE = re.compile(r"^  (\S.*?)  ([\d.]+ (?:bytes|KB|MB|GB))  \S+$")
+
+
+class Remote:
+    """A sandbox as a client elsewhere sees it: HTTPS, an API key, MCP on /mcp."""
+
+    def __init__(self, base, key, cafile=None):
+        import ssl
+        self.base, self.key = base.rstrip("/"), key
+        self.ctx = ssl.create_default_context(cafile=cafile)
+
+    def get(self, path, key=True, timeout=30):
+        """(HTTP status, body); status 0 with the reason when the server is not reached."""
+        req = urllib.request.Request(self.base + path, headers={"Authorization": "Bearer " + self.key} if key else {})
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=timeout) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except OSError as e:
+            return 0, str(getattr(e, "reason", e))
+
+    def session(self):
+        return McpSession(self)
+
+
+class McpSession:
+    def __init__(self, remote):
+        self.remote, self.id, self.n = remote, None, 0
+
+    def post(self, method, params=None, notify=False, timeout=120):
+        msg = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if not notify:
+            self.n += 1
+            msg["id"] = self.n
+        h = {"Authorization": "Bearer " + self.remote.key, "Content-Type": "application/json",
+             "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
+        if self.id:
+            h["Mcp-Session-Id"] = self.id
+        req = urllib.request.Request(self.remote.base + "/mcp", json.dumps(msg).encode(), h)
+        with urllib.request.urlopen(req, context=self.remote.ctx, timeout=timeout) as r:
+            self.id = r.headers.get("Mcp-Session-Id") or self.id
+            body = r.read().decode("utf-8", "replace")
+        if notify or not body.strip():
+            return None
+        if body.lstrip().startswith(("data:", "event:")):                   # an event stream: the last message
+            body = [l[5:] for l in body.splitlines() if l.startswith("data:")][-1]
+        doc = json.loads(body)
+        if "error" in doc:
+            raise RuntimeError(doc["error"].get("message") or str(doc["error"]))
+        return doc.get("result")
+
+    def start(self):
+        info = self.post("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "sandboxctl-test", "version": "1"}})
+        self.post("notifications/initialized", notify=True)
+        return info
+
+    def close(self):
+        """End the session: the sandbox removes its container instead of keeping it until it has been idle."""
+        if not self.id:
+            return
+        req = urllib.request.Request(self.remote.base + "/mcp", method="DELETE", headers={
+            "Authorization": "Bearer " + self.remote.key, "Mcp-Session-Id": self.id})
+        try:
+            urllib.request.urlopen(req, context=self.remote.ctx, timeout=30).close()
+        except OSError:
+            pass
+
+    def tool(self, name, timeout=120, **args):
+        """(text, number of images, True when the tool reported an error)"""
+        r = self.post("tools/call", {"name": name, "arguments": args}, timeout=timeout)
+        text = "".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
+        return text, sum(1 for c in r.get("content", []) if c.get("type") == "image"), bool(r.get("isError"))
+
+
+def test_message(test, desktop):
+    return "\n".join(p for p in (test["text"], test.get("desktop" if desktop else "headless"), test.get("end")) if p)
+
+
+def check_result(test, text):
+    """What a finished task returned -> (answer, [(file, size)], [what is wrong])."""
+    import fnmatch
+    lines = text.splitlines()
+    head = lines[0] if lines else ""
+    cut = next((i for i, l in enumerate(lines) if l.startswith(("Files in out/", "No files in out/"))), len(lines))
+    answer = "\n".join(lines[1:cut]).strip()
+    files = [(m.group(1), m.group(2)) for m in map(FILE_LINE.match, lines[cut:]) if m]
+    problems = []
+    if " · answer" not in head:
+        problems.append("the agent did not answer: " + (head.split(" · ")[-1] if " · " in head else head[:200] or "empty result"))
+    names = [(re.sub(r"^out/", "", f).lower(), size) for f, size in files]
+    for want in test["files"]:
+        pattern, count = want if isinstance(want, tuple) else (want, 1)
+        got = [n for n, size in names if size != "0 bytes" and
+               (fnmatch.fnmatch(n, pattern.lower()) or fnmatch.fnmatch(n.rsplit("/", 1)[-1], pattern.lower()))]
+        if len(got) < count:
+            problems.append(f"out/{pattern}: " + ("missing or empty" if count == 1 else f"{len(got)} of {count} files"))
+    if not problems and test.get("check"):
+        wrong = test["check"](answer)
+        if wrong:
+            problems.append(wrong)
+    return answer, files, problems
+
+
+def run_test(remote, test, agent, model, desktop, timeout_s, wait_s=300):
+    """One job in one MCP session. Returns what happened as a dictionary."""
+    res = {"name": test["name"], "ok": False, "problems": [], "answer": "", "files": [], "session": None,
+           "task": None, "minutes": 0.0, "head": ""}
+    t0, s = time.time(), remote.session()
+    try:
+        s.start()
+        res["session"] = s.id
+        args = {"action": "start", "agent": agent, "message": test_message(test, desktop), "wait_s": wait_s,
+                "files_inline": False}
+        if model:
+            args["model"] = model
+        if test.get("attach"):
+            args["files"] = test["attach"]()
+        while True:
+            text, _, err = s.tool("task", timeout=wait_s + 120, **args)
+            if not (err and "wait until one is done" in text and time.time() - t0 < timeout_s):
+                break
+            time.sleep(20)                       # every container is taken: one frees up when its job is done
+        m = TASK_ID.search(text)
+        res["task"] = m.group(0) if m else None
+        errors = 0
+        while not err and "Still working" in text and res["task"]:
+            if time.time() - t0 > timeout_s:
+                res["problems"].append(f"still working after {timeout_s / 60:.0f} minutes (it goes on in the sandbox: "
+                                       f"task {res['task']})")
+                break
+            try:
+                text, _, err = s.tool("task", timeout=wait_s + 120, action="result", id=res["task"], wait_s=wait_s,
+                                      files_inline=False)
+                errors = 0
+            except (OSError, ValueError) as e:                   # a dropped connection: the task goes on, ask again
+                errors += 1
+                if errors > 5:
+                    raise
+                time.sleep(10)
+        if err:
+            res["problems"].append("the sandbox refused the task: " + text.strip()[:300])
+        elif not res["problems"]:
+            res["head"] = text.splitlines()[0] if text else ""
+            res["answer"], res["files"], res["problems"] = check_result(test, text)
+    except Exception as e:  # noqa: BLE001  (a test never takes the others down)
+        res["problems"].append(f"{type(e).__name__}: {e}")
+    s.close()
+    res["minutes"] = (time.time() - t0) / 60
+    res["ok"] = not res["problems"]
+    return res
+
+
+def preflight(remote):
+    """What must work before any agent is asked anything. Returns (desktop?, failures); prints as it goes."""
+    failures = 0
+
+    def check(good, text, hint=""):
+        nonlocal failures
+        failures += 0 if good else 1
+        out(("  ok    " if good else "  FAIL  ") + text + ("" if good or not hint else f"\n        {hint}"))
+        return good
+
+    for _ in range(20):                          # a proxy just started makes its certificate first
+        code, body = remote.get("/healthz", key=False, timeout=15)
+        if code == 200:
+            break
+        time.sleep(3)
+    if not check(code == 200, f"{remote.base} answers", f"got: {body[:200] or code}. Is it started? `sandboxctl start DIR`"):
+        return None, failures
+    check(remote.get("/monitor/status", key=False)[0] == 401, "without the API key the door is closed (401)")
+    code, body = remote.get("/monitor/status")
+    if not check(code == 200, "the API key opens it", f"HTTP {code}: wrong key? see `sandboxctl key DIR list --show`"):
+        return None, failures
+    try:
+        status = json.loads(body)
+    except ValueError:
+        status = {}
+    desktop, s = None, remote.session()
+    try:
+        info = s.start()
+        tools = [t["name"] for t in s.post("tools/list")["tools"]]
+        desktop = "screenshot" in tools
+        check({"shell", "files", "task"} <= set(tools),
+              f"MCP: server {info['serverInfo'].get('title') or info['serverInfo']['name']} "
+              f"{info['serverInfo'].get('version', '')}, {len(tools)} tools, "
+              + ("with the desktop" if desktop else "headless (no desktop)"))
+        stamp = f"sandboxctl-test-{int(time.time())}"
+        text, _, err = s.tool("shell", command=f"echo {stamp}; uname -m; whoami")
+        check(not err and stamp in text, "shell: " + " | ".join(text.strip().splitlines()[-2:])[:80])
+        if desktop:
+            _, images, err = s.tool("screenshot")
+            check(images > 0 and not err, "screenshot of the desktop")
+        rec = status.get("recording") or {}
+        if desktop and rec:
+            check(bool(rec.get("alive")), "the monitor is recording the screen")
+        time.sleep(3)
+        code, body = remote.get("/monitor/log?since=10m")
+        check(code == 200 and stamp in body, "the monitor has the shell command in its journal",
+              "the record kept outside the sandbox is not being written")
+    except Exception as e:  # noqa: BLE001
+        check(False, f"MCP: {type(e).__name__}: {e}")
+    s.close()
+    return desktop, failures
+
+
+def cmd_test(args):
+    if args.list:
+        out("The ten jobs of `sandboxctl test` (pick some with --only 1,4,9):")
+        for i, t in enumerate(TESTS, 1):
+            files = ", ".join(f"{n}× {p}" if n > 1 else p for p, n in ((w if isinstance(w, tuple) else (w, 1)) for w in t["files"]))
+            out(f"  {i:>2}  {t['name']:<26} out/: {files}")
+        return 0
+    if args.url:
+        d, env = None, {}
+        base, cafile = args.url.rstrip("/"), args.cacert
+        base = base[:-4] if base.endswith("/mcp") else base
+        key = os.environ.get("SANDBOX_API_KEY") or die("put the sandbox's API key in the environment: export SANDBOX_API_KEY=...")
+        where = os.path.abspath("sandbox-test-results")
+    elif args.dir:
+        d = os.path.abspath(args.dir)
+        env = _env(d)
+        keys = read_keys(d)
+        key = os.environ.get("SANDBOX_API_KEY") if os.environ.get("SANDBOX_API_KEY") in keys.values() else None
+        key = key or keys.get("admin") or next(iter(keys.values()), None) or die(
+            f"no API key in {d}: make one with `sandboxctl key {shlex.quote(args.dir)} add laptop`")
+        base, cafile = base_url(env), args.cacert or local_ca(d, env)
+        where = os.path.join(d, "test-results")
+    else:
+        die("which sandbox? `sandboxctl test DIR`, or `sandboxctl test --url https://...` with SANDBOX_API_KEY set")
+    remote = Remote(base, key, cafile)
+
+    out(f"Sandbox {base}\n\nWithout an agent:")
+    desktop, failures = preflight(remote)
+    if desktop is None:
+        out("\nThe sandbox is not reachable: nothing else was tried.")
+        return 1
+    if args.quick:
+        out(f"\n{'All good' if not failures else f'{failures} check(s) failed'} (--quick: the ten jobs were not run).")
+        return 1 if failures else 0
+
+    logins = {a: env.get(AGENTS[a]["env"], "") for a in AGENTS}
+    agent = args.agent or next((a for a in AGENTS if logins[a] not in ("", "none")), None) or ("claude" if not d else None)
+    if not agent:
+        die(f"no agent is logged in: `sandboxctl login {shlex.quote(args.dir)}` (or run the checks alone with --quick)")
+    if d and logins.get(agent) in ("", "none"):
+        out(f"Note: {AGENTS[agent]['title']} has no login in {d}/.env; trying anyway.")
+    try:
+        chosen = sorted({int(x) for x in (args.only or "").replace(" ", "").split(",") if x}) or list(range(1, len(TESTS) + 1))
+        if not all(1 <= i <= len(TESTS) for i in chosen):
+            raise ValueError
+    except ValueError:
+        die(f"--only takes numbers from 1 to {len(TESTS)}, e.g. --only 1,4,9 (see --list)")
+    jobs = max(1, args.jobs)
+    out(f"\n{len(chosen)} job(s) for {AGENTS[agent]['title']}, model {args.model or 'the sandbox default'}, "
+        f"{'one at a time' if jobs == 1 else f'{jobs} at a time'}; each in an MCP session and a container of its own.\n"
+        "They use the agent's account (on a subscription they count against its limits). Ctrl-C stops waiting,\n"
+        "not the jobs already started.\n")
+
+    import concurrent.futures
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    folder = os.path.join(where, f"{stamp}-{agent}" + (f"-{re.sub(r'[^A-Za-z0-9._-]+', '_', args.model)}" if args.model else ""))
+    results, t0 = {}, time.time()
+
+    def one(i):
+        test = TESTS[i - 1]
+        out(f"  [{i:>2}] {test['name']}: started")
+        res = run_test(remote, test, agent, args.model, desktop, args.timeout * 60)
+        cost = re.search(r"~\$[\d.]+", res["head"])
+        out(f"  [{i:>2}] {test['name']}: " + ("ok  " if res["ok"] else "FAIL") + f"  {res['minutes']:.1f} min, "
+            f"{len(res['files'])} file(s)" + (f", {cost.group(0)} at API prices" if cost else "")
+            + "".join(f"\n         - {p}" for p in res["problems"]))
+        _write(os.path.join(folder, f"{i:02d}-{test['name']}.md"),
+               f"# {i}. {test['name']}: {'ok' if res['ok'] else 'FAILED'}\n\n"
+               f"- agent {agent}, model {args.model or 'default'}, {res['minutes']:.1f} minutes\n"
+               f"- MCP session `{res['session']}`, task `{res['task']}`\n"
+               + "".join(f"- problem: {p}\n" for p in res["problems"])
+               + "\n## Asked\n\n" + test_message(test, desktop) + "\n\n## Answer\n\n" + (res["answer"] or "(none)")
+               + "\n\n## Files in out/\n\n" + ("".join(f"- {f} ({size})\n" for f, size in res["files"]) or "(none)\n"))
+        return i, res
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            for i, res in pool.map(one, chosen):
+                results[i] = res
+    except KeyboardInterrupt:
+        out("\nInterrupted: the jobs already started go on in the sandbox (the `task` tool, action=list, shows them).")
+        os._exit(130)
+    passed = sum(1 for r in results.values() if r["ok"])
+    total = (time.time() - t0) / 60
+    lines = [f"# sandboxctl test, {time.strftime('%Y-%m-%d %H:%M')}", "",
+             f"Sandbox {base} ({'desktop' if desktop else 'headless'}), agent {agent}, model {args.model or 'default'}: "
+             f"{passed} of {len(results)} passed in {total:.0f} minutes.", "",
+             "| # | Job | Result | Minutes | Files | Session |", "|---|---|---|---|---|---|"]
+    lines += [f"| {i} | {r['name']} | {'ok' if r['ok'] else 'FAILED: ' + '; '.join(r['problems'])} | {r['minutes']:.1f} | "
+              f"{len(r['files'])} | `{r['session']}` |" for i, r in sorted(results.items())]
+    _write(os.path.join(folder, "summary.md"), "\n".join(lines) + "\n")
+    out(f"\n{passed} of {len(results)} job(s) passed in {total:.0f} minutes" + (f"; {failures} check(s) without an agent failed" if failures else "") + ".")
+    out(f"Answers and file lists: {folder}/")
+    if d:
+        out(f"The files the agents made, with screenshots, video and logs: {os.path.join(d, 'sessions')}/<session>/\n"
+            "(the session of each job is in summary.md; the monitor completes a folder about two minutes after the job).")
+    return 0 if passed == len(results) and not failures else 1
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="sandboxctl", description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1301,7 +1832,9 @@ def main(argv):
     s.add_argument("--local", action="store_true", help="a test on this machine: https://localhost with a local CA, "
                    "reachable from this machine only, on free ports; no domain, email or open ports needed")
     s.add_argument("--email", help="contact address for Let's Encrypt")
-    s.add_argument("--image", default=DEFAULT_TAG, help="the sandbox image to run (as pushed to your registry)")
+    s.add_argument("--image", default=PUBLIC_IMAGE, help=f"the sandbox image to run (default {PUBLIC_IMAGE}; also "
+                   ":cpu-headless without the desktop, :cuda and :cuda-headless for hosts with an NVIDIA card, or "
+                   "one you built)")
     s.add_argument("--name", help="name of this sandbox (default: sandbox)")
     s.add_argument("--gpu", action="store_true", help="give the sandbox the host's NVIDIA card (needs the NVIDIA "
                    "Container Toolkit); without it the sandbox never uses the card")
@@ -1338,12 +1871,40 @@ def main(argv):
     s.add_argument("dir")
     s.add_argument("--key", help="name of the API key to use (default: admin)")
     s.add_argument("--show", action="store_true", help="print the key itself instead of $SANDBOX_API_KEY")
+    for name, text in (("start", "start a deployment (docker compose up -d) and wait until it is ready"),
+                       ("stop", "stop a deployment and the containers of its tasks; files, logins and records are kept"),
+                       ("status", "what is running, at which address, with which accounts")):
+        s = sub.add_parser(name, help=text)
+        s.add_argument("dir")
+    s = sub.add_parser("test", help="check that a sandbox works: proxy, key, MCP, monitor, then ten jobs for its agent",
+                       description="Checks a running sandbox from outside, as a client would. First what needs no "
+                       "agent (address, API key, MCP tools, a shell command, the screen, the monitor's record); then "
+                       "ten ordinary jobs given to the agent inside, each in an MCP session of its own: an equation, "
+                       "a Word report, a 3D building from coordinates, a spreadsheet, slides, a CAD part, a web page, "
+                       "a data analysis, a program with tests, a Blender scene. A job passes when the agent "
+                       "answered and the files asked for are in out/.")
+    s.add_argument("dir", nargs="?", help="the deployment directory (its address and key are read from it)")
+    s.add_argument("--url", help="instead of DIR: the address of a sandbox elsewhere, e.g. https://sandbox.example.org "
+                                 "(its API key in $SANDBOX_API_KEY)")
+    s.add_argument("--cacert", help="--url of a test deployment: its local-ca.pem")
+    s.add_argument("--agent", choices=sorted(AGENTS), help="which agent does the jobs (default: the one that is "
+                                                           "logged in; Claude Code when both are)")
+    s.add_argument("--model", help="its model, e.g. claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5 for "
+                                   "--agent claude; gpt-6.2-sol, gpt-6.1-terra for --agent codex (default: the "
+                                   "sandbox's own choice)")
+    s.add_argument("--only", metavar="N,N", help="only these jobs, e.g. 1,4,9 (see --list)")
+    s.add_argument("-j", "--jobs", type=int, default=1, help="how many jobs at a time (default 1; each one is a "
+                                                             "container of up to SANDBOX_WORKER_MEMORY)")
+    s.add_argument("--timeout", type=int, default=45, metavar="MIN", help="minutes to wait for one job (default 45)")
+    s.add_argument("--quick", action="store_true", help="only the checks that need no agent (a few seconds, no tokens)")
+    s.add_argument("--list", action="store_true", help="list the ten jobs and stop")
     args = p.parse_args(argv)
     if not args.cmd:
         p.print_help()
         return 0
     return {"snapshot": cmd_snapshot, "build": cmd_build, "audit": cmd_audit, "init": cmd_init, "login": cmd_login, "key": cmd_key,
-            "connect": cmd_connect}[args.cmd](args)
+            "connect": cmd_connect, "start": cmd_start, "stop": cmd_stop, "status": cmd_status,
+            "test": cmd_test}[args.cmd](args)
 
 
 if __name__ == "__main__":

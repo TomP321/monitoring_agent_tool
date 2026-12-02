@@ -175,10 +175,24 @@ def launcher(method, path, body=None, timeout=240):
 
 def run_turn(d, n):
     """`pcctl task-run DIR N`, inside a task's own container: the turn in the foreground, shown in a window."""
-    meta = load(d)
-    from . import taskview
-    taskview.open_window(d, n, dict(os.environ))
-    return subprocess.run(["bash", "-c", command(meta, n, d)], cwd=d, stdin=subprocess.DEVNULL).returncode
+    try:                                     # nobody reads this process's output: what goes wrong before the
+        fd = os.open(os.path.join(d, f"turn-{n}.start.err"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        os.dup2(fd, 2)                       # agent starts is kept next to the turn, and ends it with a code
+    except OSError:
+        pass
+    try:
+        meta = load(d)
+        from . import taskview
+        taskview.open_window(d, n, dict(os.environ))
+        return subprocess.run(["bash", "-c", command(meta, n, d)], cwd=d, stdin=subprocess.DEVNULL).returncode
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        exit_file = os.path.join(d, f"turn-{n}.exit")
+        if not os.path.exists(exit_file):
+            with open(exit_file, "w", encoding="utf-8") as f:
+                f.write("70\n")
+        return 70
 
 
 def create(agent, message, files, model, env, who=""):

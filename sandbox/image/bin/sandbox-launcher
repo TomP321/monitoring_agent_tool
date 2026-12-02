@@ -10,7 +10,8 @@ and to run the agent's turn in it. A worker is made from the sandbox's own image
     its own task folder volume `<project>_tasks`, sub-folder <task id>, on /home/agent/work/tasks/<task id>
                         (the gateway sees every task folder; a worker only its own)
     its own network     `<project>_workers`: the internet, but not the gateway, the monitor or this service
-    limits              SANDBOX_WORKER_CPUS, SANDBOX_WORKER_MEMORY; at most SANDBOX_MAX_WORKERS at a time
+    limits              SANDBOX_WORKER_CPUS, SANDBOX_WORKER_MEMORY; at most SANDBOX_MAX_WORKERS at a time (at the
+                        limit, the one idle the longest is removed to make room; a working one never is)
     graphics card       SANDBOX_WORKER_GPU: "" (none, the default), "nvidia" (every card, through the NVIDIA
                         Container Toolkit's Docker runtime) or a CDI device such as "nvidia.com/gpu=all"
 
@@ -82,6 +83,7 @@ ID_RE = re.compile(r"^t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
 SID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 MAX_SESSIONS = int(os.environ.get("SANDBOX_MAX_SESSIONS") or 6)
 SESSION_IDLE_S = int(os.environ.get("SANDBOX_SESSION_IDLE_S") or 1800)
+SESSION_EVICT_S = 120          # a session this quiet gives way when another needs the last place (see make_room)
 MAIN_SERVICE = os.environ.get("SANDBOX_MAIN_SERVICE") or "sandbox"     # the compose service of the gateway
 SESSIONS_LOG = os.path.join(MAIN_HOME, ".local", "state", "pcctl", "sessions")   # the gateway's session records
 # passed on to the workers as they are (the accounts and the agents' settings; see sandbox-accounts)
@@ -386,12 +388,40 @@ def ready(tid):
         return False
 
 
+def make_room(tid):
+    """At the limit, the container that has been idle the longest gives its place to the new one instead of
+    keeping it until SANDBOX_WORKER_IDLE_S: a task whose agent has answered (a reply starts a new container on
+    the same home), a session without calls for SESSION_EVICT_S. Nothing that is working is touched."""
+    session = is_session(tid)
+    live = [t for t, c in workers().items() if t and c.get("State") in ("running", "created", "restarting")
+            and is_session(t) == session]
+    if tid in live or len(live) < (MAX_SESSIONS if session else MAX_WORKERS):
+        return
+    idle = []
+    for t in live:
+        if RUNNING.get(t, "running") != "running":
+            continue
+        if session:
+            since = session_idle(t)
+            if since is not None and since >= SESSION_EVICT_S:
+                idle.append((since, t))
+        else:
+            turn = task_status(t).get("turn") or {}
+            ended = None if turn.get("running") else turn_end(t, turn.get("n"))
+            if ended:
+                idle.append((time.time() - ended, t))
+    if idle:
+        stop(max(idle)[1], "idle, and another one needs its place")
+
+
 def ensure_worker(tid):
     """The task's worker, running and with its desktop up. Raises RuntimeError with a reason a person reads.
     The caller marks it "running" once the turn is recorded (until then the reaper leaves it alone)."""
     deadline = time.monotonic() + 120
     while RUNNING.get(tid) == "stopping" and time.monotonic() < deadline:
         time.sleep(1)                            # being removed right now: start it again afterwards
+    if inspect(tid) is None:
+        make_room(tid)
     with lock:
         info = inspect(tid)
         if info is None:

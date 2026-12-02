@@ -94,8 +94,16 @@ class FakeDocker(BaseHTTPRequestHandler):
         self.reply(404, {"message": path})
 
 
-FakeDocker.do_DELETE = lambda self: (self.state["networks"].append((unquote(urlsplit(self.path).path)[len("/v1.45"):], "DELETE")),
-                                     self.reply(204))
+def _delete(self):
+    path = unquote(urlsplit(self.path).path)[len("/v1.45"):]
+    if path.startswith("/containers/"):
+        self.state["containers"].pop(path.split("/")[2], None)
+    else:
+        self.state["networks"].append((path, "DELETE"))
+    self.reply(204)
+
+
+FakeDocker.do_DELETE = _delete
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -196,6 +204,19 @@ class LauncherTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as e:
                     self.m.run_turn(tid, 1)
                 self.assertIn("SANDBOX_MAX_WORKERS=2", str(e.exception))
+
+    def test_at_the_limit_a_task_that_has_answered_makes_room(self):
+        a, b, c = "t-20261201-000001-aaaa", "t-20261201-000002-bbbb", "t-20261201-000003-cccc"
+        for tid in (a, b):
+            self.task(tid)
+            self.m.run_turn(tid, 1)
+            self.m.RUNNING[tid] = "running"
+        open(os.path.join(self.tasks, a, "turn-1.exit"), "w").write("0")       # a's agent has answered
+        self.task(c)
+        self.m.run_turn(c, 1)
+        self.assertIsNone(self.m.inspect(a))
+        self.assertIsNotNone(self.m.inspect(b))                                # still working: left alone
+        self.assertIsNotNone(self.m.inspect(c))
 
     def test_bad_requests_are_refused(self):
         with self.assertRaises(ValueError):
