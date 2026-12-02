@@ -34,8 +34,9 @@ The same as a Docker machine for agents, with its own commands ([sandbox/](sandb
 
 ```
 curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/sandboxctl
+curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/deploy.sh
 python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
-bash sandbox/deploy.sh root@VPS --domain sandbox.example.org --email you@example.org      # a VPS
+bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org      # a VPS without a graphics card
 ```
 
 ## How it works
