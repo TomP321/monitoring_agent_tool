@@ -43,6 +43,7 @@ python3 sandboxctl test ~/sandbox --agent codex --model gpt-6.2-sol
 | One folder per session | [docs/monitoring](docs/monitoring/README.md#one-folder-per-session) |
 | One container per session and per task | [docs/clients](docs/clients/README.md#one-container-per-session-and-per-task), [`sandbox-launcher`](image/bin/sandbox-launcher) |
 | MCP tools, jobs with `task`, files, Claude Desktop | [docs/clients](docs/clients/README.md) |
+| As an MCP tool from the Anthropic or OpenAI API | [docs/clients](docs/clients/README.md#from-the-anthropic-or-openai-api) |
 | Domains, accounts, models, API keys | [docs/deploy](docs/deploy/README.md), [`sandboxctl`](sandboxctl) |
 | The ten test jobs | [docs/tests](docs/tests/README.md) |
 | What gets into the image, building it | [docs/build](docs/build/README.md#what-gets-into-the-image-and-what-cannot) |
