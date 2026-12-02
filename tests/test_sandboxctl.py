@@ -54,6 +54,17 @@ class TestJobs(unittest.TestCase):
         _, _, problems = ctl.check_result(ctl.TESTS[3], result("Rata 990,55 €, interessi 97.164 €.", [("mortgage.xlsx", "30.0 KB")]))
         self.assertEqual(problems, [])
 
+    def test_the_versions_of_an_image(self):
+        pick = ctl.pick_image
+        self.assertEqual(pick("tomp32/agent-sandbox:cpu"), "tomp32/agent-sandbox:cpu")
+        self.assertEqual(pick("tomp32/agent-sandbox:cpu", cuda=True), "tomp32/agent-sandbox:cuda")
+        self.assertEqual(pick("tomp32/agent-sandbox:cpu", headless=True), "tomp32/agent-sandbox:cpu-headless")
+        self.assertEqual(pick("tomp32/agent-sandbox:cpu", True, True), "tomp32/agent-sandbox:cuda-headless")
+        self.assertEqual(pick("tomp32/agent-sandbox:cuda", headless=True), "tomp32/agent-sandbox:cuda-headless")
+        self.assertEqual(pick("tomp32/agent-sandbox:cpu-headless", cuda=True), "tomp32/agent-sandbox:cuda-headless")
+        self.assertEqual(pick("registry.example.org:5000/box:1", cuda=True), "registry.example.org:5000/box:1-cuda")
+        self.assertEqual(pick("agent-sandbox", headless=True), "agent-sandbox:headless")
+
     def test_sales_file_is_always_the_same(self):
         a, b = ctl._sales_csv(), ctl._sales_csv()
         self.assertEqual(a, b)

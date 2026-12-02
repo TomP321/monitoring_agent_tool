@@ -585,6 +585,28 @@ services:
       SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-nvidia}   # the tasks' and sessions' containers get the card too
 """
 
+# The same on a host where Docker hands out the card as a CDI device (`docker info` lists nvidia.com/gpu=all:
+# NVIDIA Container Toolkit with a CDI specification, no NVIDIA runtime configured in Docker).
+COMPOSE_GPU_CDI = """\
+# Added to compose.yaml when the host has an NVIDIA card that Docker hands out as a CDI device (COMPOSE_FILE
+# in .env lists both files). The card is used for computing: Cycles (OptiX/CUDA), CUDA programs, video encoding.
+services:
+  sandbox:
+    devices:
+      - nvidia.com/gpu=all
+  launcher:
+    environment:
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-nvidia.com/gpu=all}   # the tasks' and sessions' containers too
+"""
+
+
+def gpu_mode():
+    """How Docker gives containers the NVIDIA card on this host: "cdi", "nvidia" (the NVIDIA runtime), or None."""
+    info = run(docker() + ["info"]).stdout
+    if "nvidia.com/gpu=all" in info:
+        return "cdi"
+    return "nvidia" if re.search(r"^\s*Runtimes:.*\bnvidia\b", info, re.M) else None
+
 NGINX_CONF = r"""# Written by sandboxctl init: reverse proxy of the sandbox, TLS by certbot, access by API key.
 # The image's own configuration answers on port 80 (Let's Encrypt challenges, redirect to HTTPS).
 
@@ -1035,8 +1057,20 @@ def worker_limits():
     return {"SANDBOX_WORKER_MEMORY": f"{mem}g", "SANDBOX_MAX_WORKERS": n, "SANDBOX_MAX_SESSIONS": n}
 
 
+def pick_image(image, cuda=False, headless=False):
+    """The versions of an image: plain (PCs and Apple Silicon Macs) or with CUDA (--cuda), each also without
+    the desktop (--headless). tomp32/agent-sandbox:cpu -> :cuda, :cpu-headless, :cuda-headless."""
+    if not (cuda or headless):
+        return image
+    tag = image.rpartition(":")[2] if ":" in image.rpartition("/")[2] else ""
+    base = re.sub(r"[:-](cpu|cuda)?(-headless)?$", lambda m: ":cpu" if m.group(1) else "", image) or image
+    return variant_tag(base, "cuda" if cuda or "cuda" in tag else "plain", not (headless or tag.endswith("headless")))
+
+
 def cmd_init(args):
     d = os.path.abspath(args.dir)
+    args.image = pick_image(args.image, args.cuda, args.headless)
+    args.gpu = args.gpu or args.cuda
     if os.path.exists(os.path.join(d, "compose.yaml")) and not args.force:
         die(f"{d} already holds a deployment (use --force to rewrite its files; keys and accounts are kept)")
     if not args.local and not args.domain and interactive():
@@ -1091,7 +1125,12 @@ def cmd_init(args):
     _write(os.path.join(d, ".env"), "# Written by sandboxctl init: settings of this deployment (no secrets here).\n"
            + "".join(f"{k}={v}\n" for k, v in env.items()))
     _write(os.path.join(d, "compose.yaml"), COMPOSE % {"proxy_image": PROXY_IMAGE})
-    _write(os.path.join(d, "compose.gpu.yaml"), COMPOSE_GPU)
+    if args.gpu:
+        mode = gpu_mode()
+        if mode is None:
+            out("Note: --gpu, but Docker shows no NVIDIA card (no NVIDIA runtime, no CDI device): install the NVIDIA "
+                "Container Toolkit, then start the sandbox.")
+        _write(os.path.join(d, "compose.gpu.yaml"), COMPOSE_GPU_CDI if mode == "cdi" else COMPOSE_GPU)
     _write(os.path.join(d, "nginx", "user_conf.d", "sandbox.conf"), NGINX_CONF % {"domain": args.domain, "cert": name})
     accounts = os.path.join(d, "secrets", "accounts.env")
     if not os.path.exists(accounts):
@@ -1720,6 +1759,11 @@ def cmd_test(args):
         key = key or keys.get("admin") or next(iter(keys.values()), None) or die(
             f"no API key in {d}: make one with `sandboxctl key {shlex.quote(args.dir)} add laptop`")
         base, cafile = base_url(env), args.cacert or local_ca(d, env)
+        for _ in range(20):                      # a proxy just started has not made its CA yet
+            if cafile or env.get("USE_LOCAL_CA") != "1":
+                break
+            time.sleep(3)
+            cafile = local_ca(d, env)
         where = os.path.join(d, "test-results")
     else:
         die("which sandbox? `sandboxctl test DIR`, or `sandboxctl test --url https://...` with SANDBOX_API_KEY set")
@@ -1835,7 +1879,10 @@ def main(argv):
     s.add_argument("--image", default=PUBLIC_IMAGE, help=f"the sandbox image to run (default {PUBLIC_IMAGE}; also "
                    ":cpu-headless without the desktop, :cuda and :cuda-headless for hosts with an NVIDIA card, or "
                    "one you built)")
-    s.add_argument("--name", help="name of this sandbox (default: sandbox)")
+    s.add_argument("--cuda", action="store_true", help="x86-64 with an NVIDIA card: the image with the CUDA toolkit, and "
+                                                       "the card given to the sandbox (the same as --gpu with :cuda)")
+    s.add_argument("--headless", action="store_true", help="the image without the desktop (:cpu-headless, :cuda-headless)")
+    s.add_argument("--name", help="name of this sandbox (default: the folder's name)")
     s.add_argument("--gpu", action="store_true", help="give the sandbox the host's NVIDIA card (needs the NVIDIA "
                    "Container Toolkit); without it the sandbox never uses the card")
     s.add_argument("--local-ca", action="store_true", help="test setup: certificates from a local CA, no Let's "
