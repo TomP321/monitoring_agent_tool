@@ -396,3 +396,42 @@ class TestZipapp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProxyCertificateRepairTest(unittest.TestCase):
+    LOG = (
+        'proxy-1  | nginx: [emerg] SSL_CTX_use_PrivateKey("/etc/letsencrypt/live/sbx/privkey.pem") failed '
+        "(SSL: error:05800074:x509 certificate routines::key values mismatch)\n"
+    )
+
+    def run_repair(self, local_ca, state="restarting"):
+        from sandboxctl import lifecycle
+
+        calls = []
+
+        def fake_compose(configuration, d, *args, **kwargs):
+            calls.append(args)
+            stdout = state if args[0] == "ps" else self.LOG if args[0] == "logs" else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ".env").write_text(f"USE_LOCAL_CA={1 if local_ca else 0}\n")
+            with patch.object(lifecycle, "compose", fake_compose), patch.object(lifecycle.time, "sleep"):
+                lifecycle.repair_proxy_certificate(Configuration({}), Path(d))
+        return calls
+
+    def test_local_ca_certificate_is_made_again(self):
+        calls = self.run_repair(local_ca=True)
+        self.assertIn(("stop", "proxy"), calls)
+        self.assertIn(
+            ("run", "--rm", "--no-deps", "--entrypoint", "rm", "proxy", "-rf", "/etc/letsencrypt/live/sbx"), calls
+        )
+        self.assertEqual(calls[-1], ("up", "-d", "proxy"))
+
+    def test_lets_encrypt_certificate_is_left_alone(self):
+        calls = self.run_repair(local_ca=False)
+        self.assertFalse([c for c in calls if c[0] in ("stop", "run", "up")])
+
+    def test_running_proxy_is_left_alone(self):
+        calls = self.run_repair(local_ca=True, state="running")
+        self.assertFalse([c for c in calls if c[0] in ("logs", "stop", "run", "up")])

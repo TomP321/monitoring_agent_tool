@@ -30,6 +30,8 @@ user `sandbox` with root's SSH keys, the firewall open to SSH, 80 and 443), then
 | `local-ca.pem` | `--local` only: the CA clients must trust (`connect` saves it) |
 
 Newer images: `sandboxctl upgrade DIR`. Delete everything: `sandboxctl remove DIR`.
+After an abrupt shutdown, `sandboxctl start DIR` also remakes a local-CA certificate the proxy can no longer
+load.
 
 ## Accounts
 

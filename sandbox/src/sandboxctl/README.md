@@ -63,3 +63,6 @@ Deployment settings are rendered from CLI options and defaults; see the [deploy 
 - Private-host Claude Desktop connections use the stdio/HTTP bridge because cloud connectors cannot reach them.
   For a local CA, Codex receives a bundle of the local and system CAs rather than replacing public trust.
 - A closed stdout pipe ends quietly; SIGPIPE retains Python's exception behavior for other connections.
+- `start` repairs a proxy stuck on `key values mismatch` (an abrupt shutdown while it wrote its certificate):
+  with a local CA it removes `/etc/letsencrypt/live/<name>` so the proxy signs a new one with the same CA; with
+  Let's Encrypt the folder holds certbot's links, so it only reports the problem.

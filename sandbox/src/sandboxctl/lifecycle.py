@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import shutil
 import time
@@ -28,10 +29,68 @@ def start(configuration: Configuration, d: Path, timeout: int = 300) -> bool:
         r = compose(configuration, d, "ps", "--format", "{{.Service}} {{.Health}}", "sandbox")
         if "healthy" in r.stdout.split() and "unhealthy" not in r.stdout:
             out("The sandbox is up.")
+            repair_proxy_certificate(configuration, d)
             return True
         time.sleep(3)
     out(f"The sandbox did not report healthy within {timeout} s: see `docker compose logs sandbox`.")
     return False
+
+
+BROKEN_CERTIFICATE = re.compile(r"/etc/letsencrypt/live/([A-Za-z0-9._-]+)/privkey\.pem.*key values mismatch")
+
+
+def broken_certificate(configuration: Configuration, d: Path) -> str | None:
+    """Name the certificate the proxy keeps restarting on, when its key no longer matches it.
+
+    Args:
+        configuration: the program's settings.
+        d: the deployment directory.
+
+    Returns:
+        The certificate's folder name under /etc/letsencrypt/live, or None when the proxy is not stuck on it.
+    """
+    for unused_attempt in range(5):  # the proxy fails a few seconds after the sandbox is healthy
+        state = compose(configuration, d, "ps", "--all", "--format", "{{.State}}", "proxy").stdout.strip()
+        if state == "restarting":
+            found = BROKEN_CERTIFICATE.search(compose(configuration, d, "logs", "--tail", "40", "proxy").stdout)
+            return found.group(1) if found else None
+        time.sleep(2)
+    return None
+
+
+def repair_proxy_certificate(configuration: Configuration, d: Path) -> None:
+    """Make the proxy issue its certificate again when an abrupt shutdown left its key and certificate apart.
+
+    Args:
+        configuration: the program's settings.
+        d: the deployment directory.
+    """
+    name = broken_certificate(configuration, d)
+    if name is None:
+        return
+    env = read_env(deployment_from_dir(str(d)))
+    if env.get("USE_LOCAL_CA") != "1":
+        out(
+            f"The proxy cannot load its certificate {name} (key and certificate do not match): "
+            f"see `sandboxctl logs {shlex.quote(str(d))} proxy`."
+        )
+        return
+    out(f"The proxy's certificate {name} no longer matches its key (an abrupt shutdown?): making it again...")
+    compose(configuration, d, "stop", "proxy")
+    compose(
+        configuration,
+        d,
+        "run",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "rm",
+        "proxy",
+        "-rf",
+        f"/etc/letsencrypt/live/{name}",
+    )
+    compose(configuration, d, "up", "-d", "proxy")
+    out("Done: the same local CA signs it, so clients keep trusting it.")
 
 
 def show_status(configuration: Configuration, d: Path) -> None:

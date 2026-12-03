@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sandboxctl start` remakes the proxy's local-CA certificate when an abrupt shutdown left it unusable.
 - pcctl's core and its sandbox side (configuration, journal, hooks, agents, MCP server, HTTP gateway, tasks,
   session records) are typed packages that follow `CLAUDE.md`; the journal, the socket protocol, the MCP tools,
   the task and session folders, the hooks and every command's output are unchanged, held by golden files.
