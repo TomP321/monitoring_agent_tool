@@ -1,4 +1,5 @@
 """The READMEs: every relative link points to a file that exists, every anchor to a heading of that file."""
+
 import glob
 import os
 import re
@@ -15,8 +16,11 @@ def anchors(path):
 
 class TestLinks(unittest.TestCase):
     def test_links_and_anchors(self):
-        files = [f for pattern in ("*.md", "docs/**/*.md", "sandbox/**/*.md", ".github/**/*.md")
-                 for f in glob.glob(os.path.join(ROOT, pattern), recursive=True)]
+        files = [
+            f
+            for pattern in ("*.md", "docs/**/*.md", "sandbox/**/*.md", ".github/**/*.md")
+            for f in glob.glob(os.path.join(ROOT, pattern), recursive=True)
+        ]
         self.assertGreater(len(files), 8)
         broken = []
         for f in files:

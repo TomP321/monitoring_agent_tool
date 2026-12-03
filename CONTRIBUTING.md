@@ -9,6 +9,8 @@ python3 sandbox/sandboxctl test /tmp/sbx --quick && python3 sandbox/sandboxctl r
 
 - **No dependencies.** pcctl runs on the desktop's own Python 3 with PyGObject; `sandboxctl` is one file of
   standard library that must parse on Python 3.9. Do not add a package.
+- **Style is not discussed**: `make format` (ruff) writes it, `make lint` checks it. New and rewritten code
+  is fully typed and passes `mypy --strict`; `pyproject.toml` lists the files still to be rewritten.
 - **One change, one commit**, with a message that says what it does. Add a line to [CHANGELOG.md](CHANGELOG.md).
 - **Tests** for logic go in `tests/` and must not need a desktop or Docker.
 - **READMEs** stay short: commands, tables, links to the sources. A test checks every link.

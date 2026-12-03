@@ -31,12 +31,40 @@ import uuid
 
 HOME = os.path.expanduser("~")
 ROOT = os.path.join(HOME, "work", "tasks")
-INLINE_FILE = 8 * 1024 * 1024        # a file larger than this comes back as a link, not inside the answer
-INLINE_TOTAL = 24 * 1024 * 1024      # nor once the answer already carries this much
-TEXT_TYPES = ("application/json", "application/xml", "application/x-yaml", "application/javascript",
-              "application/x-sh", "application/sql", "image/svg+xml")
-TEXT_EXT = (".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".py", ".js", ".ts", ".sh",
-            ".scad", ".html", ".css", ".log", ".ini", ".toml", ".svg", ".obj", ".gcode")
+INLINE_FILE = 8 * 1024 * 1024  # a file larger than this comes back as a link, not inside the answer
+INLINE_TOTAL = 24 * 1024 * 1024  # nor once the answer already carries this much
+TEXT_TYPES = (
+    "application/json",
+    "application/xml",
+    "application/x-yaml",
+    "application/javascript",
+    "application/x-sh",
+    "application/sql",
+    "image/svg+xml",
+)
+TEXT_EXT = (
+    ".txt",
+    ".md",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".py",
+    ".js",
+    ".ts",
+    ".sh",
+    ".scad",
+    ".html",
+    ".css",
+    ".log",
+    ".ini",
+    ".toml",
+    ".svg",
+    ".obj",
+    ".gcode",
+)
 ID_RE = re.compile(r"^t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
 LAUNCHER = os.environ.get("PCCTL_TASK_LAUNCHER") or ""
 LAUNCHER_TOKEN_FILE = os.environ.get("PCCTL_TASK_LAUNCHER_TOKEN_FILE") or ""
@@ -120,33 +148,79 @@ def command(meta, n, d):
     else:
         model = ["-m", meta["model"]] if meta.get("model") else []
         if n == 1:
-            argv = ["codex", "exec", "--skip-git-repo-check", "--json", "-o", os.path.join(d, f"turn-{n}.msg"), *model, "-"]
+            argv = [
+                "codex",
+                "exec",
+                "--skip-git-repo-check",
+                "--json",
+                "-o",
+                os.path.join(d, f"turn-{n}.msg"),
+                *model,
+                "-",
+            ]
         else:
-            argv = ["codex", "exec", "resume", "--skip-git-repo-check", "--json", "-o",
-                    os.path.join(d, f"turn-{n}.msg"), *model, meta["session"], "-"]
+            argv = [
+                "codex",
+                "exec",
+                "resume",
+                "--skip-git-repo-check",
+                "--json",
+                "-o",
+                os.path.join(d, f"turn-{n}.msg"),
+                *model,
+                meta["session"],
+                "-",
+            ]
     run = " ".join(shlex.quote(a) for a in argv)
-    return (f"cd {shlex.quote(d)} && {run} < {p('prompt')} > {p('out')} 2> {p('err')}; "
-            f"echo $? > {p('exit')}.tmp && mv {p('exit')}.tmp {p('exit')}")
+    return (
+        f"cd {shlex.quote(d)} && {run} < {p('prompt')} > {p('out')} 2> {p('err')}; "
+        f"echo $? > {p('exit')}.tmp && mv {p('exit')}.tmp {p('exit')}"
+    )
 
 
 def start_turn(d, meta, n, message, inputs, env, who=""):
     listing = "" if not inputs else ":\n  " + "\n  ".join(inputs)
-    prompt = PREAMBLE.format(id=meta["id"], who=f" ({who})" if who else "", dir=d,
-                             inputs=listing if inputs else " (none with this message)") + message
+    prompt = (
+        PREAMBLE.format(
+            id=meta["id"],
+            who=f" ({who})" if who else "",
+            dir=d,
+            inputs=listing if inputs else " (none with this message)",
+        )
+        + message
+    )
     with open(os.path.join(d, f"turn-{n}.prompt"), "w", encoding="utf-8") as f:
         f.write(prompt)
-    if LAUNCHER:                             # a container of its own runs it (pcctl task-run, over there)
+    if LAUNCHER:  # a container of its own runs it (pcctl task-run, over there)
         answer = launcher("POST", "/turn", {"task": meta["id"], "turn": n})
-        meta["turns"].append({"n": n, "message": message[:2000], "files_in": inputs, "started": time.time(),
-                              "worker": answer.get("container"), "exec": answer.get("exec")})
+        meta["turns"].append(
+            {
+                "n": n,
+                "message": message[:2000],
+                "files_in": inputs,
+                "started": time.time(),
+                "worker": answer.get("container"),
+                "exec": answer.get("exec"),
+            }
+        )
         save(d, meta)
         return None
-    proc = subprocess.Popen(["bash", "-c", command(meta, n, d)], cwd=d, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
-    meta["turns"].append({"n": n, "message": message[:2000], "files_in": inputs, "started": time.time(), "pid": proc.pid})
+    proc = subprocess.Popen(
+        ["bash", "-c", command(meta, n, d)],
+        cwd=d,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=env,
+    )
+    meta["turns"].append(
+        {"n": n, "message": message[:2000], "files_in": inputs, "started": time.time(), "pid": proc.pid}
+    )
     save(d, meta)
     from . import taskview
-    taskview.open_window(d, n, env)          # the work in a window of the desktop, for the screen recording
+
+    taskview.open_window(d, n, env)  # the work in a window of the desktop, for the screen recording
     return proc
 
 
@@ -157,9 +231,12 @@ def launcher(method, path, body=None, timeout=240):
             token = f.read().strip()
     except OSError as e:
         raise TaskError(f"the launcher's token cannot be read ({LAUNCHER_TOKEN_FILE}: {e.strerror})") from None
-    req = urllib.request.Request(LAUNCHER.rstrip("/") + path, json.dumps(body).encode() if body is not None else None,
-                                 {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-                                 method=method)
+    req = urllib.request.Request(
+        LAUNCHER.rstrip("/") + path,
+        json.dumps(body).encode() if body is not None else None,
+        {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        method=method,
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"{}")
@@ -175,18 +252,20 @@ def launcher(method, path, body=None, timeout=240):
 
 def run_turn(d, n):
     """`pcctl task-run DIR N`, inside a task's own container: the turn in the foreground, shown in a window."""
-    try:                                     # nobody reads this process's output: what goes wrong before the
+    try:  # nobody reads this process's output: what goes wrong before the
         fd = os.open(os.path.join(d, f"turn-{n}.start.err"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        os.dup2(fd, 2)                       # agent starts is kept next to the turn, and ends it with a code
+        os.dup2(fd, 2)  # agent starts is kept next to the turn, and ends it with a code
     except OSError:
         pass
     try:
         meta = load(d)
         from . import taskview
+
         taskview.open_window(d, n, dict(os.environ))
         return subprocess.run(["bash", "-c", command(meta, n, d)], cwd=d, stdin=subprocess.DEVNULL).returncode
     except Exception:
         import traceback
+
         traceback.print_exc()
         exit_file = os.path.join(d, f"turn-{n}.exit")
         if not os.path.exists(exit_file):
@@ -204,8 +283,14 @@ def create(agent, message, files, model, env, who=""):
     d = os.path.join(ROOT, tid)
     os.makedirs(os.path.join(d, "in"))
     os.makedirs(os.path.join(d, "out"))
-    meta = {"id": tid, "agent": agent, "model": model or None, "created": time.time(),
-            "session": str(uuid.uuid4()) if agent == "claude" else None, "turns": []}
+    meta = {
+        "id": tid,
+        "agent": agent,
+        "model": model or None,
+        "created": time.time(),
+        "session": str(uuid.uuid4()) if agent == "claude" else None,
+        "turns": [],
+    }
     inputs = store_files(d, files)
     proc = start_turn(d, meta, 1, message, inputs, env, who)
     return d, meta, proc
@@ -271,8 +356,10 @@ def turn_result(d, meta, n):
                 info[k] = doc[k]
         if isinstance(doc.get("usage"), dict):
             u = doc["usage"]
-            info["tokens"] = {k: u.get(k) for k in ("input_tokens", "cache_read_input_tokens",
-                                                     "cache_creation_input_tokens", "output_tokens")}
+            info["tokens"] = {
+                k: u.get(k)
+                for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+            }
     else:
         try:
             with open(p("msg"), encoding="utf-8", errors="replace") as f:
@@ -310,8 +397,11 @@ def limit_record(t, agent, windows, source, task=None):
         w = windows.get(name) if isinstance(windows, dict) else None
         if isinstance(w, dict) and w.get("utilization") is not None:
             u = float(w["utilization"])
-            rec[name] = {"used_pct": round(u * 100 if u <= 1.0 else u, 1), "resets_at": w.get("resetsAt"),
-                         "window_min": minutes}
+            rec[name] = {
+                "used_pct": round(u * 100 if u <= 1.0 else u, 1),
+                "resets_at": w.get("resetsAt"),
+                "window_min": minutes,
+            }
     return rec
 
 
@@ -336,13 +426,13 @@ def state(d, meta):
     if not n:
         return {"turn": 0, "running": False}
     done, code, _msg, _info = turn_result(d, meta, n)
-    if not done and meta["turns"][-1].get("exec"):          # in a container of its own: ask the launcher
+    if not done and meta["turns"][-1].get("exec"):  # in a container of its own: ask the launcher
         try:
             turn = launcher("GET", f"/task/{meta['id']}", timeout=20).get("turn") or {}
         except TaskError:
-            return {"turn": n, "running": True}              # cannot tell: it is not declared lost for that
+            return {"turn": n, "running": True}  # cannot tell: it is not declared lost for that
         if turn.get("exec") == meta["turns"][-1]["exec"] and not turn.get("running"):
-            done, code, _msg, _info = turn_result(d, meta, n)    # it may have ended in between
+            done, code, _msg, _info = turn_result(d, meta, n)  # it may have ended in between
             if not done:
                 return {"turn": n, "running": False, "lost": True}
         return {"turn": n, "running": not done, "exit": code}
@@ -355,7 +445,7 @@ def state(d, meta):
                 alive = True
             except OSError:
                 alive = False
-        if not alive:                         # killed, or the machine restarted under it
+        if not alive:  # killed, or the machine restarted under it
             return {"turn": n, "running": False, "lost": True}
     return {"turn": n, "running": not done, "exit": code}
 
@@ -392,13 +482,18 @@ def file_blocks(files, link, inline=True):
                 blocks.append({"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime})
             if is_text(path, mime):
                 try:
-                    blocks.append({"type": "resource", "resource": {"uri": uri, "mimeType": mime,
-                                                                    "text": data.decode("utf-8")}})
+                    blocks.append(
+                        {"type": "resource", "resource": {"uri": uri, "mimeType": mime, "text": data.decode("utf-8")}}
+                    )
                     continue
                 except UnicodeDecodeError:
                     pass
-            blocks.append({"type": "resource", "resource": {"uri": uri, "mimeType": mime,
-                                                            "blob": base64.b64encode(data).decode()}})
+            blocks.append(
+                {
+                    "type": "resource",
+                    "resource": {"uri": uri, "mimeType": mime, "blob": base64.b64encode(data).decode()},
+                }
+            )
         else:
             blocks.append({"type": "resource_link", "uri": uri, "name": rel, "mimeType": mime, "size": size})
     return blocks
@@ -415,10 +510,19 @@ def summary(d, meta):
     st = state(d, meta)
     t = meta["turns"][-1] if meta["turns"] else {}
     age = time.time() - t.get("started", time.time())
-    status = ("working" if st["running"] else "lost (the agent stopped without answering)" if st.get("lost")
-              else "done" if st.get("exit") == 0 else f"ended with exit code {st.get('exit')}")
-    return (f"{meta['id']}  {meta['agent']}{'/' + meta['model'] if meta.get('model') else ''}  "
-            f"message {st['turn']}: {status}, {age:.0f} s ago  — {t.get('message', '')[:80]!r}")
+    status = (
+        "working"
+        if st["running"]
+        else "lost (the agent stopped without answering)"
+        if st.get("lost")
+        else "done"
+        if st.get("exit") == 0
+        else f"ended with exit code {st.get('exit')}"
+    )
+    return (
+        f"{meta['id']}  {meta['agent']}{'/' + meta['model'] if meta.get('model') else ''}  "
+        f"message {st['turn']}: {status}, {age:.0f} s ago  — {t.get('message', '')[:80]!r}"
+    )
 
 
 def listing(limit=30):

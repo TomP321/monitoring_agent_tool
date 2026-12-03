@@ -19,13 +19,23 @@ BLOCKING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitatio
 
 _SECRETS = (
     # well-known token shapes: keep the prefix so the line still says what kind of secret it was
-    (re.compile(r"\b(gh[pousr]_|github_pat_|sk-ant-|sk-proj-|sk-|xox[baprs]-|glpat-|AKIA|hf_|npm_)"
-                r"[A-Za-z0-9_\-]{16,}"), r"\1[redacted]"),
+    (
+        re.compile(
+            r"\b(gh[pousr]_|github_pat_|sk-ant-|sk-proj-|sk-|xox[baprs]-|glpat-|AKIA|hf_|npm_)"
+            r"[A-Za-z0-9_\-]{16,}"
+        ),
+        r"\1[redacted]",
+    ),
     (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}"), "[redacted jwt]"),
     (re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+)[^\s'\"]+"), r"\1[redacted]"),
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9_\-\.=]{16,}"), r"\1[redacted]"),
-    (re.compile(r"(?i)\b([a-z0-9_\-]*(?:password|passwd|secret|token|api[_\-]?key)[a-z0-9_\-]*\s*[=:]\s*)"
-                r"(['\"]?)(?!\$|\[redacted)[^\s'\"&;|]{4,}"), r"\1\2[redacted]"),
+    (
+        re.compile(
+            r"(?i)\b([a-z0-9_\-]*(?:password|passwd|secret|token|api[_\-]?key)[a-z0-9_\-]*\s*[=:]\s*)"
+            r"(['\"]?)(?!\$|\[redacted)[^\s'\"&;|]{4,}"
+        ),
+        r"\1\2[redacted]",
+    ),
     (re.compile(r"(://[^\s/:@'\"]+:)[^\s/@'\"]+@"), r"\1[redacted]@"),
 )
 
@@ -79,8 +89,12 @@ def parse_patch(text, cwd=None):
     for line in str(text or "").splitlines():
         m = re.match(r"\*\*\* (Add|Update|Delete) File: (.+)", line)
         if m:
-            cur = {"path": _abs(m.group(2).strip(), cwd),
-                   "kind": {"Add": "create", "Update": "edit", "Delete": "delete"}[m.group(1)], "add": 0, "del": 0}
+            cur = {
+                "path": _abs(m.group(2).strip(), cwd),
+                "kind": {"Add": "create", "Update": "edit", "Delete": "delete"}[m.group(1)],
+                "add": 0,
+                "del": 0,
+            }
             out.append(cur)
         elif cur is not None and line.startswith("*** Move to: "):
             cur["to"] = _abs(line[13:].strip(), cwd)
@@ -93,7 +107,7 @@ def parse_patch(text, cwd=None):
 
 def _command(tool_input):
     cmd = tool_input.get("command", tool_input.get("cmd"))
-    if isinstance(cmd, (list, tuple)):          # ["bash", "-lc", "the command"]
+    if isinstance(cmd, (list, tuple)):  # ["bash", "-lc", "the command"]
         cmd = cmd[-1] if len(cmd) >= 3 and cmd[1] in ("-lc", "-c") else " ".join(map(str, cmd))
     return None if cmd is None else str(cmd)
 
@@ -128,10 +142,13 @@ def tool_ops(data, text=True):
         return [{"op": "edit", "d": f} for f in files] or [{"op": "tool", "d": {"name": name}}]
     if low in ("edit", "multiedit", "write", "notebookedit"):
         path = _abs(ti.get("file_path") or ti.get("filePath") or ti.get("notebook_path") or ti.get("path"), cwd)
-        _first = lambda *keys: next((ti[k] for k in keys if ti.get(k) is not None), None)      # noqa: E731
-        if "old_string" not in ti and _first("oldString", "old_text", "oldText") is not None:   # other spellings
-            ti = dict(ti, old_string=_first("oldString", "old_text", "oldText"),
-                      new_string=_first("newString", "new_text", "newText") or "")
+        _first = lambda *keys: next((ti[k] for k in keys if ti.get(k) is not None), None)  # noqa: E731
+        if "old_string" not in ti and _first("oldString", "old_text", "oldText") is not None:  # other spellings
+            ti = dict(
+                ti,
+                old_string=_first("oldString", "old_text", "oldText"),
+                new_string=_first("newString", "new_text", "newText") or "",
+            )
         if low == "write":
             created = isinstance(resp, dict) and resp.get("type") == "create"
             d = {"path": path, "kind": "create" if created else "write", "add": _lines(ti.get("content"))}
@@ -158,7 +175,7 @@ def tool_ops(data, text=True):
             d["desc"] = clip(ti["description"], 160)
         return [{"op": "subagent", "d": d}]
     d = {"name": name[:120]}
-    if text:                                     # the most telling argument, when there is a short one
+    if text:  # the most telling argument, when there is a short one
         for key in ("skill", "query", "url", "path", "file_path", "name", "description", "prompt", "command", "code"):
             if isinstance(ti.get(key), str) and ti[key].strip():
                 d["arg"] = clip(redact(" ".join(ti[key].split())), 160)
@@ -181,7 +198,7 @@ def from_hook(event, data, text=True):
                 code = re.match(r"Exit code (\d+)", error)
                 if code and o["op"] == "shell":
                     o["d"]["exit"] = int(code.group(1))
-                    error = error[code.end():].strip() or f"exit code {code.group(1)}"
+                    error = error[code.end() :].strip() or f"exit code {code.group(1)}"
                 if data.get("is_interrupt"):
                     o["d"]["interrupted"] = True
                 o["err"] = clip(redact(error), 300) if text else "failed"
@@ -190,7 +207,7 @@ def from_hook(event, data, text=True):
         prompt = str(data.get("prompt") or "")
         d = {"chars": len(prompt)}
         auto = _AUTOMATIC.match(prompt)
-        if auto:                                 # keep what it is about, not the markup around it
+        if auto:  # keep what it is about, not the markup around it
             d["auto"] = auto.group(1)
             summary = re.search(r"<summary>(.*?)</summary>", prompt, re.S)
             prompt = summary.group(1) if summary else re.sub(r"<[^>]{1,80}>", " ", prompt)

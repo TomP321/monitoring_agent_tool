@@ -15,7 +15,10 @@ from .client import Client, DaemonError, DaemonUnavailable
 
 ROW_LIMIT = 2000
 STATES = {
-    "waiting": "ASPETTA TE", "working": "AL LAVORO", "idle": "FERMO", "unknown": "—",
+    "waiting": "ASPETTA TE",
+    "working": "AL LAVORO",
+    "idle": "FERMO",
+    "unknown": "—",
 }
 STATE_ORDER = {state: index for index, state in enumerate(STATES)}
 KINDS = {"claude": "Claude", "codex": "Codex", "other": "Agente"}
@@ -57,8 +60,7 @@ def agent_state(agent):
 def ordered_agents(agents):
     def order(agent):
         seen = _number(agent.get("seen"))
-        return (agent.get("alive") is False, STATE_ORDER.get(agent.get("state"), STATE_ORDER["unknown"]),
-                -(seen or 0))
+        return (agent.get("alive") is False, STATE_ORDER.get(agent.get("state"), STATE_ORDER["unknown"]), -(seen or 0))
 
     return sorted(agents, key=order)
 
@@ -77,7 +79,7 @@ def agent_title(agent):
     return f"{name} · {agent['pid']}" if agent.get("pid") is not None else name
 
 
-NOTIFY_TURN_S = 60          # a turn shorter than this ends without a notification
+NOTIFY_TURN_S = 60  # a turn shorter than this ends without a notification
 
 
 def transitions(previous, agents, now):
@@ -99,8 +101,13 @@ def transitions(previous, agents, now):
             events.append(("waiting", agent))
         elif before[0] == "waiting":
             events.append(("resumed", agent))
-        if state == "idle" and before[0] == "working" and now is not None and before[1] is not None \
-                and now - before[1] >= NOTIFY_TURN_S:
+        if (
+            state == "idle"
+            and before[0] == "working"
+            and now is not None
+            and before[1] is not None
+            and now - before[1] >= NOTIFY_TURN_S
+        ):
             events.append(("finished", agent))
     for key in set(previous) - seen:
         if previous.pop(key)[0] == "waiting":
@@ -153,20 +160,38 @@ def activity_row(entry):
     error = str(entry.get("err") or "")
     details = entry.get("d")
     details = details if isinstance(details, dict) else {}
-    full_text = next((str(details[k]) for k in ("cmd", "text", "message", "arg", "pattern", "query", "url", "desc")
-                      if details.get(k) is not None), description)
+    full_text = next(
+        (
+            str(details[k])
+            for k in ("cmd", "text", "message", "arg", "pattern", "query", "url", "desc")
+            if details.get(k) is not None
+        ),
+        description,
+    )
     ms = _number(entry.get("ms"))
-    return Activity(stamp.strftime("%H:%M:%S") if stamp else "—", stamp.strftime("%Y-%m-%d") if stamp else "",
-                    who, description, kind, journal.category(entry), focus, error,
-                    " ".join((who, description, focus, error)).casefold(), full_text, str(entry.get("cwd") or ""),
-                    f"{ms:g} ms" if ms is not None else "")
+    return Activity(
+        stamp.strftime("%H:%M:%S") if stamp else "—",
+        stamp.strftime("%Y-%m-%d") if stamp else "",
+        who,
+        description,
+        kind,
+        journal.category(entry),
+        focus,
+        error,
+        " ".join((who, description, focus, error)).casefold(),
+        full_text,
+        str(entry.get("cwd") or ""),
+        f"{ms:g} ms" if ms is not None else "",
+    )
 
 
 def matches(row, chip="all", show_reads=False, agent=None, search=""):
-    return ((not agent or row.who == agent)
-            and (show_reads or row.category != "look")
-            and (chip == "all" or (bool(row.error) if chip == "errors" else row.category == chip))
-            and search.casefold() in row.searchable)
+    return (
+        (not agent or row.who == agent)
+        and (show_reads or row.category != "look")
+        and (chip == "all" or (bool(row.error) if chip == "errors" else row.category == chip))
+        and search.casefold() in row.searchable
+    )
 
 
 class ActivityBuffer:
@@ -191,7 +216,7 @@ class ActivityBuffer:
             self.pending.extend(rows)
             self.pending_count += len(rows)
             return self._trim(len(self.pending)), []
-        rows = rows[-self.limit:]
+        rows = rows[-self.limit :]
         removed = self._trim(len(rows))
         self.rows.extend(rows)
         return removed, rows
@@ -220,8 +245,14 @@ def hardware_meters(snapshot):
     def add(label, value, unit, text=None):
         value = _number(value)
         if value is not None:
-            meters.append(Meter(label, text or f"{value:.0f}{unit}", min(1, max(0, value / 100)),
-                                value > (80 if unit == " °C" else 85)))
+            meters.append(
+                Meter(
+                    label,
+                    text or f"{value:.0f}{unit}",
+                    min(1, max(0, value / 100)),
+                    value > (80 if unit == " °C" else 85),
+                )
+            )
 
     def memory(label, source, prefix=""):
         used = _number(source.get(prefix + "used_mb"))
@@ -252,8 +283,8 @@ def _without_overlap(history, incoming):
         for i in range(len(incoming) - 1, -1, -1):
             if incoming[i] == history[-1]:
                 size = min(i + 1, len(history))
-                if incoming[i + 1 - size:i + 1] == history[-size:]:
-                    return incoming[i + 1:]
+                if incoming[i + 1 - size : i + 1] == history[-size:]:
+                    return incoming[i + 1 :]
     return incoming
 
 
@@ -315,10 +346,13 @@ def _daemon_worker(stop, emit):
                     agents = reply.get("agents") or []
                     now = _number(reply.get("now"))
                 except DaemonError as error:
-                    status = ("dati degli agenti non disponibili" if "unknown method" in str(error).casefold()
-                              else "errore nel caricamento degli agenti")
+                    status = (
+                        "dati degli agenti non disponibili"
+                        if "unknown method" in str(error).casefold()
+                        else "errore nel caricamento degli agenti"
+                    )
                 try:
-                    if turn % 2 == 0:            # the sampler itself measures every two seconds
+                    if turn % 2 == 0:  # the sampler itself measures every two seconds
                         snapshot = (client.call("perf", kind="snapshot", text=False) or {}).get("snapshot") or {}
                 except DaemonError:
                     snapshot = {}
@@ -334,8 +368,9 @@ def _daemon_worker(stop, emit):
 
 
 def video_matches(video, agent=None, search=""):
-    return ((not agent or video.get("who") == agent)
-            and search.casefold() in f"{video.get('who') or ''} {video.get('name') or ''}".casefold())
+    return (
+        not agent or video.get("who") == agent
+    ) and search.casefold() in f"{video.get('who') or ''} {video.get('name') or ''}".casefold()
 
 
 def video_when(video, today=None):
@@ -389,23 +424,49 @@ def _demo_worker(stop, emit_daemon, emit_journal):
     now = time.time()
     root = "~/progetti/atlante"
     agents = [
-        {"key": "claude:16511", "kind": "claude", "pid": 16511, "state": "working", "state_t": now - 180,
-         "seen": now, "cwd": root, "model": "Claude Sonnet", "desktop": True,
-         "current": {"text": "$ npm test -- --watch", "t": now - 42},
-         "prompt": "Correggi i test che falliscono dopo la migrazione del catalogo.",
-         "counts": {"shell": 12, "file": 4, "desktop": 30, "errors": 1}},
-        {"key": "codex:10746", "kind": "codex", "pid": 10746, "state": "waiting", "state_t": now - 70,
-         "seen": now - 70, "cwd": root, "model": "gpt-6.2-sol", "parent": "claude:16511",
-         "waiting": "Serve il tuo permesso per accedere alla cartella dei risultati.",
-         "prompt": "Controlla il report di integrazione per il nuovo catalogo.",
-         "last": {"text": "$ python -m unittest", "err": True}, "counts": {"shell": 4, "errors": 1}},
+        {
+            "key": "claude:16511",
+            "kind": "claude",
+            "pid": 16511,
+            "state": "working",
+            "state_t": now - 180,
+            "seen": now,
+            "cwd": root,
+            "model": "Claude Sonnet",
+            "desktop": True,
+            "current": {"text": "$ npm test -- --watch", "t": now - 42},
+            "prompt": "Correggi i test che falliscono dopo la migrazione del catalogo.",
+            "counts": {"shell": 12, "file": 4, "desktop": 30, "errors": 1},
+        },
+        {
+            "key": "codex:10746",
+            "kind": "codex",
+            "pid": 10746,
+            "state": "waiting",
+            "state_t": now - 70,
+            "seen": now - 70,
+            "cwd": root,
+            "model": "gpt-6.2-sol",
+            "parent": "claude:16511",
+            "waiting": "Serve il tuo permesso per accedere alla cartella dei risultati.",
+            "prompt": "Controlla il report di integrazione per il nuovo catalogo.",
+            "last": {"text": "$ python -m unittest", "err": True},
+            "counts": {"shell": 4, "errors": 1},
+        },
     ]
-    snapshot = {"cpu": {"pct": 26, "temp_c": 53}, "mem": {"used_mb": 4710, "total_mb": 30972},
-                "gpus": [{"index": 0, "util_pct": 92, "temp_c": 74, "vram_used_mb": 2560, "vram_total_mb": 12282}]}
+    snapshot = {
+        "cpu": {"pct": 26, "temp_c": 53},
+        "mem": {"used_mb": 4710, "total_mb": 30972},
+        "gpus": [{"index": 0, "util_pct": 92, "temp_c": 74, "vram_used_mb": 2560, "vram_total_mb": 12282}],
+    }
     samples = [
         (0, "prompt", {"text": agents[0]["prompt"]}, {}),
-        (1, "shell", {"cmd": "python -m unittest\npython -m pytest tests/integration -q", "exit": 1},
-         {"ms": 1850, "err": "exit 1 · test_catalog_import fallito"}),
+        (
+            1,
+            "shell",
+            {"cmd": "python -m unittest\npython -m pytest tests/integration -q", "exit": 1},
+            {"ms": 1850, "err": "exit 1 · test_catalog_import fallito"},
+        ),
         (0, "edit", {"path": root + "/src/catalog.js", "add": 12, "del": 3}, {"ms": 21}),
         (0, "click", {"x": 150, "y": 320}, {"focus": {"app": "Firefox", "title": "Catalogo di prova"}}),
         (1, "read", {"path": root + "/README.md"}, {}),
@@ -418,8 +479,15 @@ def _demo_worker(stop, emit_daemon, emit_journal):
     def entry(sample, stamp):
         index, op, details, extra = sample
         agent = agents[index]
-        return {"t": stamp, "agent": agent["kind"], "key": agent["key"], "cwd": agent["cwd"],
-                "op": op, "d": details, **extra}
+        return {
+            "t": stamp,
+            "agent": agent["kind"],
+            "key": agent["key"],
+            "cwd": agent["cwd"],
+            "op": op,
+            "d": details,
+            **extra,
+        }
 
     date = datetime.fromtimestamp(now).date() - timedelta(days=1)
     yesterday = datetime.combine(date, datetime.min.time()).timestamp()
@@ -515,8 +583,9 @@ levelbar.panel-meter.warm trough block.filled { background-color: @warning_color
 
 def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
     def box(vertical=False, spacing=0):
-        return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
-                       spacing=spacing)
+        return Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=spacing
+        )
 
     def margins(widget, horizontal, vertical):
         widget.set_margin_start(horizontal)
@@ -626,8 +695,12 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
 
             counts = agent.get("counts") or {}
             parts = [age(_seconds(now, agent.get("state_t"))) if now is not None else ""]
-            names = {"shell": ("comando", "comandi"), "file": ("file", "file"),
-                     "desktop": ("desktop", "desktop"), "errors": ("errore", "errori")}
+            names = {
+                "shell": ("comando", "comandi"),
+                "file": ("file", "file"),
+                "desktop": ("desktop", "desktop"),
+                "errors": ("errore", "errori"),
+            }
             for key, (singular, plural) in names.items():
                 count = counts.get(key)
                 if count:
@@ -673,8 +746,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
         def seek(self, seconds):
             if self.ok and self.path:
                 self.ended = False
-                self.bin.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
-                                     max(0, int(seconds * Gst.SECOND)))
+                self.bin.seek_simple(
+                    Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE, max(0, int(seconds * Gst.SECOND))
+                )
 
         def times(self):
             """(position, duration) in seconds; None for what is not known yet."""
@@ -682,8 +756,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
                 return None, None
             got_p, position = self.bin.query_position(Gst.Format.TIME)
             got_d, duration = self.bin.query_duration(Gst.Format.TIME)
-            return (position / Gst.SECOND if got_p else None,
-                    duration / Gst.SECOND if got_d and duration > 0 else None)
+            return (position / Gst.SECOND if got_p else None, duration / Gst.SECOND if got_d and duration > 0 else None)
 
         def _message(self, _bus, message):
             if message.type == Gst.MessageType.EOS:
@@ -719,10 +792,10 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             self.agent_time = None
             self.journal_count = 0
             self.status = "connessione al demone…"
-            self.known_states = None            # key -> (state, since): None until the first reply
+            self.known_states = None  # key -> (state, since): None until the first reply
             self.notify = True
             self.videos, self.video_dir, self.video_keys = [], "", None
-            self.notice, self.notice_until = "", 0.0        # a message that stays in the status line a while
+            self.notice, self.notice_until = "", 0.0  # a message that stays in the status line a while
             self.wake_videos = threading.Event()
 
             layout = Adw.ToolbarView()
@@ -731,22 +804,28 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             main = box(True)
             layout.set_content(main)
             main.append(self.search_bar)
-            self.hardware = Gtk.FlowBox(homogeneous=True, max_children_per_line=6,
-                                        selection_mode=Gtk.SelectionMode.NONE)
+            self.hardware = Gtk.FlowBox(
+                homogeneous=True, max_children_per_line=6, selection_mode=Gtk.SelectionMode.NONE
+            )
             self.hardware.add_css_class("panel-strip")
             self.hardware_widgets = {}
             self.hardware.set_visible(False)
             main.append(self.hardware)
             main.append(Gtk.Separator())
 
-            body = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=332, vexpand=True,
-                             resize_start_child=False, shrink_start_child=False, shrink_end_child=False)
+            body = Gtk.Paned(
+                orientation=Gtk.Orientation.HORIZONTAL,
+                position=332,
+                vexpand=True,
+                resize_start_child=False,
+                shrink_start_child=False,
+                shrink_end_child=False,
+            )
             main.append(body)
             body.set_start_child(self._agents_pane())
             self.pages = Adw.ViewStack()
             self.pages.add_titled_with_icon(self._activity_pane(), "activity", "Attività", "view-list-symbolic")
-            self.pages.add_titled_with_icon(self._videos_pane(), "videos", "Registrazioni",
-                                            "camera-video-symbolic")
+            self.pages.add_titled_with_icon(self._videos_pane(), "videos", "Registrazioni", "camera-video-symbolic")
             self.pages.connect("notify::visible-child-name", self._page_changed)
             body.set_end_child(self.pages)
             self.header.set_title_widget(Adw.ViewSwitcher(stack=self.pages, policy=Adw.ViewSwitcherPolicy.WIDE))
@@ -760,8 +839,12 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             self.connect("close-request", self._close)
             self.tick = GLib.timeout_add_seconds(1, self._update_timers)
             self.video_tick = GLib.timeout_add(250, self._update_player)
-            threading.Thread(target=_videos_worker, name="_videos_worker", daemon=True,
-                             args=(self.stop, self._deliver(self._receive_videos), self.wake_videos)).start()
+            threading.Thread(
+                target=_videos_worker,
+                name="_videos_worker",
+                daemon=True,
+                args=(self.stop, self._deliver(self._receive_videos), self.wake_videos),
+            ).start()
             if demo:
                 self._start(_demo_worker, self._receive_daemon, self._receive_journal)
             else:
@@ -799,8 +882,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             self.search_entry.connect("search-changed", self._search_changed)
             self.search_bar = Gtk.SearchBar(child=self.search_entry)
             self.search_bar.connect_entry(self.search_entry)
-            self.search_bar.bind_property("search-mode-enabled", search, "active",
-                                          GObject.BindingFlags.BIDIRECTIONAL)
+            self.search_bar.bind_property("search-mode-enabled", search, "active", GObject.BindingFlags.BIDIRECTIONAL)
             self.search_bar.connect("notify::search-mode-enabled", self._search_mode_changed)
             self._action("search", lambda: search.set_active(not search.get_active()))
             self.get_application().set_accels_for_action("win.search", ["<Primary>f"])
@@ -857,8 +939,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             chips.append(self.agent_hint)
 
             self.store = Gio.ListStore.new(Item)
-            self.predicate = Gtk.CustomFilter.new(lambda item: matches(item.row, self.chip, self.show_reads,
-                                                                      self.agent, self.query))
+            self.predicate = Gtk.CustomFilter.new(
+                lambda item: matches(item.row, self.chip, self.show_reads, self.agent, self.query)
+            )
             filtered = Gtk.FilterListModel(model=self.store, filter=self.predicate)
             by_day = Gtk.CustomSorter.new(lambda a, b, *_: (a.row.day > b.row.day) - (a.row.day < b.row.day))
             self.model = Gtk.SortListModel(model=filtered, section_sorter=by_day)
@@ -869,8 +952,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             factory.connect("bind", self._bind_row)
             self.view = Gtk.ListView(model=self.selection, factory=factory)
             day_factory = Gtk.SignalListItemFactory()
-            day_factory.connect("setup", lambda _, header: header.set_child(
-                label("", "panel-day", "panel-compact")))
+            day_factory.connect("setup", lambda _, header: header.set_child(label("", "panel-day", "panel-compact")))
             day_factory.connect("bind", lambda _, header: fill(header.get_child(), header.get_item().row.day))
             self.view.set_header_factory(day_factory)
             scroll = scroller(self.view)
@@ -902,9 +984,16 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             close.connect("clicked", lambda *_: self.selection.set_selected(Gtk.INVALID_LIST_POSITION))
             detail_heading.append(close)
             self.details.append(detail_heading)
-            self.detail_text = Gtk.TextView(editable=False, cursor_visible=True, monospace=True,
-                                            wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12, right_margin=12,
-                                            top_margin=3, bottom_margin=6)
+            self.detail_text = Gtk.TextView(
+                editable=False,
+                cursor_visible=True,
+                monospace=True,
+                wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                left_margin=12,
+                right_margin=12,
+                top_margin=3,
+                bottom_margin=6,
+            )
             detail_scroll = scroller(self.detail_text)
             detail_scroll.set_vexpand(False)
             detail_scroll.set_min_content_height(132)
@@ -913,12 +1002,17 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             return pane
 
         def _videos_pane(self):
-            pane = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=400, hexpand=True,
-                             shrink_start_child=False, shrink_end_child=False, resize_end_child=False)
+            pane = Gtk.Paned(
+                orientation=Gtk.Orientation.VERTICAL,
+                position=400,
+                hexpand=True,
+                shrink_start_child=False,
+                shrink_end_child=False,
+                resize_end_child=False,
+            )
             viewer = box(True)
             viewer.set_size_request(-1, 170)
-            self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, hexpand=True,
-                                       vexpand=True)
+            self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, hexpand=True, vexpand=True)
             screen = box()
             screen.add_css_class("panel-screen")
             screen.append(self.picture)
@@ -945,9 +1039,11 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             controls.append(self.seek)
             controls.append(self.video_time)
             self.video_buttons = [self.play, self.seek]
-            for icon, tip, action in (("video-x-generic-symbolic", "Apri nel lettore video", self._open_video),
-                                      ("folder-open-symbolic", "Mostra nella cartella", self._show_video),
-                                      ("user-trash-symbolic", "Sposta nel cestino", self._trash_video)):
+            for icon, tip, action in (
+                ("video-x-generic-symbolic", "Apri nel lettore video", self._open_video),
+                ("folder-open-symbolic", "Mostra nella cartella", self._show_video),
+                ("user-trash-symbolic", "Sposta nel cestino", self._trash_video),
+            ):
                 button = Gtk.Button(icon_name=icon, tooltip_text=tip)
                 button.add_css_class("flat")
                 button.connect("clicked", lambda *_, run=action: run())
@@ -960,7 +1056,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             self.video_filter = Gtk.CustomFilter.new(lambda item: video_matches(item.row, self.agent, self.query))
             self.video_selection = Gtk.SingleSelection(
                 model=Gtk.FilterListModel(model=self.video_store, filter=self.video_filter),
-                autoselect=False, can_unselect=True)
+                autoselect=False,
+                can_unselect=True,
+            )
             self.video_selection.connect("notify::selected-item", self._video_selected)
             factory = Gtk.SignalListItemFactory()
             factory.connect("setup", self._setup_video)
@@ -1020,8 +1118,12 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
                 fill(self.video_empty, "Nessuna registrazione corrisponde ai filtri")
             else:
                 where = journal.short_path(self.video_dir) if self.video_dir else ""
-                fill(self.video_empty, "Nessuna registrazione" + (f" in {where}" if where else "")
-                     + "\nGli agenti le creano con lo strumento record; tu con: pcctl record start")
+                fill(
+                    self.video_empty,
+                    "Nessuna registrazione"
+                    + (f" in {where}" if where else "")
+                    + "\nGli agenti le creano con lo strumento record; tu con: pcctl record start",
+                )
 
         def _receive_videos(self, found, directory):
             self.videos, self.video_dir = found, directory
@@ -1030,14 +1132,13 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
                 self.video_keys = keys
                 playing = self.player.path
                 self.video_store.splice(0, self.video_store.get_n_items(), [Item(v) for v in found])
-                if playing:                      # the list was rebuilt: put the selection back where it was
+                if playing:  # the list was rebuilt: put the selection back where it was
                     model = self.video_selection
-                    at = next((i for i in range(model.get_n_items())
-                               if model.get_item(i).row["path"] == playing), None)
+                    at = next((i for i in range(model.get_n_items()) if model.get_item(i).row["path"] == playing), None)
                     if at is not None:
                         model.set_selected(at)
                     elif not any(v["path"] == playing for v in found):
-                        self.player.load(None)   # the file is gone
+                        self.player.load(None)  # the file is gone
             self._sync_videos()
 
         def _video_selected(self, selection, _):
@@ -1053,17 +1154,23 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             player, video = self.player, None
             video = self._selected_video() if player.path else None
             if not player.ok:
-                fill(self.video_hint, "Il lettore integrato non è disponibile qui (manca gtk4paintablesink): "
-                                      "apri le registrazioni con il lettore video.")
+                fill(
+                    self.video_hint,
+                    "Il lettore integrato non è disponibile qui (manca gtk4paintablesink): "
+                    "apri le registrazioni con il lettore video.",
+                )
             elif player.error:
-                fill(self.video_hint, f"Non riesco a riprodurre {video['name'] if video else 'il file'}:\n"
-                                      f"{player.error}")
+                fill(
+                    self.video_hint, f"Non riesco a riprodurre {video['name'] if video else 'il file'}:\n{player.error}"
+                )
             else:
                 fill(self.video_hint, "Seleziona una registrazione per guardarla")
-            self.video_stack.set_visible_child_name("video" if player.path and player.ok and not player.error
-                                                    else "hint")
-            self.play.set_icon_name("media-playback-pause-symbolic" if player.playing
-                                    else "media-playback-start-symbolic")
+            self.video_stack.set_visible_child_name(
+                "video" if player.path and player.ok and not player.error else "hint"
+            )
+            self.play.set_icon_name(
+                "media-playback-pause-symbolic" if player.playing else "media-playback-start-symbolic"
+            )
             self.play.set_tooltip_text("Pausa" if player.playing else "Riproduci")
             for widget in self.video_buttons:
                 widget.set_sensitive(bool(player.path))
@@ -1087,7 +1194,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
 
         def _page_changed(self, *_):
             if self.pages.get_visible_child_name() != "videos" and self.player.playing:
-                self.player.toggle()             # do not keep playing a video nobody is looking at
+                self.player.toggle()  # do not keep playing a video nobody is looking at
 
         def _open_video(self):
             if self.player.path:
@@ -1104,12 +1211,18 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             uri = Gio.File.new_for_path(self.player.path).get_uri()
             try:
                 Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
-                    "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
-                    "org.freedesktop.FileManager1", "ShowItems", GLib.Variant("(ass)", ([uri], "")), None,
-                    Gio.DBusCallFlags.NONE, 3000, None)
+                    "org.freedesktop.FileManager1",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1",
+                    "ShowItems",
+                    GLib.Variant("(ass)", ([uri], "")),
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    3000,
+                    None,
+                )
             except GLib.Error:
-                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(self.player.path).get_parent().get_uri(),
-                                                   None)
+                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(self.player.path).get_parent().get_uri(), None)
 
         def _trash_video(self):
             video = self._selected_video()
@@ -1120,8 +1233,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
                 return
             # Wide layout: with the default width the two buttons fit side by side only just, and the dialog
             # flips between its two arrangements under the pointer.
-            dialog = Adw.AlertDialog(heading="Spostare la registrazione nel cestino?", body=video["name"],
-                                     prefer_wide_layout=True)
+            dialog = Adw.AlertDialog(
+                heading="Spostare la registrazione nel cestino?", body=video["name"], prefer_wide_layout=True
+            )
             dialog.add_response("cancel", "Annulla")
             dialog.add_response("trash", "Sposta nel cestino")
             dialog.set_response_appearance("trash", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1190,8 +1304,12 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             row = item.row
             lines = [" · ".join(filter(None, (row.day, row.clock, row.who)))]
             lines.extend(("", row.text, ""))
-            for title, value in (("Cartella", row.cwd), ("Durata", row.duration), ("Finestra", row.focus),
-                                 ("Errore", row.error)):
+            for title, value in (
+                ("Cartella", row.cwd),
+                ("Durata", row.duration),
+                ("Finestra", row.focus),
+                ("Errore", row.error),
+            ):
                 if value:
                     lines.append(f"{title}  {value}")
             self.detail_text.get_buffer().set_text("\n".join(lines).replace("\x00", "�"))
@@ -1317,7 +1435,7 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             """Desktop notifications for what must not be missed while the panel is in the background."""
             if self.known_states is None:
                 self.known_states = {}
-                transitions(self.known_states, agents, now)      # what is already so is not news
+                transitions(self.known_states, agents, now)  # what is already so is not news
                 return
             app = self.get_application()
             for what, agent in transitions(self.known_states, agents, now):
@@ -1432,17 +1550,21 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
 
         def _deliver(self, callback):
             """A function worker threads can call: runs `callback` with the same arguments on the main loop."""
+
             def emit(*args):
                 def update():
                     if not self.stop.is_set():
                         callback(*args)
                     return GLib.SOURCE_REMOVE
+
                 GLib.idle_add(update)
+
             return emit
 
         def _start(self, worker, *callbacks):
-            thread = threading.Thread(target=worker, args=(self.stop, *map(self._deliver, callbacks)),
-                                      name=worker.__name__, daemon=True)
+            thread = threading.Thread(
+                target=worker, args=(self.stop, *map(self._deliver, callbacks)), name=worker.__name__, daemon=True
+            )
             thread.start()
 
         def _close(self, *_):
@@ -1460,8 +1582,9 @@ def _application(Adw, Gdk, Gio, GLib, GObject, Gst, Gtk, Pango, demo):
             css = Gtk.CssProvider()
             css.load_from_string(CSS)
             # Keep the panel's spacing and contrast with desktop themes that style generic widgets.
-            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
-                                                      Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1
+            )
             window = Panel(app)
         window.present()
 
@@ -1480,6 +1603,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     import gi
+
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     gi.require_version("Gst", "1.0")

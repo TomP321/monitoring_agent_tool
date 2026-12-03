@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """pcctl launcher. Uses the system Python on purpose (python3-gi lives there) and resolves symlinks so it
 works from ~/.local/bin regardless of the caller's environment."""
+
 import os
 import sys
 
@@ -8,8 +9,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.dont_write_bytecode = False
 
-if len(sys.argv) > 1 and sys.argv[1] == "hook":      # hot path: keep imports minimal
+if len(sys.argv) > 1 and sys.argv[1] == "hook":  # hot path: keep imports minimal
     from pcctl.hook import main
+
     sys.exit(main(sys.argv[2:]))
 
 from pcctl.cli import main  # noqa: E402

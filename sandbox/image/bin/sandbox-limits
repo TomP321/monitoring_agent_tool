@@ -7,6 +7,7 @@ first in its usage reports (/monitor/usage, /monitor/limits, log/usage.txt of ea
                                   rate_limits, prints one line (model · 5h · week)
     sandbox-limits record JSON    record one observation given as JSON (used by the `task` runner)
 """
+
 import json
 import os
 import sys
@@ -38,6 +39,7 @@ def normalize(src):
         if isinstance(resets, str):
             try:
                 from datetime import datetime
+
                 resets = datetime.fromisoformat(resets.replace("Z", "+00:00")).timestamp()
             except ValueError:
                 resets = None

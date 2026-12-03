@@ -1,6 +1,6 @@
 """Activity journal: writing and rotation, what a request turns into, reading back, filters, rendering.
 
-    python3 -m unittest tests.test_journal
+python3 -m unittest tests.test_journal
 """
 
 import io
@@ -52,8 +52,9 @@ class Writing(unittest.TestCase):
         for i in range(600):
             j.write(entry(float(i), d={"pad": "x" * 60}))
         names = journal.files(self.path)
-        self.assertEqual([os.path.basename(n) for n in names],
-                         ["activity.jsonl.2", "activity.jsonl.1", "activity.jsonl"])
+        self.assertEqual(
+            [os.path.basename(n) for n in names], ["activity.jsonl.2", "activity.jsonl.1", "activity.jsonl"]
+        )
         self.assertFalse(os.path.exists(self.path + ".3"))
         for n in names:
             self.assertLessEqual(os.path.getsize(n), 10_000)
@@ -78,8 +79,9 @@ class Writing(unittest.TestCase):
 
     def test_concurrent_writers_do_not_tear_lines(self):
         j = journal.Journal({}, path=self.path)
-        threads = [threading.Thread(target=lambda n=n: [j.write(entry(n * 1000.0 + i)) for i in range(200)])
-                   for n in range(4)]
+        threads = [
+            threading.Thread(target=lambda n=n: [j.write(entry(n * 1000.0 + i)) for i in range(200)]) for n in range(4)
+        ]
         for t in threads:
             t.start()
         for t in threads:
@@ -106,10 +108,10 @@ class Writing(unittest.TestCase):
         t = threading.Thread(target=run, daemon=True)
         t.start()
         time.sleep(0.1)
-        for i in range(1, 201):                 # enough to rotate at least once
+        for i in range(1, 201):  # enough to rotate at least once
             j.write(entry(float(i), d={"pad": "x" * 60}))
             if i % 20 == 0:
-                time.sleep(0.06)                # a reader polls: bursts between two polls are caught up
+                time.sleep(0.06)  # a reader polls: bursts between two polls are caught up
         deadline = time.time() + 3
         while len(seen) < 200 and time.time() < deadline:
             time.sleep(0.05)
@@ -140,7 +142,7 @@ class Tailing(unittest.TestCase):
         tail.close()
 
     def test_half_written_lines_wait_for_their_end(self):
-        tail = journal.Tailer(self.path)                    # the file does not exist yet
+        tail = journal.Tailer(self.path)  # the file does not exist yet
         self.assertEqual(tail.poll(), [])
         line = json.dumps(entry(5.0))
         with open(self.path, "a", encoding="utf-8") as f:
@@ -155,7 +157,7 @@ class Tailing(unittest.TestCase):
         j = journal.Journal({"journal_max_mb": 0.01, "journal_keep": 2}, path=self.path)
         tail = journal.Tailer(self.path)
         seen = []
-        for i in range(400):                                # about 30 kB through a 10 kB journal
+        for i in range(400):  # about 30 kB through a 10 kB journal
             j.write(entry(float(i), d={"text": "x" * 40}))
             if i % 7 == 0:
                 seen += [e["t"] for e in tail.poll()]
@@ -172,8 +174,15 @@ class Tailing(unittest.TestCase):
 
 class Requests(unittest.TestCase):
     def test_screenshot(self):
-        res = {"monitor": 1, "region": [0, 0, 1920, 1080], "monitor_size": [1920, 1080], "width": 1568,
-               "height": 882, "bytes": 1234, "shell": {"focused": {"title": "Doc", "wm_class": "firefox"}}}
+        res = {
+            "monitor": 1,
+            "region": [0, 0, 1920, 1080],
+            "monitor_size": [1920, 1080],
+            "width": 1568,
+            "height": 882,
+            "bytes": 1234,
+            "shell": {"focused": {"title": "Doc", "wm_class": "firefox"}},
+        }
         op, d, focus = journal.request_entry("screenshot", {"monitor": 1}, res)
         self.assertEqual((op, d), ("screenshot", {"monitor": 1, "size": [1568, 882], "bytes": 1234}))
         self.assertEqual(focus, {"title": "Doc", "app": "firefox"})
@@ -187,46 +196,92 @@ class Requests(unittest.TestCase):
     def test_clipboard(self):
         self.assertEqual(journal.request_entry("clipboard_get", {}, {"text": "abc"})[1], {"kind": "text", "chars": 3})
         self.assertEqual(journal.request_entry("clipboard_get", {}, {"mimes": []})[1], {"kind": "empty"})
-        self.assertEqual(journal.request_entry("clipboard_get", {}, {"image": "AAAA", "mime": "image/png"})[1],
-                         {"kind": "image/png", "bytes": 3})
-        self.assertEqual(journal.request_entry("clipboard_set", {"text": "secret"}, {"bytes": 6})[1],
-                         {"chars": 6, "text": "secret"})
-        self.assertEqual(journal.request_entry("clipboard_set", {"text": "secret"}, {"bytes": 6}, text=False)[1],
-                         {"chars": 6})
+        self.assertEqual(
+            journal.request_entry("clipboard_get", {}, {"image": "AAAA", "mime": "image/png"})[1],
+            {"kind": "image/png", "bytes": 3},
+        )
+        self.assertEqual(
+            journal.request_entry("clipboard_set", {"text": "secret"}, {"bytes": 6})[1], {"chars": 6, "text": "secret"}
+        )
+        self.assertEqual(
+            journal.request_entry("clipboard_set", {"text": "secret"}, {"bytes": 6}, text=False)[1], {"chars": 6}
+        )
         long = journal.request_entry("clipboard_set", {"text": "x" * 2000}, {})[1]
         self.assertEqual((long["chars"], len(long["text"])), (2000, journal.TEXT_LIMIT + 1))
 
     def test_windows(self):
-        self.assertEqual(journal.request_entry("windows", {}, {"windows": [{}, {}]}),
-                         ("windows", {"action": "list", "count": 2}, None))
+        self.assertEqual(
+            journal.request_entry("windows", {}, {"windows": [{}, {}]}),
+            ("windows", {"action": "list", "count": 2}, None),
+        )
         res = {"ok": True, "window": {"id": 5, "title": "Inbox", "wm_class": "thunderbird"}}
-        self.assertEqual(journal.request_entry("windows", {"action": "move", "match": "inbox", "x": 10, "y": 20,
-                                                           "width": -1}, res),
-                         ("window", {"action": "move", "match": "inbox", "x": 10, "y": 20, "id": 5,
-                                     "title": "Inbox", "app": "thunderbird"}, None))
-        self.assertEqual(journal.request_entry("windows", {"action": "close", "match": "nope"}, None)[1],
-                         {"action": "close", "match": "nope"})
-        self.assertIs(journal.request_entry("windows", {"action": "focus", "id": 5},
-                                            {"ok": False, "window": {"id": 5}})[1]["applied"], False)
+        self.assertEqual(
+            journal.request_entry("windows", {"action": "move", "match": "inbox", "x": 10, "y": 20, "width": -1}, res),
+            (
+                "window",
+                {"action": "move", "match": "inbox", "x": 10, "y": 20, "id": 5, "title": "Inbox", "app": "thunderbird"},
+                None,
+            ),
+        )
+        self.assertEqual(
+            journal.request_entry("windows", {"action": "close", "match": "nope"}, None)[1],
+            {"action": "close", "match": "nope"},
+        )
+        self.assertIs(
+            journal.request_entry("windows", {"action": "focus", "id": 5}, {"ok": False, "window": {"id": 5}})[1][
+                "applied"
+            ],
+            False,
+        )
 
     def test_recording(self):
-        res = {"id": "r2", "monitor": 1, "width": 1280, "height": 720, "fps": 20, "limit_s": 60.0,
-               "path": "/v/a.webm", "active": True}
-        self.assertEqual(journal.request_entry("record", {"action": "start", "monitor": 1}, res),
-                         ("record", {"action": "start", "id": "r2", "monitor": 1, "size": [1280, 720], "fps": 20,
-                                     "limit_s": 60.0, "path": "/v/a.webm"}, None))
-        self.assertEqual(journal.request_entry("record", {"action": "start", "monitor": 9, "path": "/x"}, None)[1],
-                         {"action": "start", "monitor": 9, "path": "/x"})
+        res = {
+            "id": "r2",
+            "monitor": 1,
+            "width": 1280,
+            "height": 720,
+            "fps": 20,
+            "limit_s": 60.0,
+            "path": "/v/a.webm",
+            "active": True,
+        }
+        self.assertEqual(
+            journal.request_entry("record", {"action": "start", "monitor": 1}, res),
+            (
+                "record",
+                {
+                    "action": "start",
+                    "id": "r2",
+                    "monitor": 1,
+                    "size": [1280, 720],
+                    "fps": 20,
+                    "limit_s": 60.0,
+                    "path": "/v/a.webm",
+                },
+                None,
+            ),
+        )
+        self.assertEqual(
+            journal.request_entry("record", {"action": "start", "monitor": 9, "path": "/x"}, None)[1],
+            {"action": "start", "monitor": 9, "path": "/x"},
+        )
         # a successful stop is written by the daemon when the file is closed, not by the request
         self.assertIsNone(journal.request_entry("record", {"action": "stop"}, {"id": "r2"}))
-        self.assertEqual(journal.request_entry("record", {"action": "stop", "id": "r9"}, None)[1],
-                         {"action": "stop", "id": "r9"})
+        self.assertEqual(
+            journal.request_entry("record", {"action": "stop", "id": "r9"}, None)[1], {"action": "stop", "id": "r9"}
+        )
         for action in ("status", "frames"):
             self.assertIsNone(journal.request_entry("record", {"action": action}, {}))
 
     def test_only_desktop_use_is_recorded(self):
-        for method, params in (("perf", {"kind": "changes"}), ("ping", {}), ("status", {}), ("monitors", {}),
-                               ("overlay", {"action": "show"}), ("session", {"action": "status"})):
+        for method, params in (
+            ("perf", {"kind": "changes"}),
+            ("ping", {}),
+            ("status", {}),
+            ("monitors", {}),
+            ("overlay", {"action": "show"}),
+            ("session", {"action": "status"}),
+        ):
             self.assertIsNone(journal.request_entry(method, params, {}), method)
         self.assertEqual(journal.request_entry("session", {"action": "close"}, {})[0], "session")
         self.assertEqual(journal.request_entry("shutdown", {}, {})[0], "shutdown")
@@ -254,10 +309,15 @@ class Filters(unittest.TestCase):
             self.assertRaises(ValueError, p, bad)
 
     def test_filters(self):
-        es = [entry(1, "screenshot"), entry(2, "click", focus={"title": "Mozilla Firefox", "app": "firefox"}),
-              entry(3, "type", agent="codex", pid=20, d={"chars": 5, "text": "hello"}),
-              entry(4, "key", agent=None, d={"keys": "ctrl+c"}),
-              entry(5, "click", agent="claude", pid=11, err="boom"), entry(6, "windows"), entry(7, "clipboard_get")]
+        es = [
+            entry(1, "screenshot"),
+            entry(2, "click", focus={"title": "Mozilla Firefox", "app": "firefox"}),
+            entry(3, "type", agent="codex", pid=20, d={"chars": 5, "text": "hello"}),
+            entry(4, "key", agent=None, d={"keys": "ctrl+c"}),
+            entry(5, "click", agent="claude", pid=11, err="boom"),
+            entry(6, "windows"),
+            entry(7, "clipboard_get"),
+        ]
         pick = lambda **kw: [e["t"] for e in es if journal.make_filter(**kw)(e)]  # noqa: E731
         self.assertEqual(pick(), [1, 2, 3, 4, 5, 6, 7])
         self.assertEqual(pick(agent="claude"), [1, 2, 5, 6, 7])
@@ -276,7 +336,9 @@ class Glide(unittest.TestCase):
     def test_a_gliding_move_says_so(self):
         e = entry(1.0, op="move", d={"monitor": 1, "x": 900, "y": 500, "glide_ms": 1500})
         self.assertEqual(journal.describe(e), "move pointer to 900,500 on monitor 1 (gliding for 1500 ms)")
-        self.assertEqual(journal.describe(entry(1.0, op="move", d={"monitor": 0, "x": 1, "y": 2})), "move pointer to 1,2")
+        self.assertEqual(
+            journal.describe(entry(1.0, op="move", d={"monitor": 0, "x": 1, "y": 2})), "move pointer to 1,2"
+        )
 
 
 class Kinds(unittest.TestCase):
@@ -295,14 +357,16 @@ class Kinds(unittest.TestCase):
         self.assertEqual(kept(ops="shell", grep="LS"), [])
 
     def test_summary_counts_work_not_prompts(self):
-        entries = [entry(0.0, op="prompt", d={"text": "go"}, cwd="/home/me/p"),
-                   entry(1.0, op="shell", d={"cmd": "make"}, err="exit code 2"),
-                   entry(2.0, op="edit", d={"path": "/home/me/p/a.py", "add": 1}),
-                   entry(3.0, op="edit", d={"path": "/home/me/p/a.py", "add": 2}),
-                   entry(4.0, op="edit", d={"path": "/home/me/p/b.py"}),
-                   entry(5.0, op="click", focus={"app": "firefox", "title": "x"}),
-                   entry(6.0, op="turn_end")]
-        run, = journal.sessions(entries)
+        entries = [
+            entry(0.0, op="prompt", d={"text": "go"}, cwd="/home/me/p"),
+            entry(1.0, op="shell", d={"cmd": "make"}, err="exit code 2"),
+            entry(2.0, op="edit", d={"path": "/home/me/p/a.py", "add": 1}),
+            entry(3.0, op="edit", d={"path": "/home/me/p/a.py", "add": 2}),
+            entry(4.0, op="edit", d={"path": "/home/me/p/b.py"}),
+            entry(5.0, op="click", focus={"app": "firefox", "title": "x"}),
+            entry(6.0, op="turn_end"),
+        ]
+        (run,) = journal.sessions(entries)
         self.assertEqual((run["total"], run["prompts"], run["errors"], run["end"]), (5, 1, 1, 6.0))
         self.assertEqual(dict(run["files"]), {"/home/me/p/a.py": 2, "/home/me/p/b.py": 1})
         text = journal.format_summary(entries)
@@ -315,8 +379,10 @@ class Rendering(unittest.TestCase):
     def test_describe(self):
         d = lambda op, **detail: journal.describe({"op": op, "d": detail})  # noqa: E731
         self.assertEqual(d("click", monitor=0, x=10, y=20, button="left", count=1), "click at 10,20")
-        self.assertEqual(d("click", monitor=1, x=10, y=20, button="right", count=2, mods="ctrl"),
-                         "right double-click at 10,20 on monitor 1 holding ctrl")
+        self.assertEqual(
+            d("click", monitor=1, x=10, y=20, button="right", count=2, mods="ctrl"),
+            "right double-click at 10,20 on monitor 1 holding ctrl",
+        )
         self.assertEqual(d("move", monitor=0, x=1, y=2), "move pointer to 1,2")
         self.assertEqual(d("drag", monitor=0, button="left", **{"from": [1, 2], "to": [30, 40]}), "drag 1,2 → 30,40")
         self.assertEqual(d("scroll", dx=0, dy=3), "scroll down 3")
@@ -327,34 +393,66 @@ class Rendering(unittest.TestCase):
         self.assertEqual(d("type", chars=900, text="abc…"), 'type "abc…" (900 chars)')
         self.assertEqual(d("type", chars=6), "type 6 chars (text not recorded)")
         self.assertEqual(d("type", chars=3, text="😀😀😀", pasted=3), 'type "😀😀😀" via clipboard paste')
-        self.assertEqual(d("type", chars=4, text="a€bc", pasted=1),
-                         'type "a€bc" (1 of the characters via clipboard paste)')
+        self.assertEqual(
+            d("type", chars=4, text="a€bc", pasted=1), 'type "a€bc" (1 of the characters via clipboard paste)'
+        )
         self.assertEqual(d("screenshot", monitor=0, size=[1568, 882], bytes=1), "screenshot monitor 0 → 1568×882 px")
-        self.assertEqual(d("screenshot", monitor=1, region=[1, 2, 30, 40], size=[30, 40]),
-                         "screenshot monitor 1 region 1,2 30×40 → 30×40 px")
+        self.assertEqual(
+            d("screenshot", monitor=1, region=[1, 2, 30, 40], size=[30, 40]),
+            "screenshot monitor 1 region 1,2 30×40 → 30×40 px",
+        )
         self.assertEqual(d("clipboard_get", kind="text", chars=12), "read clipboard (text, 12 chars)")
         self.assertEqual(d("clipboard_set", chars=3, text="abc"), 'set clipboard "abc"')
         self.assertEqual(d("windows", action="list", count=4), "list windows (4 open)")
-        self.assertEqual(d("window", action="close", id=5, title="Inbox", app="thunderbird"),
-                         'window close: "Inbox" [thunderbird]')
+        self.assertEqual(
+            d("window", action="close", id=5, title="Inbox", app="thunderbird"), 'window close: "Inbox" [thunderbird]'
+        )
         self.assertEqual(d("window", action="move", match="x", x=1, y=2), 'window move: matching "x" x=1 y=2')
         self.assertEqual(d("session", action="close"), "desktop session close")
-        self.assertEqual(d("record", action="start", id="r1", monitor=0, size=[1280, 720], fps=20, limit_s=60.0,
-                           path="/v/a.webm"),
-                         "start recording monitor 0 (1280×720, 20 fps, up to 60 s) → /v/a.webm")
-        self.assertEqual(d("record", action="stop", id="r1", monitor=0, path="/v/a.webm", seconds=3.6, frames=49,
-                           bytes=2_340_000, reason="requested"),
-                         "stop recording r1: 3.6 s, 49 frames, 2.3 MB → /v/a.webm")
-        self.assertTrue(d("record", action="stop", id="r1", seconds=1800.0, frames=9, bytes=1, path="/v/a.webm",
-                          reason="time limit").endswith("→ /v/a.webm (time limit)"))
+        self.assertEqual(
+            d("record", action="start", id="r1", monitor=0, size=[1280, 720], fps=20, limit_s=60.0, path="/v/a.webm"),
+            "start recording monitor 0 (1280×720, 20 fps, up to 60 s) → /v/a.webm",
+        )
+        self.assertEqual(
+            d(
+                "record",
+                action="stop",
+                id="r1",
+                monitor=0,
+                path="/v/a.webm",
+                seconds=3.6,
+                frames=49,
+                bytes=2_340_000,
+                reason="requested",
+            ),
+            "stop recording r1: 3.6 s, 49 frames, 2.3 MB → /v/a.webm",
+        )
+        self.assertTrue(
+            d(
+                "record",
+                action="stop",
+                id="r1",
+                seconds=1800.0,
+                frames=9,
+                bytes=1,
+                path="/v/a.webm",
+                reason="time limit",
+            ).endswith("→ /v/a.webm (time limit)")
+        )
         self.assertEqual(d("record", action="stop"), "stop recording")
-        self.assertIn("mystery", d("mystery", a=1))          # an operation this version does not know
+        self.assertIn("mystery", d("mystery", a=1))  # an operation this version does not know
 
     def test_line(self):
-        e = entry(time.mktime((2026, 11, 28, 19, 12, 35, 0, 0, -1)), d={"x": 1, "y": 2},
-                  focus={"title": "New Tab", "app": "Google-chrome"}, err="no such monitor")
-        self.assertEqual(journal.format_entry(e),
-                         "19:12:35  claude:10      click at 1,2  · Google-chrome — New Tab  ✗ no such monitor")
+        e = entry(
+            time.mktime((2026, 11, 28, 19, 12, 35, 0, 0, -1)),
+            d={"x": 1, "y": 2},
+            focus={"title": "New Tab", "app": "Google-chrome"},
+            err="no such monitor",
+        )
+        self.assertEqual(
+            journal.format_entry(e),
+            "19:12:35  claude:10      click at 1,2  · Google-chrome — New Tab  ✗ no such monitor",
+        )
         self.assertTrue(journal.format_entry(e, date=True).startswith("2026-11-28 19:12:35  "))
         self.assertIn("manual", journal.format_entry(entry(0, agent=None)))
         self.assertIn("\033[", journal.format_entry(e, color=True))
@@ -366,21 +464,26 @@ class Rendering(unittest.TestCase):
         out = io.StringIO()
         journal.print_entries([entry(day1), entry(day1 + 30), entry(day1 + 120)], out=out)
         lines = out.getvalue().splitlines()
-        self.assertEqual([ln for ln in lines if ln.startswith("──")],
-                         ["── 2026-11-27 Friday ──", "── 2026-11-28 Saturday ──"])
+        self.assertEqual(
+            [ln for ln in lines if ln.startswith("──")], ["── 2026-11-27 Friday ──", "── 2026-11-28 Saturday ──"]
+        )
         self.assertEqual(len(lines), 5)
 
     def test_sessions_and_summary(self):
-        es = [entry(0, "screenshot", cwd="/p"), entry(10, "click", focus={"app": "firefox", "title": "a"}),
-              entry(20, "type", d={"chars": 7}, focus={"app": "firefox", "title": "a"}),
-              entry(25, "click", agent="codex", pid=20, err="x"),
-              entry(5000, "key", focus={"app": "gedit", "title": "b"}),
-              entry(5010, "window", d={"action": "close", "app": "gedit"})]
+        es = [
+            entry(0, "screenshot", cwd="/p"),
+            entry(10, "click", focus={"app": "firefox", "title": "a"}),
+            entry(20, "type", d={"chars": 7}, focus={"app": "firefox", "title": "a"}),
+            entry(25, "click", agent="codex", pid=20, err="x"),
+            entry(5000, "key", focus={"app": "gedit", "title": "b"}),
+            entry(5010, "window", d={"action": "close", "app": "gedit"}),
+        ]
         runs = journal.sessions(es)
         self.assertEqual([(r["who"], r["total"]) for r in runs], [("claude:10", 3), ("codex:20", 1), ("claude:10", 2)])
         first = runs[0]
-        self.assertEqual((first["cwd"], first["typed"], dict(first["apps"]), first["errors"]),
-                         ("/p", 7, {"firefox": 2}, 0))
+        self.assertEqual(
+            (first["cwd"], first["typed"], dict(first["apps"]), first["errors"]), ("/p", 7, {"firefox": 2}, 0)
+        )
         self.assertEqual(runs[1]["errors"], 1)
         self.assertEqual(dict(runs[2]["apps"]), {"gedit": 2})
         text = journal.format_summary(es)

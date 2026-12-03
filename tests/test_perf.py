@@ -29,20 +29,46 @@ class FakeSensors:
     def __call__(self):
         process = {"pid": 4, "name": "python3 train.py", "cpu_pct": 60, "rss_mb": 4096}
         other = {"pid": 7, "name": "firefox", "cpu_pct": 10, "rss_mb": 1024}
-        cpu = {"pct": self.cpu, "core_max_pct": 70, "cores": 24, "load1": 1.2,
-               "freq_mhz": 3600, "temp_c": self.cpu_temp}
-        mem = {"total_mb": 10000, "used_mb": self.ram, "avail_mb": 10000 - self.ram,
-               "pct": self.ram / 100, "swap_used_mb": self.swap, "swap_total_mb": 2048}
-        gpu = {"index": 0, "name": "NVIDIA GeForce RTX 4070 SUPER", "util_pct": self.gpu_util,
-               "vram_used_mb": self.vram, "vram_total_mb": 4096, "vram_pct": self.vram / 40.96,
-               "temp_c": self.gpu_temp, "power_w": 6, "fan_pct": 0}
+        cpu = {
+            "pct": self.cpu,
+            "core_max_pct": 70,
+            "cores": 24,
+            "load1": 1.2,
+            "freq_mhz": 3600,
+            "temp_c": self.cpu_temp,
+        }
+        mem = {
+            "total_mb": 10000,
+            "used_mb": self.ram,
+            "avail_mb": 10000 - self.ram,
+            "pct": self.ram / 100,
+            "swap_used_mb": self.swap,
+            "swap_total_mb": 2048,
+        }
+        gpu = {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "util_pct": self.gpu_util,
+            "vram_used_mb": self.vram,
+            "vram_total_mb": 4096,
+            "vram_pct": self.vram / 40.96,
+            "temp_c": self.gpu_temp,
+            "power_w": 6,
+            "fan_pct": 0,
+        }
         temps = {"cpu": self.cpu_temp, "nvme0": self.nvme_temp}
         if self.has_gpu:
             temps["gpu0"] = self.gpu_temp
-        return {"ts": 1_700_000_000.0 + self.now, "cpu": cpu, "mem": mem,
-                "gpus": [gpu] if self.has_gpu else [], "temps": temps,
-                "top_cpu": [process, other], "top_mem": [process, other],
-                "top_vram": [dict(self.leader)] if self.has_gpu else []}
+        return {
+            "ts": 1_700_000_000.0 + self.now,
+            "cpu": cpu,
+            "mem": mem,
+            "gpus": [gpu] if self.has_gpu else [],
+            "temps": temps,
+            "top_cpu": [process, other],
+            "top_mem": [process, other],
+            "top_vram": [dict(self.leader)] if self.has_gpu else [],
+        }
 
 
 class SamplerTests(unittest.TestCase):
@@ -51,21 +77,30 @@ class SamplerTests(unittest.TestCase):
         before = time.perf_counter()
         snap = sampler.sample_now()
         cost = time.perf_counter() - before
-        budget = 2.0 if os.environ.get("CI") else 0.050      # a shared CI machine is not a workstation
+        budget = 2.0 if os.environ.get("CI") else 0.050  # a shared CI machine is not a workstation
         self.assertLess(cost, budget, f"sample took {cost * 1000:.1f} ms with the process scan")
-        self.assertEqual(set(snap), {"ts", "cpu", "mem", "gpus", "temps",
-                                    "top_cpu", "top_mem", "top_vram"})
+        self.assertEqual(set(snap), {"ts", "cpu", "mem", "gpus", "temps", "top_cpu", "top_mem", "top_vram"})
         self.assertIsInstance(snap["ts"], float)
-        self.assertEqual(set(snap["cpu"]), {"pct", "pct_avg", "core_max_pct", "cores",
-                                          "load1", "freq_mhz", "temp_c"})
+        self.assertEqual(set(snap["cpu"]), {"pct", "pct_avg", "core_max_pct", "cores", "load1", "freq_mhz", "temp_c"})
         self.assertGreater(snap["cpu"]["cores"], 0)
-        self.assertEqual(set(snap["mem"]), {"total_mb", "used_mb", "avail_mb", "pct",
-                                          "swap_used_mb", "swap_total_mb"})
-        self.assertAlmostEqual(snap["mem"]["used_mb"], snap["mem"]["total_mb"] - snap["mem"]["avail_mb"],
-                               delta=0.2)
+        self.assertEqual(set(snap["mem"]), {"total_mb", "used_mb", "avail_mb", "pct", "swap_used_mb", "swap_total_mb"})
+        self.assertAlmostEqual(snap["mem"]["used_mb"], snap["mem"]["total_mb"] - snap["mem"]["avail_mb"], delta=0.2)
         for gpu in snap["gpus"]:
-            self.assertEqual(set(gpu), {"index", "name", "util_pct", "util_avg", "vram_used_mb",
-                                        "vram_total_mb", "vram_pct", "temp_c", "power_w", "fan_pct"})
+            self.assertEqual(
+                set(gpu),
+                {
+                    "index",
+                    "name",
+                    "util_pct",
+                    "util_avg",
+                    "vram_used_mb",
+                    "vram_total_mb",
+                    "vram_pct",
+                    "temp_c",
+                    "power_w",
+                    "fan_pct",
+                },
+            )
             self.assertEqual(snap["temps"][f"gpu{gpu['index']}"], gpu["temp_c"])
         for key, field in (("top_cpu", "cpu_pct"), ("top_mem", "rss_mb"), ("top_vram", "vram_mb")):
             rows = snap[key]
@@ -108,10 +143,13 @@ class SamplerTests(unittest.TestCase):
         self.assertIsNot(worker, sampler._thread)
 
     def test_missing_readings_and_nvidia_smi_fallback(self):
-        with (patch.object(perf, "_NVML", side_effect=OSError), patch.object(perf, "_read", return_value=b""),
-              patch.object(perf, "_frequency_paths", return_value=[]),
-              patch.object(perf, "_temperature_paths", return_value={}),
-              patch.object(perf.shutil, "which", return_value=None)):
+        with (
+            patch.object(perf, "_NVML", side_effect=OSError),
+            patch.object(perf, "_read", return_value=b""),
+            patch.object(perf, "_frequency_paths", return_value=[]),
+            patch.object(perf, "_temperature_paths", return_value={}),
+            patch.object(perf.shutil, "which", return_value=None),
+        ):
             snap = perf.PerfSampler().snapshot()
         self.assertEqual(snap["gpus"], [])
         self.assertEqual(snap["top_vram"], [])
@@ -123,14 +161,17 @@ class SamplerTests(unittest.TestCase):
 
         output = '0, "NVIDIA test card", 12, 512, 4096, 41, 5.96, [Not Supported]\n'
         completed = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
-        with (patch.object(perf, "_NVML", side_effect=OSError),
-              patch.object(perf.shutil, "which", return_value="/usr/bin/nvidia-smi"),
-              patch.object(perf.subprocess, "run", return_value=completed) as run):
+        with (
+            patch.object(perf, "_NVML", side_effect=OSError),
+            patch.object(perf.shutil, "which", return_value="/usr/bin/nvidia-smi"),
+            patch.object(perf.subprocess, "run", return_value=completed) as run,
+        ):
             snap = perf.PerfSampler().snapshot()
         self.assertIn("--format=csv,noheader,nounits", run.call_args.args[0])
-        gpu, = snap["gpus"]
-        self.assertEqual((gpu["index"], gpu["name"], gpu["util_pct"], gpu["vram_pct"]),
-                         (0, "NVIDIA test card", 12, 12.5))
+        (gpu,) = snap["gpus"]
+        self.assertEqual(
+            (gpu["index"], gpu["name"], gpu["util_pct"], gpu["vram_pct"]), (0, "NVIDIA test card", 12, 12.5)
+        )
         self.assertEqual(gpu["power_w"], 6)
         self.assertIsNone(gpu["fan_pct"])
         self.assertEqual(snap["top_vram"], [])
@@ -170,11 +211,18 @@ class ChangeTests(unittest.TestCase):
         self.assertEqual(report["since_s"], 11)
         self.assertEqual(set(report), {"since_s", "items", "snapshot"})
         items = {item["metric"]: item for item in report["items"]}
-        self.assertEqual(set(items), {"cpu_pct", "mem_used_mb", "gpu0_vram_used_mb",
-                                     "swap_used_mb", "gpu0_util_pct"})
-        self.assertEqual(items["cpu_pct"], {"metric": "cpu_pct", "from": 10, "to": 35,
-                                            "unit": "%", "kind": "delta",
-                                            "detail": "top: python3 train.py 60%"})
+        self.assertEqual(set(items), {"cpu_pct", "mem_used_mb", "gpu0_vram_used_mb", "swap_used_mb", "gpu0_util_pct"})
+        self.assertEqual(
+            items["cpu_pct"],
+            {
+                "metric": "cpu_pct",
+                "from": 10,
+                "to": 35,
+                "unit": "%",
+                "kind": "delta",
+                "detail": "top: python3 train.py 60%",
+            },
+        )
         self.assertEqual(items["mem_used_mb"]["detail"], "top: python3 train.py 4 GB")
         self.assertEqual(items["gpu0_vram_used_mb"]["detail"], "top: python3 train.py 2 GB")
         self.assertIsNone(self.sampler.changes("claude"))
@@ -184,20 +232,17 @@ class ChangeTests(unittest.TestCase):
         self.sensors.ram = 8400
         self.assertIsNone(self.sampler.changes("client"))
         self.sample(ram=8500)
-        up, = self.sampler.changes("client")["items"]
-        self.assertEqual((up["metric"], up["kind"], up["from"], up["to"]),
-                         ("mem_pct", "crossed_up", 84, 85))
+        (up,) = self.sampler.changes("client")["items"]
+        self.assertEqual((up["metric"], up["kind"], up["from"], up["to"]), ("mem_pct", "crossed_up", 84, 85))
         self.sample(ram=8300)
         self.assertIsNone(self.sampler.changes("client"))
         self.assertEqual(self.sampler.changes("client", force=True)["items"], [])
         self.sample(ram=8490)
         self.assertIsNone(self.sampler.changes("client"))
         self.sample(ram=8200)
-        down, = self.sampler.changes("client")["items"]
-        self.assertEqual((down["metric"], down["kind"], down["from"], down["to"]),
-                         ("mem_pct", "crossed_down", 83, 82))
-        self.assertEqual([event["items"][0]["kind"] for event in self.sampler.events()],
-                         ["crossed_up", "crossed_down"])
+        (down,) = self.sampler.changes("client")["items"]
+        self.assertEqual((down["metric"], down["kind"], down["from"], down["to"]), ("mem_pct", "crossed_down", 83, 82))
+        self.assertEqual([event["items"][0]["kind"] for event in self.sampler.events()], ["crossed_up", "crossed_down"])
 
     def test_other_crossings_and_temperature_delta(self):
         self.sensors.ram = 9300
@@ -211,9 +256,15 @@ class ChangeTests(unittest.TestCase):
         report = self.sampler.changes("client")
         self.assertCountEqual(
             [(item["metric"], item["kind"]) for item in report["items"]],
-            [("cpu_pct", "crossed_up"), ("cpu_temp_c", "crossed_up"), ("cpu_temp_c", "crossed_up"),
-             ("gpu0_temp_c", "delta"), ("gpu0_vram_pct", "crossed_up"),
-             ("nvme0_temp_c", "crossed_up"), ("mem_pct", "crossed_up")],
+            [
+                ("cpu_pct", "crossed_up"),
+                ("cpu_temp_c", "crossed_up"),
+                ("cpu_temp_c", "crossed_up"),
+                ("gpu0_temp_c", "delta"),
+                ("gpu0_vram_pct", "crossed_up"),
+                ("nvme0_temp_c", "crossed_up"),
+                ("mem_pct", "crossed_up"),
+            ],
         )
 
     def test_smoothing_ignores_a_single_spike(self):
@@ -248,7 +299,7 @@ class ChangeTests(unittest.TestCase):
         self.sample(ram=7400)
         self.assertEqual(self.sampler.changes("client", force=True)["items"], [])
         self.sample(ram=5100)
-        item, = self.sampler.changes("client")["items"]
+        (item,) = self.sampler.changes("client")["items"]
         self.assertEqual((item["from"], item["to"]), (7400, 5100))
 
     def test_threshold_overrides_and_lru(self):
@@ -269,7 +320,7 @@ class ChangeTests(unittest.TestCase):
         self.sample(cpu_temp=70)
         self.assertIsNone(self.sampler.changes("client"))
         self.sample(cpu_temp=82)
-        item, = self.sampler.changes("client")["items"]
+        (item,) = self.sampler.changes("client")["items"]
         self.assertEqual((item["from"], item["to"], item["kind"]), (70, 82, "crossed_up"))
 
     def test_snapshot_top_limit_and_returned_data_isolated(self):
@@ -287,8 +338,10 @@ class ChangeTests(unittest.TestCase):
         for index in range(9):
             self.sample(seconds=2, cpu=index, has_gpu=index < 6)
         history = self.sampler.history(points=3)
-        self.assertEqual(set(history), {"interval_s", "ts", "cpu_pct", "mem_used_mb", "gpu_util_pct",
-                                        "vram_used_mb", "cpu_temp_c", "gpu_temp_c"})
+        self.assertEqual(
+            set(history),
+            {"interval_s", "ts", "cpu_pct", "mem_used_mb", "gpu_util_pct", "vram_used_mb", "cpu_temp_c", "gpu_temp_c"},
+        )
         self.assertEqual(history["interval_s"], 4.0)
         self.assertEqual(history["cpu_pct"], [4, 6, 8])
         self.assertEqual(history["ts"], [1_700_000_010.0, 1_700_000_014.0, 1_700_000_018.0])
@@ -306,11 +359,10 @@ class ChangeTests(unittest.TestCase):
         self.sample(seconds=10, cpu=55)
         self.assertEqual(self.sampler.events(), [])
         self.sample(seconds=10)
-        event, = self.sampler.events()
+        (event,) = self.sampler.events()
         self.assertEqual(event["id"], 1)
-        delta, = event["items"]
-        self.assertEqual((delta["metric"], delta["from"], delta["to"], delta["kind"]),
-                         ("cpu_pct", 10, 55, "delta"))
+        (delta,) = event["items"]
+        self.assertEqual((delta["metric"], delta["from"], delta["to"], delta["kind"]), ("cpu_pct", 10, 55, "delta"))
         self.assertEqual(len(event["text"].splitlines()), 1)
         self.sample(seconds=2)
         self.assertEqual(self.sampler.events(since_id=1), [])

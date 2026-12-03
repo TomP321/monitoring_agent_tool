@@ -10,13 +10,37 @@ from pcctl.client import DaemonError, DaemonUnavailable
 
 # Selected fields of a running daemon's perf snapshot on this machine.
 SNAPSHOT = {
-    "cpu": {"pct": 4.0, "core_max_pct": 25.8, "cores": 24, "load1": 0.85,
-            "freq_mhz": 2749.0, "temp_c": 50.1, "pct_avg": 4.5},
-    "mem": {"total_mb": 30971.9, "used_mb": 4545.6, "avail_mb": 26426.3, "pct": 14.7,
-            "swap_used_mb": 0, "swap_total_mb": 8192.0},
-    "gpus": [{"index": 0, "name": "NVIDIA GeForce RTX 4070 SUPER", "util_pct": 9,
-              "vram_used_mb": 1377.9, "vram_total_mb": 12282.0, "vram_pct": 11.2,
-              "temp_c": 43, "power_w": 23.0, "fan_pct": 0, "util_avg": 9.4}],
+    "cpu": {
+        "pct": 4.0,
+        "core_max_pct": 25.8,
+        "cores": 24,
+        "load1": 0.85,
+        "freq_mhz": 2749.0,
+        "temp_c": 50.1,
+        "pct_avg": 4.5,
+    },
+    "mem": {
+        "total_mb": 30971.9,
+        "used_mb": 4545.6,
+        "avail_mb": 26426.3,
+        "pct": 14.7,
+        "swap_used_mb": 0,
+        "swap_total_mb": 8192.0,
+    },
+    "gpus": [
+        {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "util_pct": 9,
+            "vram_used_mb": 1377.9,
+            "vram_total_mb": 12282.0,
+            "vram_pct": 11.2,
+            "temp_c": 43,
+            "power_w": 23.0,
+            "fan_pct": 0,
+            "util_avg": 9.4,
+        }
+    ],
 }
 
 
@@ -30,18 +54,24 @@ class AgentTests(unittest.TestCase):
             {"key": "newer", "state": "working", "seen": 18},
             {"key": "missing", "state": "working", "seen": None},
         ]
-        self.assertEqual([agent["key"] for agent in panel.ordered_agents(agents)],
-                         ["waiting", "newer", "older", "missing", "idle", "unknown"])
+        self.assertEqual(
+            [agent["key"] for agent in panel.ordered_agents(agents)],
+            ["waiting", "newer", "older", "missing", "idle", "unknown"],
+        )
 
     def test_badges_and_time(self):
-        for state, text in (("waiting", "ASPETTA TE"), ("working", "AL LAVORO"),
-                            ("idle", "FERMO"), ("unknown", "—")):
+        for state, text in (("waiting", "ASPETTA TE"), ("working", "AL LAVORO"), ("idle", "FERMO"), ("unknown", "—")):
             with self.subTest(state=state):
                 self.assertEqual(panel.agent_state({"state": state}), (state, text))
         self.assertEqual(panel.agent_state({"alive": False, "state": "working"}), ("ended", "TERMINATO"))
-        for seconds, age, elapsed in ((None, "", ""), (0, "da 0 s", "0:00"), (42, "da 42 s", "0:42"),
-                                      (199, "da 3 min", "3:19"), (3661, "da 1 h", "1:01:01"),
-                                      (90000, "da 1 g", "25:00:00")):
+        for seconds, age, elapsed in (
+            (None, "", ""),
+            (0, "da 0 s", "0:00"),
+            (42, "da 42 s", "0:42"),
+            (199, "da 3 min", "3:19"),
+            (3661, "da 1 h", "1:01:01"),
+            (90000, "da 1 g", "25:00:00"),
+        ):
             with self.subTest(seconds=seconds):
                 self.assertEqual(panel.age(seconds), age)
                 self.assertEqual(panel.elapsed(seconds), elapsed)
@@ -81,8 +111,10 @@ class NewsTests(unittest.TestCase):
         known = {}
         self.news(known, self.agent("working", 0), self.agent("working", 0, key="codex:2"), now=1)
         self.assertEqual(self.news(known, self.agent("idle", 20), self.agent("working", 0, key="codex:2"), now=20), [])
-        self.assertEqual(self.news(known, self.agent("idle", 20), self.agent("idle", 300, key="codex:2"), now=300),
-                         [("finished", "codex:2")])
+        self.assertEqual(
+            self.news(known, self.agent("idle", 20), self.agent("idle", 300, key="codex:2"), now=300),
+            [("finished", "codex:2")],
+        )
 
     def test_an_agent_that_exits_is_not_a_finished_turn_but_stops_waiting(self):
         known = {}
@@ -98,10 +130,17 @@ class NewsTests(unittest.TestCase):
 
 class ActivityTests(unittest.TestCase):
     def setUp(self):
-        self.entry = {"t": datetime(2026, 11, 28, 14, 2, 11).timestamp(), "op": "shell",
-                      "agent": "codex", "key": "codex:10746", "cwd": "/home/me/project",
-                      "d": {"cmd": "pytest -v\npython script.py", "exit": 1}, "ms": 123.5,
-                      "focus": {"app": "Firefox", "title": "Caffè e Straße"}, "err": "Permission denied"}
+        self.entry = {
+            "t": datetime(2026, 11, 28, 14, 2, 11).timestamp(),
+            "op": "shell",
+            "agent": "codex",
+            "key": "codex:10746",
+            "cwd": "/home/me/project",
+            "d": {"cmd": "pytest -v\npython script.py", "exit": 1},
+            "ms": 123.5,
+            "focus": {"app": "Firefox", "title": "Caffè e Straße"},
+            "err": "Permission denied",
+        }
         self.row = panel.activity_row(self.entry)
 
     def test_row_reuses_journal_labels_and_keeps_details(self):
@@ -196,16 +235,17 @@ class HardwareTests(unittest.TestCase):
         meters = panel.hardware_meters(SNAPSHOT)
         self.assertEqual(len(meters), len(expected))
         for actual, wanted in zip(meters, expected):
-            self.assertEqual((actual.label, actual.text, actual.warning),
-                             (wanted.label, wanted.text, wanted.warning))
+            self.assertEqual((actual.label, actual.text, actual.warning), (wanted.label, wanted.text, wanted.warning))
             self.assertAlmostEqual(actual.fraction, wanted.fraction)
 
     def test_missing_metrics_thresholds_and_multiple_gpus(self):
         self.assertEqual(panel.hardware_meters({}), [])
-        self.assertEqual(panel.hardware_meters({"cpu": {"pct": 0.0}, "gpus": []}),
-                         [panel.Meter("CPU", "0%", 0, False)])
-        snapshot = {"cpu": {"pct": 85, "temp_c": 80.1}, "mem": {"used_mb": 900, "total_mb": 1000},
-                    "gpus": [{"index": 0, "util_pct": 100}, {"index": 2, "temp_c": 80}]}
+        self.assertEqual(panel.hardware_meters({"cpu": {"pct": 0.0}, "gpus": []}), [panel.Meter("CPU", "0%", 0, False)])
+        snapshot = {
+            "cpu": {"pct": 85, "temp_c": 80.1},
+            "mem": {"used_mb": 900, "total_mb": 1000},
+            "gpus": [{"index": 0, "util_pct": 100}, {"index": 2, "temp_c": 80}],
+        }
         meters = panel.hardware_meters(snapshot)
         self.assertEqual([meter.label for meter in meters], ["CPU", "Temp. CPU", "RAM", "GPU 0", "Temp. GPU 2"])
         self.assertEqual([meter.warning for meter in meters], [False, True, True, True, False])
@@ -218,16 +258,24 @@ class DaemonTests(unittest.TestCase):
         with patch.object(panel, "Client") as make_client:
             client = make_client.return_value
             reply = {"agents": [{"key": "codex:1"}], "now": 123.0}
-            client.call.side_effect = [DaemonError("unknown method 'agents'"), {"snapshot": SNAPSHOT},
-                                       DaemonUnavailable("restarting"), reply, {"snapshot": SNAPSHOT}]
+            client.call.side_effect = [
+                DaemonError("unknown method 'agents'"),
+                {"snapshot": SNAPSHOT},
+                DaemonUnavailable("restarting"),
+                reply,
+                {"snapshot": SNAPSHOT},
+            ]
             panel._daemon_worker(stop, emit)
             make_client.assert_called_once_with("panel", autostart=True, timeout=3.0)
             client.close.assert_called_once_with()
-            self.assertEqual([call.args for call in emit.call_args_list], [
-                ([], None, SNAPSHOT, "dati degli agenti non disponibili"),
-                ([], None, {}, "demone non raggiungibile"),
-                (reply["agents"], 123.0, SNAPSHOT, "demone connesso"),
-            ])
+            self.assertEqual(
+                [call.args for call in emit.call_args_list],
+                [
+                    ([], None, SNAPSHOT, "dati degli agenti non disponibili"),
+                    ([], None, {}, "demone non raggiungibile"),
+                    (reply["agents"], 123.0, SNAPSHOT, "demone connesso"),
+                ],
+            )
             client.call.assert_any_call("perf", kind="snapshot", text=False)
 
 

@@ -6,6 +6,7 @@ actually ran, whoever started it, including what a script or a build spawned. Th
 library loaded into every dynamically linked program (sandbox/image/src/exectrace.c). Statically linked
 programs do not announce themselves; what they start does.
 """
+
 import json
 import os
 import socket
@@ -15,9 +16,11 @@ import time
 sys.path.insert(0, os.environ.get("PCCTL_ROOT") or "/opt/pcctl")
 try:
     from pcctl.activity import redact
-except Exception:                                         # the trail matters more than blanking secrets in it
+except Exception:  # the trail matters more than blanking secrets in it
+
     def redact(text):
         return text
+
 
 SOCK = os.environ.get("SANDBOX_EXEC_SOCKET") or "/run/sandbox/exec.sock"
 OUT = os.path.join(os.path.expanduser("~"), ".local", "state", "sandbox", "exec.jsonl")
@@ -42,7 +45,7 @@ def main():
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
     s.bind(SOCK)
-    os.chmod(SOCK, 0o666)                                 # programs of any user, root included, report here
+    os.chmod(SOCK, 0o666)  # programs of any user, root included, report here
     me = os.getpid()
     f = open(OUT, "a", encoding="utf-8")
     print(f"recording every program start -> {OUT}", flush=True)
@@ -57,11 +60,17 @@ def main():
             continue
         argv = [a.decode("utf-8", "replace") for a in cmd.split(b"\0") if a]
         line = redact(" ".join(argv))
-        entry = {"t": round(time.time(), 3), "pid": pid, "ppid": ppid, "uid": uid,
-                 "cwd": cwd.decode("utf-8", "replace"), "cmd": line[:ARG_LIMIT]}
+        entry = {
+            "t": round(time.time(), 3),
+            "pid": pid,
+            "ppid": ppid,
+            "uid": uid,
+            "cwd": cwd.decode("utf-8", "replace"),
+            "cmd": line[:ARG_LIMIT],
+        }
         if len(line) > ARG_LIMIT:
             entry["chars"] = len(line)
-        try:                                              # the file was removed or replaced: start a new one
+        try:  # the file was removed or replaced: start a new one
             if os.stat(OUT).st_ino != os.fstat(f.fileno()).st_ino:
                 raise OSError
         except OSError:

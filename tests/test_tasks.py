@@ -53,18 +53,27 @@ class TaskTest(unittest.TestCase):
         self.fail("the task did not end")
 
     def test_message_and_files_in_answer_and_files_out_then_reply(self):
-        d, meta, _p = tasks.create("claude", "make png", [
-            {"name": "data/a.csv", "content": "x,y\n1,2\n"},
-            {"name": "b.bin", "content_base64": base64.b64encode(b"\0\1\2").decode()}], None, self.env)
+        d, meta, _p = tasks.create(
+            "claude",
+            "make png",
+            [
+                {"name": "data/a.csv", "content": "x,y\n1,2\n"},
+                {"name": "b.bin", "content_base64": base64.b64encode(b"\0\1\2").decode()},
+            ],
+            None,
+            self.env,
+        )
         self.assertEqual(open(os.path.join(d, "in", "data", "a.csv")).read(), "x,y\n1,2\n")
         self.wait(d, meta)
         done, code, msg, info = tasks.turn_result(d, meta, 1)
         self.assertEqual((done, code, msg, info["total_cost_usd"]), (True, 0, "done: make png", 0.01))
-        tasks.turn_result(d, meta, 1)                         # read twice: the limits are written down once
+        tasks.turn_result(d, meta, 1)  # read twice: the limits are written down once
         lim = [json.loads(x) for x in open(tasks.LIMITS)]
-        self.assertEqual(len(lim), 2)                         # start and end of the turn
-        self.assertEqual((lim[0]["source"], lim[0]["five_hour"]["used_pct"], lim[0]["seven_day"]["used_pct"]),
-                         ("task-start", 27.0, 33.0))
+        self.assertEqual(len(lim), 2)  # start and end of the turn
+        self.assertEqual(
+            (lim[0]["source"], lim[0]["five_hour"]["used_pct"], lim[0]["seven_day"]["used_pct"]),
+            ("task-start", 27.0, 33.0),
+        )
         self.assertEqual((lim[1]["source"], lim[1]["five_hour"]["used_pct"]), ("task-end", 31.0))
         self.assertLessEqual(lim[0]["t"], lim[1]["t"])
         files = tasks.out_files(d)
@@ -118,6 +127,7 @@ class LauncherTaskTest(unittest.TestCase):
         TaskTest.setUp(self)
         import http.server
         import threading
+
         calls = self.calls = []
         test = self
 
@@ -140,15 +150,25 @@ class LauncherTaskTest(unittest.TestCase):
                     return self.reply({"error": "6 tasks are already running"}, 409)
                 d = os.path.join(tasks.ROOT, doc["task"])
                 test.proc = __import__("subprocess").Popen(
-                    [sys.executable, "-c", "import sys; sys.path.insert(0, %r); from pcctl import tasks, taskview; "
-                     "taskview.open_window = lambda *a: None; sys.exit(tasks.run_turn(%r, %d))"
-                     % (ROOT, d, doc["turn"])], env=test.env)
+                    [
+                        sys.executable,
+                        "-c",
+                        "import sys; sys.path.insert(0, %r); from pcctl import tasks, taskview; "
+                        "taskview.open_window = lambda *a: None; sys.exit(tasks.run_turn(%r, %d))"
+                        % (ROOT, d, doc["turn"]),
+                    ],
+                    env=test.env,
+                )
                 self.reply({"exec": "e%d" % doc["turn"], "container": "sandbox-task-x"})
 
             def do_GET(self):
                 n = len(calls)
-                self.reply({"worker": "running", "turn": {"n": n, "exec": "e%d" % n,
-                                                          "running": test.proc.poll() is None and not test.gone}})
+                self.reply(
+                    {
+                        "worker": "running",
+                        "turn": {"n": n, "exec": "e%d" % n, "running": test.proc.poll() is None and not test.gone},
+                    }
+                )
 
         self.refuse = self.gone = False
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
@@ -169,7 +189,7 @@ class LauncherTaskTest(unittest.TestCase):
         done, code, msg, _info = tasks.turn_result(d, meta, 1)
         self.assertEqual((done, code), (True, 0))
         self.assertIn("done: hello", msg)
-        self.gone = True                       # the container went away during the next turn, without an answer
+        self.gone = True  # the container went away during the next turn, without an answer
         d, meta, _p = tasks.reply(meta["id"], "again", [], self.env)
         self.proc.kill()
         self.proc.wait()

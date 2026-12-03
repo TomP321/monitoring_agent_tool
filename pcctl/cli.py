@@ -76,9 +76,12 @@ and prompts; "journal_tools": false records desktop use only; "journal": false s
 
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="pcctl", description="Desktop control, screen feedback and performance "
-                                "telemetry for AI agents (GNOME/Wayland).", epilog=EPILOG,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="pcctl",
+        description="Desktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--version", action="version", version=f"pcctl {__version__}")
     sub = p.add_subparsers(dest="cmd", metavar="command")
 
@@ -89,13 +92,25 @@ def build_parser():
     s = sub.add_parser("screenshot", aliases=["shot"], help="capture the screen to a file")
     s.add_argument("-o", "--output", help="file to write (default: a new file in the runtime dir)")
     s.add_argument("-m", "--monitor", default=None)
-    s.add_argument("-r", "--region", nargs=4, type=float, metavar=("X", "Y", "W", "H"),
-                   help="capture only this pixel region of the monitor")
+    s.add_argument(
+        "-r",
+        "--region",
+        nargs=4,
+        type=float,
+        metavar=("X", "Y", "W", "H"),
+        help="capture only this pixel region of the monitor",
+    )
     s.add_argument("--native", action="store_true", help="do not downscale")
     s.add_argument("--max-side", type=int, default=None)
     s.add_argument("-f", "--format", choices=["auto", "png", "jpeg"], default=None)
-    s.add_argument("-w", "--wait", type=int, default=None, metavar="MS",
-                   help="wait MS, then until the screen is still, before capturing")
+    s.add_argument(
+        "-w",
+        "--wait",
+        type=int,
+        default=None,
+        metavar="MS",
+        help="wait MS, then until the screen is still, before capturing",
+    )
 
     s = sub.add_parser("click", help="click at X Y")
     s.add_argument("x", type=float), s.add_argument("y", type=float)
@@ -105,8 +120,14 @@ def build_parser():
 
     s = sub.add_parser("move", help="move the pointer to X Y")
     s.add_argument("x", type=float), s.add_argument("y", type=float)
-    s.add_argument("-d", "--duration", type=int, default=0, metavar="MS",
-                   help="glide there in MS milliseconds instead of jumping, so that it can be followed")
+    s.add_argument(
+        "-d",
+        "--duration",
+        type=int,
+        default=0,
+        metavar="MS",
+        help="glide there in MS milliseconds instead of jumping, so that it can be followed",
+    )
     pos(s)
 
     s = sub.add_parser("drag", help="drag from X1 Y1 to X2 Y2")
@@ -148,24 +169,41 @@ def build_parser():
     s.add_argument("--history", type=int, metavar="SECONDS"), s.add_argument("--events", action="store_true")
     s.add_argument("--top", type=int, default=5)
 
-    s = sub.add_parser("record", help="record a monitor to a video file: start | stop | status | list | frames",
-                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=RECORD_EPILOG)
+    s = sub.add_parser(
+        "record",
+        help="record a monitor to a video file: start | stop | status | list | frames",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=RECORD_EPILOG,
+    )
     s.add_argument("action", choices=["start", "stop", "status", "list", "frames"])
-    s.add_argument("target", nargs="?", help="stop: recording id (default: the one running); "
-                                             "frames: video file or recording id (default: the latest)")
+    s.add_argument(
+        "target",
+        nargs="?",
+        help="stop: recording id (default: the one running); frames: video file or recording id (default: the latest)",
+    )
     s.add_argument("-m", "--monitor", default=None, help="monitor index or connector (default: the agents' one)")
     s.add_argument("-t", "--seconds", type=float, default=None, help="stop by itself after this many seconds")
     s.add_argument("--fps", type=int, default=None, help="frames per second at most (default 30)")
-    s.add_argument("--max-side", type=int, default=None,
-                   help="longest side in pixels: of the video for start (default native), of the stills for frames")
-    s.add_argument("-o", "--output", help="start: video file to write (.webm or .mp4); frames: folder for the "
-                                         "stills")
-    s.add_argument("--mp4", dest="format", action="store_const", const="mp4", default=None,
-                   help="start: record MP4 (H.264) instead of the default format")
+    s.add_argument(
+        "--max-side",
+        type=int,
+        default=None,
+        help="longest side in pixels: of the video for start (default native), of the stills for frames",
+    )
+    s.add_argument("-o", "--output", help="start: video file to write (.webm or .mp4); frames: folder for the stills")
+    s.add_argument(
+        "--mp4",
+        dest="format",
+        action="store_const",
+        const="mp4",
+        default=None,
+        help="start: record MP4 (H.264) instead of the default format",
+    )
     s.add_argument("--webm", dest="format", action="store_const", const="webm", help="start: record WebM (VP8)")
     s.add_argument("-n", "--frames", type=int, default=None, help="frames: how many stills (default 6)")
-    s.add_argument("--wait", action="store_true", help="start: return only when the recording has ended "
-                                                       "(Ctrl+C stops it)")
+    s.add_argument(
+        "--wait", action="store_true", help="start: return only when the recording has ended (Ctrl+C stops it)"
+    )
 
     sub.add_parser("monitors", help="list monitors")
     sub.add_parser("status", help="daemon and session status (JSON)")
@@ -173,23 +211,34 @@ def build_parser():
     s.add_argument("action", choices=["open", "close", "release", "status"])
     s = sub.add_parser("doctor", help="check the whole installation and print what is wrong")
     s = sub.add_parser("ensure", help="install/repair: daemon, MCP registration, hooks, extension")
-    u = sub.add_parser("uninstall", help="remove what ensure installed: daemon, MCP registration, hooks, notes, extension link, command (sources, settings and journal stay)")
+    u = sub.add_parser(
+        "uninstall",
+        help="remove what ensure installed: daemon, MCP registration, hooks, notes, extension link, command (sources, settings and journal stay)",
+    )
     u.add_argument("--check", action="store_true", help="only say what would be removed")
-    s.add_argument("-q", "--quiet", action="store_true"), s.add_argument("--check", action="store_true",
-                                                                         help="report only, change nothing")
+    (
+        s.add_argument("-q", "--quiet", action="store_true"),
+        s.add_argument("--check", action="store_true", help="report only, change nothing"),
+    )
     s = sub.add_parser("selftest", help="end-to-end test with a temporary full-screen window")
     s.add_argument("-m", "--monitor", type=int, default=None)
-    s = sub.add_parser("mcp", help="run the MCP server on stdio (used by Claude Code / Codex), or over HTTP "
-                                   "with --http for clients on other machines",
-                       description="Without options: the MCP server on stdio. With --http: the same server over "
-                                   "HTTP (POST /mcp), plus the tools a remote client needs (shell, files, log, "
-                                   "agents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS "
-                                   "(a file, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; "
-                                   "without keys only loopback clients are served. Put a TLS reverse proxy in "
-                                   "front of it (see sandbox/).")
+    s = sub.add_parser(
+        "mcp",
+        help="run the MCP server on stdio (used by Claude Code / Codex), or over HTTP "
+        "with --http for clients on other machines",
+        description="Without options: the MCP server on stdio. With --http: the same server over "
+        "HTTP (POST /mcp), plus the tools a remote client needs (shell, files, log, "
+        "agents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS "
+        "(a file, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; "
+        "without keys only loopback clients are served. Put a TLS reverse proxy in "
+        "front of it (see sandbox/).",
+    )
     s.add_argument("--http", metavar="HOST:PORT", help="serve MCP over HTTP on this address, e.g. 127.0.0.1:8765")
-    s.add_argument("--no-auth", action="store_true",
-                   help="with --http: do not ask for an API key (only behind a proxy that authenticates)")
+    s.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="with --http: do not ask for an API key (only behind a proxy that authenticates)",
+    )
     sub.add_parser("daemon", help="run the daemon in the foreground")
     sub.add_parser("stop", help="stop the daemon")
     s = sub.add_parser("overlay", help="preview the band shown while an agent uses the PC: show|hide|status")
@@ -197,46 +246,80 @@ def build_parser():
     s.add_argument("kind", nargs="?", choices=["claude", "codex", "other"], default="claude")
     s.add_argument("-s", "--seconds", type=float, default=5.0, help="how long to show it (default 5)")
     s.add_argument("-m", "--monitor", default=None, help="only on this monitor (default: every monitor)")
-    sub.add_parser("hook", help="agent hook entry point (session-start | prompt | pre-tool | post-tool | "
-                                "tool-failed | notify | stop | session-end)")
+    sub.add_parser(
+        "hook",
+        help="agent hook entry point (session-start | prompt | pre-tool | post-tool | "
+        "tool-failed | notify | stop | session-end)",
+    )
     s = sub.add_parser("agents", help="the agents running on this PC and what each one is doing right now")
-    s.add_argument("--json", action="store_true"), s.add_argument("-w", "--watch", action="store_true",
-                                                                  help="refresh every second (Ctrl+C to stop)")
-    s = sub.add_parser("task-view", help="follow a task of the HTTP gateway live: TASK_DIR N (what the agent "
-                                         "does in message N)")
+    (
+        s.add_argument("--json", action="store_true"),
+        s.add_argument("-w", "--watch", action="store_true", help="refresh every second (Ctrl+C to stop)"),
+    )
+    s = sub.add_parser(
+        "task-view", help="follow a task of the HTTP gateway live: TASK_DIR N (what the agent does in message N)"
+    )
     s.add_argument("rest", nargs=argparse.REMAINDER)
-    s = sub.add_parser("task-run", help="run message N of a gateway task here, in the foreground: TASK_DIR N "
-                                        "(inside the task's own container of a sandbox)")
+    s = sub.add_parser(
+        "task-run",
+        help="run message N of a gateway task here, in the foreground: TASK_DIR N "
+        "(inside the task's own container of a sandbox)",
+    )
     s.add_argument("dir"), s.add_argument("n", type=int)
     s = sub.add_parser("panel", help="open the window that follows the agents live")
     s.add_argument("--demo", action="store_true", help="show made-up agents and activity instead of the real ones")
-    s = sub.add_parser("log", help="activity journal: what agents did on this PC (commands, files, desktop)",
-                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=LOG_EPILOG,
-                       description="Show the activity journal: every shell command, file change, read and search "
-                                   "an agent made, the prompts it received, and every screenshot, click, key "
-                                   "press, typed text, clipboard access and window action that went through "
-                                   "pcctl, with the agent behind it and the window it landed in.")
-    s.add_argument("-n", "--lines", type=int, default=None, metavar="N",
-                   help="show the newest N operations (default 40; everything when a period is given; 0 = all)")
+    s = sub.add_parser(
+        "log",
+        help="activity journal: what agents did on this PC (commands, files, desktop)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=LOG_EPILOG,
+        description="Show the activity journal: every shell command, file change, read and search "
+        "an agent made, the prompts it received, and every screenshot, click, key "
+        "press, typed text, clipboard access and window action that went through "
+        "pcctl, with the agent behind it and the window it landed in.",
+    )
+    s.add_argument(
+        "-n",
+        "--lines",
+        type=int,
+        default=None,
+        metavar="N",
+        help="show the newest N operations (default 40; everything when a period is given; 0 = all)",
+    )
     s.add_argument("-f", "--follow", action="store_true", help="keep running and print operations as they happen")
-    s.add_argument("--since", metavar="WHEN", help="from this moment: 30m, 2h, 3d, today, yesterday, 16:30, "
-                                                   "2026-11-28, '2026-11-28 16:30'")
+    s.add_argument(
+        "--since",
+        metavar="WHEN",
+        help="from this moment: 30m, 2h, 3d, today, yesterday, 16:30, 2026-11-28, '2026-11-28 16:30'",
+    )
     s.add_argument("--until", metavar="WHEN", help="up to this moment (same formats)")
-    s.add_argument("--agent", metavar="WHO", help="claude, codex, other, manual, or one session such as "
-                                                  "claude:4821")
-    s.add_argument("--op", metavar="OPS", help="only these operations, comma separated: shell, edit, read, search, "
-                                               "web, subagent, tool, prompt, turn_end, waiting, screenshot, click, "
-                                               "move, drag, scroll, key, type, clipboard_get, clipboard_set, "
-                                               "windows, window, record, session")
-    s.add_argument("-k", "--kind", metavar="KINDS",
-                   help="only these kinds, comma separated: desktop (input, clipboard, windows), shell (commands), "
-                        "file (changes), look (screenshots, reads, searches, web), agent (prompts, turns), other")
-    s.add_argument("-a", "--acts", action="store_true",
-                   help="only operations that change something (hide screenshots, lists, reads, searches, prompts)")
+    s.add_argument("--agent", metavar="WHO", help="claude, codex, other, manual, or one session such as claude:4821")
+    s.add_argument(
+        "--op",
+        metavar="OPS",
+        help="only these operations, comma separated: shell, edit, read, search, "
+        "web, subagent, tool, prompt, turn_end, waiting, screenshot, click, "
+        "move, drag, scroll, key, type, clipboard_get, clipboard_set, "
+        "windows, window, record, session",
+    )
+    s.add_argument(
+        "-k",
+        "--kind",
+        metavar="KINDS",
+        help="only these kinds, comma separated: desktop (input, clipboard, windows), shell (commands), "
+        "file (changes), look (screenshots, reads, searches, web), agent (prompts, turns), other",
+    )
+    s.add_argument(
+        "-a",
+        "--acts",
+        action="store_true",
+        help="only operations that change something (hide screenshots, lists, reads, searches, prompts)",
+    )
     s.add_argument("-e", "--errors", action="store_true", help="only operations that failed")
     s.add_argument("-g", "--grep", metavar="TEXT", help="only lines containing TEXT (case-insensitive)")
-    s.add_argument("--summary", action="store_true", help="one block per agent session instead of one line per "
-                                                          "operation")
+    s.add_argument(
+        "--summary", action="store_true", help="one block per agent session instead of one line per operation"
+    )
     s.add_argument("--json", action="store_true", help="raw journal lines (JSON), e.g. for jq")
     s.add_argument("--path", action="store_true", help="print where the journal file is and exit")
     return p
@@ -265,39 +348,50 @@ def main(argv):
         return 0
     if cmd == "daemon":
         from .daemon import main as daemon_main
+
         return daemon_main()
     if cmd == "mcp":
         if args.http:
             from .gateway import main as gateway_main
+
             return gateway_main(args.http, no_auth=args.no_auth)
         from .mcp import main as mcp_main
+
         return mcp_main()
     if cmd == "ensure":
         from .ensure import main as ensure_main
+
         return ensure_main(quiet=args.quiet, check=args.check)
     if cmd == "doctor":
         from .ensure import doctor
+
         return doctor()
     if cmd == "uninstall":
         from .ensure import uninstall_main
+
         return uninstall_main(check=args.check)
     if cmd == "log":
         from . import journal
+
         try:
             return journal.main(args)
         except BrokenPipeError:
             return 0
     if cmd == "task-view":
         from .taskview import main as taskview_main
+
         return taskview_main(args.rest)
     if cmd == "task-run":
         from .tasks import run_turn
+
         return run_turn(os.path.abspath(args.dir), args.n)
     if cmd == "panel":
         from .panel import main as panel_main
+
         return panel_main(["--demo"] if args.demo else [])
     if cmd == "selftest":
         from .selftest import main as selftest_main
+
         return selftest_main(args.monitor)
     try:
         return run(cmd, args)
@@ -310,9 +404,16 @@ def main(argv):
 
 def record(c, args, out):
     if args.action == "start":
-        info = c.call("record", action="start", monitor=_mon(args), fps=args.fps, seconds=args.seconds,
-                      max_side=args.max_side, path=os.path.abspath(args.output) if args.output else None,
-                      format=args.format)
+        info = c.call(
+            "record",
+            action="start",
+            monitor=_mon(args),
+            fps=args.fps,
+            seconds=args.seconds,
+            max_side=args.max_side,
+            path=os.path.abspath(args.output) if args.output else None,
+            format=args.format,
+        )
         if not args.wait:
             out(info)
             return 0
@@ -329,15 +430,25 @@ def record(c, args, out):
         out(c.call("record", action="status"))
     elif args.action == "list":
         from . import journal, videos
+
         status = c.call("record", action="status")
-        found = videos.library(status["directory"], videos.notes(journal.collect(keep=videos.is_record)),
-                               [r["path"] for r in status["active"]])
+        found = videos.library(
+            status["directory"],
+            videos.notes(journal.collect(keep=videos.is_record)),
+            [r["path"] for r in status["active"]],
+        )
         print(videos.format_library(found, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")))
     else:
         target = args.target
         is_file = bool(target) and os.path.exists(target)
-        r = c.call("record", action="frames", frames=args.frames or 6, max_side=args.max_side,
-                   path=os.path.abspath(target) if is_file else None, id=None if is_file else target)
+        r = c.call(
+            "record",
+            action="frames",
+            frames=args.frames or 6,
+            max_side=args.max_side,
+            path=os.path.abspath(target) if is_file else None,
+            id=None if is_file else target,
+        )
         folder = args.output or os.path.join(config.RUNTIME_DIR, f"frames-{time.strftime('%H%M%S')}-{os.getpid()}")
         os.makedirs(folder, mode=0o700, exist_ok=True)
         for i, f in enumerate(r["frames"], 1):
@@ -352,7 +463,8 @@ def run(cmd, args):
     c = Client("cli", autostart=cmd != "stop")
     if cmd not in ("overlay", "status", "stop", "agents"):
         from . import agent
-        c.agent = agent.detect()       # set when an agent runs this command: the band shows its colour
+
+        c.agent = agent.detect()  # set when an agent runs this command: the band shows its colour
     out = lambda o: print(json.dumps(o, indent=2, ensure_ascii=False))  # noqa: E731
     if cmd in ("screenshot", "shot"):
         path = args.output
@@ -371,14 +483,38 @@ def run(cmd, args):
         r.pop("monitors", None)
         out(r)
     elif cmd == "click":
-        c.call("actions", steps=[{"op": "click", **_target(args, args.x, args.y), "button": args.button,
-                                  "count": args.count, "mods": args.mods}])
+        c.call(
+            "actions",
+            steps=[
+                {
+                    "op": "click",
+                    **_target(args, args.x, args.y),
+                    "button": args.button,
+                    "count": args.count,
+                    "mods": args.mods,
+                }
+            ],
+        )
     elif cmd == "move":
-        c.call("actions", steps=[{"op": "move", **_target(args, args.x, args.y), "smooth": args.duration > 0,
-                                  "duration_ms": args.duration}])
+        c.call(
+            "actions",
+            steps=[
+                {
+                    "op": "move",
+                    **_target(args, args.x, args.y),
+                    "smooth": args.duration > 0,
+                    "duration_ms": args.duration,
+                }
+            ],
+        )
     elif cmd == "drag":
-        step = {"op": "drag", "path": [[args.x1, args.y1], [args.x2, args.y2]], "button": args.button,
-                "duration_ms": args.duration, "mods": args.mods}
+        step = {
+            "op": "drag",
+            "path": [[args.x1, args.y1], [args.x2, args.y2]],
+            "button": args.button,
+            "duration_ms": args.duration,
+            "mods": args.mods,
+        }
         if args.glob:
             step["global"] = True
         else:
@@ -386,8 +522,12 @@ def run(cmd, args):
         c.call("actions", steps=[step])
     elif cmd == "scroll":
         n = args.amount
-        step = {"op": "scroll", "dx": {"left": -n, "right": n}.get(args.direction, 0),
-                "dy": {"up": -n, "down": n}.get(args.direction, 0), "mods": args.mods}
+        step = {
+            "op": "scroll",
+            "dx": {"left": -n, "right": n}.get(args.direction, 0),
+            "dy": {"up": -n, "down": n}.get(args.direction, 0),
+            "mods": args.mods,
+        }
         if args.at:
             step.update(_target(args, args.at[0], args.at[1]))
         c.call("actions", steps=[step])
@@ -395,8 +535,12 @@ def run(cmd, args):
         text = args.text if args.text is not None else sys.stdin.read()
         if args.enter:
             text += "\n"
-        r = c.call("actions", steps=[{"op": "type", "text": text, "paste": args.paste,
-                                      "paste_keys": args.paste_keys, "delay_ms": args.delay}])
+        r = c.call(
+            "actions",
+            steps=[
+                {"op": "type", "text": text, "paste": args.paste, "paste_keys": args.paste_keys, "delay_ms": args.delay}
+            ],
+        )
         if r["results"][0].get("pasted"):
             print(f"note: {r['results'][0]['pasted']} characters were delivered via clipboard paste", file=sys.stderr)
     elif cmd == "key":
@@ -420,6 +564,7 @@ def run(cmd, args):
                 return 1
     elif cmd in ("windows", "win"):
         from .mcp import format_windows
+
         if args.action == "list":
             r = c.call("windows", action="list")
             out(r) if args.json else print(format_windows(r["windows"], r.get("state")))
@@ -433,6 +578,7 @@ def run(cmd, args):
     elif cmd == "perf":
         if args.history:
             from .mcp import format_history
+
             r = c.call("perf", kind="history", seconds=args.history, points=30)
             out(r) if args.json else print(format_history(r))
         elif args.events:
@@ -449,12 +595,16 @@ def run(cmd, args):
         return record(c, args, out)
     elif cmd == "agents":
         from . import agents
+
         color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
         try:
             while True:
                 snap = c.call("agents")
-                text = json.dumps(snap, indent=2, ensure_ascii=False) if args.json else \
-                    agents.format_snapshot(snap, color=color)
+                text = (
+                    json.dumps(snap, indent=2, ensure_ascii=False)
+                    if args.json
+                    else agents.format_snapshot(snap, color=color)
+                )
                 print(("\033[H\033[J" if args.watch and color else "") + text, flush=True)
                 if not args.watch:
                     break

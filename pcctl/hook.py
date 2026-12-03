@@ -25,8 +25,14 @@ import sys
 
 from . import activity, agent as agent_mod, config
 
-BAND = {"prompt": "end", "stop": "end", "session-end": "end", "pre-tool": "alive", "post-tool": "alive",
-        "tool-failed": "alive"}
+BAND = {
+    "prompt": "end",
+    "stop": "end",
+    "session-end": "end",
+    "pre-tool": "alive",
+    "post-tool": "alive",
+    "tool-failed": "alive",
+}
 
 
 def _ask(method, params, timeout=0.6):
@@ -51,6 +57,7 @@ def _offline(cfg, ops, who, **about):
     try:
         if who and ops and cfg.get("journal_tools", True):
             from . import journal
+
             os.makedirs(config.STATE_DIR, mode=0o700, exist_ok=True)
             book = journal.Journal(cfg)
             for o in ops:
@@ -70,7 +77,7 @@ def _trace(dump, *what):
 
 def main(argv):
     event = argv[0] if argv else ""
-    dump = os.path.join(config.STATE_DIR, "hook-dump")      # debugging aid: create the folder to switch it on
+    dump = os.path.join(config.STATE_DIR, "hook-dump")  # debugging aid: create the folder to switch it on
     dump = dump if os.path.isdir(dump) else None
     try:
         data = {}
@@ -102,7 +109,8 @@ def main(argv):
             if event != "session-start":
                 _offline(cfg, [] if event == "pre-tool" else ops, who, **about)
                 return 0
-            from .client import start_daemon           # first use after boot: bring the daemon up
+            from .client import start_daemon  # first use after boot: bring the daemon up
+
             start_daemon(wait=4.0)
             try:
                 res = _ask("hook", params, timeout=1.5)
@@ -110,18 +118,24 @@ def main(argv):
                 _offline(cfg, ops, who, **about)
                 res = None
         if event == "session-start":
-            text = ("pcctl is installed on this machine: MCP server `pc` (screenshot, record, click, type, key, "
-                    "scroll, drag, windows, clipboard, perf) and the `pcctl` shell command give you screen feedback, "
-                    "mouse/keyboard control and hardware telemetry. Substantial performance changes are reported "
-                    "to you automatically. `pcctl agents` shows the other agents working on this PC and "
-                    "`pcctl log` what they did.")
+            text = (
+                "pcctl is installed on this machine: MCP server `pc` (screenshot, record, click, type, key, "
+                "scroll, drag, windows, clipboard, perf) and the `pcctl` shell command give you screen feedback, "
+                "mouse/keyboard control and hardware telemetry. Substantial performance changes are reported "
+                "to you automatically. `pcctl agents` shows the other agents working on this PC and "
+                "`pcctl log` what they did."
+            )
             if res and res.get("text"):
                 text += "\nCurrent load: " + res["text"]
             sys.stdout.write(text + "\n")
         elif res and res.get("text"):
             if event == "post-tool":
-                sys.stdout.write(json.dumps({"hookSpecificOutput": {
-                    "hookEventName": "PostToolUse", "additionalContext": res["text"]}}) + "\n")
+                sys.stdout.write(
+                    json.dumps(
+                        {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": res["text"]}}
+                    )
+                    + "\n"
+                )
             elif event == "prompt":
                 sys.stdout.write(res["text"] + "\n")
     except Exception as e:

@@ -9,8 +9,10 @@ NAME = "org.gnome.Shell"
 PATH = "/local/pcctl/Shell"
 IFACE = "local.pcctl.Shell"
 
-HINT = ("the pcctl GNOME Shell extension is not loaded in this session "
-        "(it is installed by `pcctl ensure` and becomes active after the next logout/login)")
+HINT = (
+    "the pcctl GNOME Shell extension is not loaded in this session "
+    "(it is installed by `pcctl ensure` and becomes active after the next logout/login)"
+)
 
 
 class ShellUnavailable(RuntimeError):
@@ -67,13 +69,19 @@ class Shell:
             hit = [w for w in wins if w.get("id") == int(id)]
         elif match:
             needle = str(match).lower()
-            hit = [w for w in wins if needle in " ".join(str(w.get(k) or "") for k in
-                                                         ("title", "wm_class", "wm_class_instance", "app_id")).lower()]
+            hit = [
+                w
+                for w in wins
+                if needle
+                in " ".join(str(w.get(k) or "") for k in ("title", "wm_class", "wm_class_instance", "app_id")).lower()
+            ]
         else:
             raise ValueError("give a window `id` or a `match` text")
         if not hit:
-            raise ValueError(f"no window matches {'id ' + str(id) if id is not None else repr(match)}; open windows: "
-                             + "; ".join(f"{w.get('id')}: {w.get('title')!r} ({w.get('wm_class')})" for w in wins[:20]))
+            raise ValueError(
+                f"no window matches {'id ' + str(id) if id is not None else repr(match)}; open windows: "
+                + "; ".join(f"{w.get('id')}: {w.get('title')!r} ({w.get('wm_class')})" for w in wins[:20])
+            )
         return hit[0]
 
     def activate(self, wid):
@@ -86,8 +94,9 @@ class Shell:
 
     def move_resize(self, wid, x=-1, y=-1, width=-1, height=-1):
         self._need()
-        return self._call("MoveResizeWindow", GLib.Variant("(uiiii)", (int(wid), int(x), int(y), int(width),
-                                                                         int(height)))).unpack()[0]
+        return self._call(
+            "MoveResizeWindow", GLib.Variant("(uiiii)", (int(wid), int(x), int(y), int(width), int(height)))
+        ).unpack()[0]
 
     def set_state(self, wid, action):
         self._need()

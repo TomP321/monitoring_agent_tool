@@ -1,4 +1,5 @@
 """sandboxctl: the parts of `test` that need no sandbox."""
+
 import importlib.machinery
 import importlib.util
 import os
@@ -11,7 +12,9 @@ _loader.exec_module(ctl)
 
 
 def result(answer, files, head="Task t-20261202-150345-2b97 · claude · message 1 · answer · ~$0.12 at API prices"):
-    listing = [f"Files in out/ ({len(files)}):"] + [f"  {n}  {size}  https://localhost/files/home/x/{n}" for n, size in files]
+    listing = [f"Files in out/ ({len(files)}):"] + [
+        f"  {n}  {size}  https://localhost/files/home/x/{n}" for n, size in files
+    ]
     return "\n".join([head, "", answer, ""] + (listing if files else ["No files in out/."]) + ["", "Continue with ..."])
 
 
@@ -30,28 +33,53 @@ class TestJobs(unittest.TestCase):
 
     def test_answer_and_files_pass(self):
         t = ctl.TESTS[0]
-        answer, files, problems = ctl.check_result(t, result(
-            "The roots are −1,8793852416, 0,3472963553 and 1,5320888862.", [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")]))
+        answer, files, problems = ctl.check_result(
+            t,
+            result(
+                "The roots are −1,8793852416, 0,3472963553 and 1,5320888862.",
+                [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")],
+            ),
+        )
         self.assertEqual(problems, [])
         self.assertEqual(files, [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")])
         self.assertTrue(answer.startswith("The roots"))
 
     def test_missing_empty_and_counted_files(self):
         t = ctl.TESTS[7]
-        _, _, problems = ctl.check_result(t, result("done", [("report.md", "2.0 KB"), ("a.png", "1.0 KB"),
-                                                             ("charts/b.png", "3.0 KB"), ("c.png", "0 bytes")]))
+        _, _, problems = ctl.check_result(
+            t,
+            result(
+                "done", [("report.md", "2.0 KB"), ("a.png", "1.0 KB"), ("charts/b.png", "3.0 KB"), ("c.png", "0 bytes")]
+            ),
+        )
         self.assertEqual(problems, ["out/sales_clean.csv: missing or empty", "out/*.png: 2 of 3 files"])
-        _, _, problems = ctl.check_result(ctl.TESTS[8], result("ok", [
-            ("sudoku.py", "5.0 KB"), ("test_sudoku.py", "3.0 KB"), ("examples/easy.txt", "90 bytes"),
-            ("examples/hard.txt", "90 bytes"), ("examples/evil.txt", "90 bytes")]))
+        _, _, problems = ctl.check_result(
+            ctl.TESTS[8],
+            result(
+                "ok",
+                [
+                    ("sudoku.py", "5.0 KB"),
+                    ("test_sudoku.py", "3.0 KB"),
+                    ("examples/easy.txt", "90 bytes"),
+                    ("examples/hard.txt", "90 bytes"),
+                    ("examples/evil.txt", "90 bytes"),
+                ],
+            ),
+        )
         self.assertEqual(problems, [])
 
     def test_no_answer_and_wrong_figure(self):
-        _, _, problems = ctl.check_result(ctl.TESTS[9], result("", [], head="Task t-1 · claude · message 1 · exit code 1"))
+        _, _, problems = ctl.check_result(
+            ctl.TESTS[9], result("", [], head="Task t-1 · claude · message 1 · exit code 1")
+        )
         self.assertIn("the agent did not answer: exit code 1", problems)
-        _, _, problems = ctl.check_result(ctl.TESTS[3], result("The payment is 1,023.40 a month.", [("mortgage.xlsx", "30.0 KB")]))
+        _, _, problems = ctl.check_result(
+            ctl.TESTS[3], result("The payment is 1,023.40 a month.", [("mortgage.xlsx", "30.0 KB")])
+        )
         self.assertEqual(len(problems), 1)
-        _, _, problems = ctl.check_result(ctl.TESTS[3], result("Rata 990,55 €, interessi 97.164 €.", [("mortgage.xlsx", "30.0 KB")]))
+        _, _, problems = ctl.check_result(
+            ctl.TESTS[3], result("Rata 990,55 €, interessi 97.164 €.", [("mortgage.xlsx", "30.0 KB")])
+        )
         self.assertEqual(problems, [])
 
     def test_the_versions_of_an_image(self):
@@ -66,12 +94,16 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(pick("agent-sandbox", headless=True), "agent-sandbox:headless")
         self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", cuda=True), "tomp32/agent-sandbox:1.4.0-cuda")
         self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", True, True), "tomp32/agent-sandbox:1.4.0-cuda-headless")
-        self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cuda", headless=True), "tomp32/agent-sandbox:1.4.0-cuda-headless")
+        self.assertEqual(
+            pick("tomp32/agent-sandbox:1.4.0-cuda", headless=True), "tomp32/agent-sandbox:1.4.0-cuda-headless"
+        )
 
     def test_one_version_for_the_tool_and_the_images(self):
         import sys
+
         sys.path.insert(0, os.path.dirname(os.path.dirname(PATH)))
         from pcctl import __version__
+
         self.assertEqual(ctl.VERSION, __version__)
         self.assertEqual(ctl.PUBLIC_IMAGE, f"tomp32/agent-sandbox:{__version__}-cpu")
 

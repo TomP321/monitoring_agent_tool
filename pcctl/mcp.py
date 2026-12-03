@@ -53,8 +53,9 @@ the `pcctl` command (`pcctl --help`)."""
 
 
 # A machine without a desktop (the headless sandbox images): nothing to see or drive, only the telemetry.
-HEADLESS = ((os.environ.get("PCCTL_HEADLESS") or "").strip().lower() in ("1", "true", "yes", "on")
-            or (os.environ.get("SANDBOX_DESKTOP") or "").strip().lower() in ("0", "false", "no", "off"))
+HEADLESS = (os.environ.get("PCCTL_HEADLESS") or "").strip().lower() in ("1", "true", "yes", "on") or (
+    os.environ.get("SANDBOX_DESKTOP") or ""
+).strip().lower() in ("0", "false", "no", "off")
 HEADLESS_INSTRUCTIONS = """\
 `pc` is running on a machine without a desktop (a headless sandbox): there is no screen, mouse or keyboard, so \
 there are no screenshot, input, window or recording tools. `perf` reports CPU, RAM, GPU, VRAM, temperatures \
@@ -67,18 +68,28 @@ def _schema(props, required=()):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
-VIEW = {"type": "string", "description": "View id the coordinates refer to (default: the latest screenshot). "
-                                         "Use \"screen\" for raw pixels of `monitor`."}
-MONITOR = {"type": ["integer", "string"],
-           "description": "Monitor index (0 = primary) or connector name. Leave it out to work on the monitor the "
-                          "user set aside for agents (normally the second one, so the primary stays theirs): "
-                          "name another one only when the task is there."}
+VIEW = {
+    "type": "string",
+    "description": "View id the coordinates refer to (default: the latest screenshot). "
+    'Use "screen" for raw pixels of `monitor`.',
+}
+MONITOR = {
+    "type": ["integer", "string"],
+    "description": "Monitor index (0 = primary) or connector name. Leave it out to work on the monitor the "
+    "user set aside for agents (normally the second one, so the primary stays theirs): "
+    "name another one only when the task is there.",
+}
 SHOT = {"type": "boolean", "description": "Return a screenshot after the action (default true)."}
-WAIT = {"type": "integer", "description": "Extra milliseconds to wait before the post-action screenshot "
-                                          "(e.g. 1500 when something slow was triggered)."}
-MODS = {"type": "string", "description": "Modifiers held during the action, e.g. \"ctrl\" or \"ctrl+shift\"."}
-XY = {"x": {"type": "number", "description": "X in view pixels."},
-      "y": {"type": "number", "description": "Y in view pixels."}}
+WAIT = {
+    "type": "integer",
+    "description": "Extra milliseconds to wait before the post-action screenshot "
+    "(e.g. 1500 when something slow was triggered).",
+}
+MODS = {"type": "string", "description": 'Modifiers held during the action, e.g. "ctrl" or "ctrl+shift".'}
+XY = {
+    "x": {"type": "number", "description": "X in view pixels."},
+    "y": {"type": "number", "description": "Y in view pixels."},
+}
 
 STEP_PROPS = {
     "action": {"type": "string", "enum": ["click", "move", "drag", "scroll", "type", "key", "wait"]},
@@ -86,145 +97,277 @@ STEP_PROPS = {
     "button": {"type": "string", "enum": ["left", "right", "middle", "back", "forward"]},
     "count": {"type": "integer", "description": "1 = click, 2 = double click, 3 = triple click."},
     "modifiers": MODS,
-    "to_x": {"type": "number"}, "to_y": {"type": "number"},
-    "duration_ms": {"type": "integer", "description": "move: glide to the point in this many milliseconds instead "
-                                                      "of jumping. drag: duration of the drag (default 500)."},
+    "to_x": {"type": "number"},
+    "to_y": {"type": "number"},
+    "duration_ms": {
+        "type": "integer",
+        "description": "move: glide to the point in this many milliseconds instead "
+        "of jumping. drag: duration of the drag (default 500).",
+    },
     "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
     "amount": {"type": "integer", "description": "Scroll notches (default 3)."},
-    "text": {"type": "string"}, "enter": {"type": "boolean"}, "paste": {"type": "boolean"},
-    "keys": {"type": "string"}, "repeat": {"type": "integer"},
+    "text": {"type": "string"},
+    "enter": {"type": "boolean"},
+    "paste": {"type": "boolean"},
+    "keys": {"type": "string"},
+    "repeat": {"type": "integer"},
     "ms": {"type": "integer", "description": "For wait: milliseconds."},
 }
 
 TOOLS = [
-    {"name": "screenshot",
-     "description": "Capture the screen (or one monitor / a zoomed region) and return it as an image. "
-                    "The result names a view id; coordinates passed to other tools are pixels of that image. "
-                    "Use `region` (in coordinates of the current view) to zoom into an area at full resolution.",
-     "inputSchema": _schema({
-         "monitor": {**MONITOR, "description": MONITOR["description"] + " \"all\" returns every monitor."},
-         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
-                    "description": "[x, y, width, height] in pixels of `view`: zoom into this area."},
-         "view": VIEW,
-         "wait_ms": {"type": "integer", "description": "Wait this long, then until the screen is still, "
-                                                       "before capturing."},
-         "max_side": {"type": "integer", "description": "Longest image side in pixels (default 1568; "
-                                                        "0 = native resolution)."},
-     }),
-     "annotations": {"title": "Screenshot", "readOnlyHint": True}},
-    {"name": "record",
-     "description": "Record a monitor to a video file (WebM, or MP4/H.264 with format=mp4 or a .mp4 path: "
-                    "the one to pick when the video is for the user to share). action=start begins and returns "
-                    "at once: keep "
-                    "working with the other tools, then action=stop ends it and returns the file path, duration "
-                    "and size (it also stops by itself after `seconds`, or after the configured limit). You "
-                    "cannot play a video: pass `frames` to stop, or use action=frames later, to receive that "
-                    "many stills spread evenly over the recording. action=status lists recordings. Use it for "
-                    "what happens over time (animations, transitions, a demo of your work, a glitch that "
-                    "flashes by); for a single moment use `screenshot`.",
-     "inputSchema": _schema({
-         "action": {"type": "string", "enum": ["start", "stop", "status", "frames"]},
-         "monitor": MONITOR,
-         "seconds": {"type": "number", "description": "start: stop automatically after this many seconds."},
-         "fps": {"type": "integer", "description": "start: frames per second at most (default 30)."},
-         "max_side": {"type": "integer", "description": "start: longest side of the video in pixels (default: "
-                                                        "the monitor's resolution). frames: longest side of "
-                                                        "the stills (default 1024)."},
-         "path": {"type": "string", "description": "start: file to write, .webm or .mp4 (default: a new file "
-                                                   "in the user's Videos/pcctl folder). frames: video file to "
-                                                   "read."},
-         "format": {"type": "string", "enum": ["webm", "mp4"],
+    {
+        "name": "screenshot",
+        "description": "Capture the screen (or one monitor / a zoomed region) and return it as an image. "
+        "The result names a view id; coordinates passed to other tools are pixels of that image. "
+        "Use `region` (in coordinates of the current view) to zoom into an area at full resolution.",
+        "inputSchema": _schema(
+            {
+                "monitor": {**MONITOR, "description": MONITOR["description"] + ' "all" returns every monitor.'},
+                "region": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 4,
+                    "maxItems": 4,
+                    "description": "[x, y, width, height] in pixels of `view`: zoom into this area.",
+                },
+                "view": VIEW,
+                "wait_ms": {
+                    "type": "integer",
+                    "description": "Wait this long, then until the screen is still, before capturing.",
+                },
+                "max_side": {
+                    "type": "integer",
+                    "description": "Longest image side in pixels (default 1568; 0 = native resolution).",
+                },
+            }
+        ),
+        "annotations": {"title": "Screenshot", "readOnlyHint": True},
+    },
+    {
+        "name": "record",
+        "description": "Record a monitor to a video file (WebM, or MP4/H.264 with format=mp4 or a .mp4 path: "
+        "the one to pick when the video is for the user to share). action=start begins and returns "
+        "at once: keep "
+        "working with the other tools, then action=stop ends it and returns the file path, duration "
+        "and size (it also stops by itself after `seconds`, or after the configured limit). You "
+        "cannot play a video: pass `frames` to stop, or use action=frames later, to receive that "
+        "many stills spread evenly over the recording. action=status lists recordings. Use it for "
+        "what happens over time (animations, transitions, a demo of your work, a glitch that "
+        "flashes by); for a single moment use `screenshot`.",
+        "inputSchema": _schema(
+            {
+                "action": {"type": "string", "enum": ["start", "stop", "status", "frames"]},
+                "monitor": MONITOR,
+                "seconds": {"type": "number", "description": "start: stop automatically after this many seconds."},
+                "fps": {"type": "integer", "description": "start: frames per second at most (default 30)."},
+                "max_side": {
+                    "type": "integer",
+                    "description": "start: longest side of the video in pixels (default: "
+                    "the monitor's resolution). frames: longest side of "
+                    "the stills (default 1024).",
+                },
+                "path": {
+                    "type": "string",
+                    "description": "start: file to write, .webm or .mp4 (default: a new file "
+                    "in the user's Videos/pcctl folder). frames: video file to "
+                    "read.",
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["webm", "mp4"],
                     "description": "start: container when `path` does not say (default: the user's setting, "
-                                   "normally webm)."},
-         "id": {"type": "string", "description": "stop / frames: recording id (default: the running or latest "
-                                                 "one)."},
-         "frames": {"type": "integer", "description": "stop / frames: number of stills to return (frames: "
-                                                      "default 6, at most 12)."},
-     }, ("action",)),
-     "annotations": {"title": "Record screen"}},
-    {"name": "click",
-     "description": "Move the pointer to (x, y) and click. Returns a screenshot of the result.",
-     "inputSchema": _schema({**XY, "button": STEP_PROPS["button"], "count": STEP_PROPS["count"],
-                             "modifiers": MODS, "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y")),
-     "annotations": {"title": "Click"}},
-    {"name": "move",
-     "description": "Move the pointer to (x, y) without clicking (hover: tooltips, menus). It jumps there; "
-                    "with duration_ms it glides along a straight line so that the user can follow it: use "
-                    "that whenever the user wants to SEE the pointer move (e.g. 800 for a short hop, 2000 "
-                    "across the screen; several moves in `actions` draw a path).",
-     "inputSchema": _schema({**XY, "duration_ms": {"type": "integer", "description": "Glide there in this many "
-                             "milliseconds (0 or absent = jump). At most 30000."},
-                             "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y")),
-     "annotations": {"title": "Move pointer"}},
-    {"name": "drag",
-     "description": "Press at (x, y), drag to (to_x, to_y) and release (move windows, select text, sliders, "
-                    "drag and drop).",
-     "inputSchema": _schema({**XY, "to_x": {"type": "number"}, "to_y": {"type": "number"},
-                             "button": STEP_PROPS["button"], "modifiers": MODS,
-                             "duration_ms": {"type": "integer", "description": "Drag duration (default 500)."},
-                             "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("x", "y", "to_x", "to_y")),
-     "annotations": {"title": "Drag"}},
-    {"name": "scroll",
-     "description": "Scroll the mouse wheel, optionally after moving the pointer to (x, y).",
-     "inputSchema": _schema({"direction": STEP_PROPS["direction"], "amount": STEP_PROPS["amount"], **XY,
-                             "modifiers": MODS, "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT},
-                            ("direction",)),
-     "annotations": {"title": "Scroll"}},
-    {"name": "type",
-     "description": "Type text into the focused application using real key events in the active keyboard "
-                    "layout. Newlines press Enter. Set `paste` for long text (sent through the clipboard, much "
-                    "faster; in terminals also set paste_keys to \"ctrl+shift+v\").",
-     "inputSchema": _schema({"text": {"type": "string"},
-                             "enter": {"type": "boolean", "description": "Press Enter after the text."},
-                             "paste": {"type": "boolean"},
-                             "paste_keys": {"type": "string", "description": "Paste shortcut (default ctrl+v)."},
-                             "screenshot": SHOT, "wait_ms": WAIT}, ("text",)),
-     "annotations": {"title": "Type text"}},
-    {"name": "key",
-     "description": "Press keys or shortcuts: \"enter\", \"ctrl+c\", \"alt+tab\", \"super\", \"ctrl+shift+t\", "
-                    "\"F5\". Several presses in order: separate with spaces (\"ctrl+a ctrl+c\").",
-     "inputSchema": _schema({"keys": {"type": "string"},
-                             "repeat": {"type": "integer", "description": "Repeat the sequence N times."},
-                             "screenshot": SHOT, "wait_ms": WAIT}, ("keys",)),
-     "annotations": {"title": "Press keys"}},
-    {"name": "actions",
-     "description": "Run several input steps in order and return one screenshot at the end. Each step is an "
-                    "object with `action` (click, move, drag, scroll, type, key, wait) plus that action's "
-                    "parameters, e.g. [{\"action\":\"click\",\"x\":400,\"y\":300},{\"action\":\"key\","
-                    "\"keys\":\"ctrl+a\"},{\"action\":\"type\",\"text\":\"hello\",\"enter\":true}]. "
-                    "Use only when you do not need to look between steps.",
-     "inputSchema": _schema({"steps": {"type": "array", "minItems": 1,
-                                       "items": {"type": "object", "properties": STEP_PROPS,
-                                                 "required": ["action"]}},
-                             "view": VIEW, "screenshot": SHOT, "wait_ms": WAIT}, ("steps",)),
-     "annotations": {"title": "Run input steps"}},
-    {"name": "clipboard",
-     "description": "Read the system clipboard (text, or an image if that is what was copied) or set its text. "
-                    "Tip: select + ctrl+c in an app, then `get`, is the fastest way to read text exactly.",
-     "inputSchema": _schema({"action": {"type": "string", "enum": ["get", "set"]},
-                             "text": {"type": "string", "description": "Text to place on the clipboard (set)."}},
-                            ("action",)),
-     "annotations": {"title": "Clipboard"}},
-    {"name": "windows",
-     "description": "List open windows (id, title, app, monitor, geometry, state) or act on one selected by "
-                    "`id` or by `match` (text contained in its title/app): focus, close, move, resize, "
-                    "minimize, unminimize, maximize, unmaximize, fullscreen, unfullscreen, above, unabove, "
-                    "monitor:N, workspace:N. Geometry is in desktop coordinates.",
-     "inputSchema": _schema({"action": {"type": "string", "description": "list (default) or one of the actions."},
-                             "id": {"type": "integer"}, "match": {"type": "string"},
-                             "x": {"type": "integer"}, "y": {"type": "integer"},
-                             "width": {"type": "integer"}, "height": {"type": "integer"},
-                             "screenshot": {"type": "boolean",
-                                            "description": "Screenshot after acting (default true)."}}),
-     "annotations": {"title": "Windows"}},
-    {"name": "perf",
-     "description": "System telemetry: CPU, RAM, swap, GPU, VRAM, temperatures, power and the top processes. "
-                    "detail=now (default), history (downsampled series for the last `seconds`), events "
-                    "(recent substantial changes).",
-     "inputSchema": _schema({"detail": {"type": "string", "enum": ["now", "history", "events"]},
-                             "seconds": {"type": "integer", "description": "History window (default 300)."},
-                             "top": {"type": "integer", "description": "Processes per ranking (default 5)."}}),
-     "annotations": {"title": "Performance", "readOnlyHint": True}},
+                    "normally webm).",
+                },
+                "id": {
+                    "type": "string",
+                    "description": "stop / frames: recording id (default: the running or latest one).",
+                },
+                "frames": {
+                    "type": "integer",
+                    "description": "stop / frames: number of stills to return (frames: default 6, at most 12).",
+                },
+            },
+            ("action",),
+        ),
+        "annotations": {"title": "Record screen"},
+    },
+    {
+        "name": "click",
+        "description": "Move the pointer to (x, y) and click. Returns a screenshot of the result.",
+        "inputSchema": _schema(
+            {
+                **XY,
+                "button": STEP_PROPS["button"],
+                "count": STEP_PROPS["count"],
+                "modifiers": MODS,
+                "view": VIEW,
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("x", "y"),
+        ),
+        "annotations": {"title": "Click"},
+    },
+    {
+        "name": "move",
+        "description": "Move the pointer to (x, y) without clicking (hover: tooltips, menus). It jumps there; "
+        "with duration_ms it glides along a straight line so that the user can follow it: use "
+        "that whenever the user wants to SEE the pointer move (e.g. 800 for a short hop, 2000 "
+        "across the screen; several moves in `actions` draw a path).",
+        "inputSchema": _schema(
+            {
+                **XY,
+                "duration_ms": {
+                    "type": "integer",
+                    "description": "Glide there in this many milliseconds (0 or absent = jump). At most 30000.",
+                },
+                "view": VIEW,
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("x", "y"),
+        ),
+        "annotations": {"title": "Move pointer"},
+    },
+    {
+        "name": "drag",
+        "description": "Press at (x, y), drag to (to_x, to_y) and release (move windows, select text, sliders, "
+        "drag and drop).",
+        "inputSchema": _schema(
+            {
+                **XY,
+                "to_x": {"type": "number"},
+                "to_y": {"type": "number"},
+                "button": STEP_PROPS["button"],
+                "modifiers": MODS,
+                "duration_ms": {"type": "integer", "description": "Drag duration (default 500)."},
+                "view": VIEW,
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("x", "y", "to_x", "to_y"),
+        ),
+        "annotations": {"title": "Drag"},
+    },
+    {
+        "name": "scroll",
+        "description": "Scroll the mouse wheel, optionally after moving the pointer to (x, y).",
+        "inputSchema": _schema(
+            {
+                "direction": STEP_PROPS["direction"],
+                "amount": STEP_PROPS["amount"],
+                **XY,
+                "modifiers": MODS,
+                "view": VIEW,
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("direction",),
+        ),
+        "annotations": {"title": "Scroll"},
+    },
+    {
+        "name": "type",
+        "description": "Type text into the focused application using real key events in the active keyboard "
+        "layout. Newlines press Enter. Set `paste` for long text (sent through the clipboard, much "
+        'faster; in terminals also set paste_keys to "ctrl+shift+v").',
+        "inputSchema": _schema(
+            {
+                "text": {"type": "string"},
+                "enter": {"type": "boolean", "description": "Press Enter after the text."},
+                "paste": {"type": "boolean"},
+                "paste_keys": {"type": "string", "description": "Paste shortcut (default ctrl+v)."},
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("text",),
+        ),
+        "annotations": {"title": "Type text"},
+    },
+    {
+        "name": "key",
+        "description": 'Press keys or shortcuts: "enter", "ctrl+c", "alt+tab", "super", "ctrl+shift+t", '
+        '"F5". Several presses in order: separate with spaces ("ctrl+a ctrl+c").',
+        "inputSchema": _schema(
+            {
+                "keys": {"type": "string"},
+                "repeat": {"type": "integer", "description": "Repeat the sequence N times."},
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("keys",),
+        ),
+        "annotations": {"title": "Press keys"},
+    },
+    {
+        "name": "actions",
+        "description": "Run several input steps in order and return one screenshot at the end. Each step is an "
+        "object with `action` (click, move, drag, scroll, type, key, wait) plus that action's "
+        'parameters, e.g. [{"action":"click","x":400,"y":300},{"action":"key",'
+        '"keys":"ctrl+a"},{"action":"type","text":"hello","enter":true}]. '
+        "Use only when you do not need to look between steps.",
+        "inputSchema": _schema(
+            {
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "object", "properties": STEP_PROPS, "required": ["action"]},
+                },
+                "view": VIEW,
+                "screenshot": SHOT,
+                "wait_ms": WAIT,
+            },
+            ("steps",),
+        ),
+        "annotations": {"title": "Run input steps"},
+    },
+    {
+        "name": "clipboard",
+        "description": "Read the system clipboard (text, or an image if that is what was copied) or set its text. "
+        "Tip: select + ctrl+c in an app, then `get`, is the fastest way to read text exactly.",
+        "inputSchema": _schema(
+            {
+                "action": {"type": "string", "enum": ["get", "set"]},
+                "text": {"type": "string", "description": "Text to place on the clipboard (set)."},
+            },
+            ("action",),
+        ),
+        "annotations": {"title": "Clipboard"},
+    },
+    {
+        "name": "windows",
+        "description": "List open windows (id, title, app, monitor, geometry, state) or act on one selected by "
+        "`id` or by `match` (text contained in its title/app): focus, close, move, resize, "
+        "minimize, unminimize, maximize, unmaximize, fullscreen, unfullscreen, above, unabove, "
+        "monitor:N, workspace:N. Geometry is in desktop coordinates.",
+        "inputSchema": _schema(
+            {
+                "action": {"type": "string", "description": "list (default) or one of the actions."},
+                "id": {"type": "integer"},
+                "match": {"type": "string"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "screenshot": {"type": "boolean", "description": "Screenshot after acting (default true)."},
+            }
+        ),
+        "annotations": {"title": "Windows"},
+    },
+    {
+        "name": "perf",
+        "description": "System telemetry: CPU, RAM, swap, GPU, VRAM, temperatures, power and the top processes. "
+        "detail=now (default), history (downsampled series for the last `seconds`), events "
+        "(recent substantial changes).",
+        "inputSchema": _schema(
+            {
+                "detail": {"type": "string", "enum": ["now", "history", "events"]},
+                "seconds": {"type": "integer", "description": "History window (default 300)."},
+                "top": {"type": "integer", "description": "Processes per ranking (default 5)."},
+            }
+        ),
+        "annotations": {"title": "Performance", "readOnlyHint": True},
+    },
 ]
 
 
@@ -262,7 +405,7 @@ class Server:
             except ValueError:
                 self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
                 continue
-            for m in (msg if isinstance(msg, list) else [msg]):
+            for m in msg if isinstance(msg, list) else [msg]:
                 self.dispatch(m)
         return 0
 
@@ -271,7 +414,7 @@ class Server:
             return
         mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
         if mid is None:
-            return                              # notification: nothing to answer
+            return  # notification: nothing to answer
         try:
             if method == "initialize":
                 want = params.get("protocolVersion")
@@ -280,15 +423,20 @@ class Server:
                     self.client_name = f"mcp:{info['name']}:{os.getpid()}"
                     self.daemon.name = self.client_name
                     self.daemon.agent = agent.detect(hint=info["name"], fallback="other")
-                result = {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
-                          "capabilities": {"tools": {"listChanged": False}},
-                          "serverInfo": {"name": "pc", "title": "pcctl desktop control", "version": __version__},
-                          "instructions": HEADLESS_INSTRUCTIONS if HEADLESS else for_client(INSTRUCTIONS, self.cfg)}
+                result = {
+                    "protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "pc", "title": "pcctl desktop control", "version": __version__},
+                    "instructions": HEADLESS_INSTRUCTIONS if HEADLESS else for_client(INSTRUCTIONS, self.cfg),
+                }
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": [t for t in TOOLS if t["name"] not in DESKTOP_TOOLS] if HEADLESS
-                          else for_client(TOOLS, self.cfg)}
+                result = {
+                    "tools": [t for t in TOOLS if t["name"] not in DESKTOP_TOOLS]
+                    if HEADLESS
+                    else for_client(TOOLS, self.cfg)
+                }
             elif method == "tools/call":
                 result = self.call_tool(params.get("name"), params.get("arguments") or {})
             elif method == "resources/list":
@@ -298,8 +446,9 @@ class Server:
             elif method == "prompts/list":
                 result = {"prompts": []}
             else:
-                self.send({"jsonrpc": "2.0", "id": mid,
-                           "error": {"code": -32601, "message": f"method not found: {method}"}})
+                self.send(
+                    {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+                )
                 return
         except Exception as e:  # never let one request kill the server
             self.send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": f"{type(e).__name__}: {e}"}})
@@ -311,10 +460,20 @@ class Server:
         self.view_n += 1
         vid = f"v{self.view_n}"
         rx, ry, rw, rh = shot["region"]
-        self.views[vid] = {"id": vid, "monitor": shot["monitor"], "rx": rx, "ry": ry, "rw": rw, "rh": rh,
-                           "sx": shot["sx"], "sy": shot["sy"], "w": shot["width"], "h": shot["height"],
-                           "full": [rx, ry, rw, rh] == [0, 0] + list(shot["monitor_size"]),
-                           "max_side": shot.get("_max_side")}
+        self.views[vid] = {
+            "id": vid,
+            "monitor": shot["monitor"],
+            "rx": rx,
+            "ry": ry,
+            "rw": rw,
+            "rh": rh,
+            "sx": shot["sx"],
+            "sy": shot["sy"],
+            "w": shot["width"],
+            "h": shot["height"],
+            "full": [rx, ry, rw, rh] == [0, 0] + list(shot["monitor_size"]),
+            "max_side": shot.get("_max_side"),
+        }
         self.view_order.append(vid)
         for old in self.view_order[:-40]:
             self.views.pop(old, None)
@@ -326,12 +485,16 @@ class Server:
             if self.view_order:
                 return self.views[self.view_order[-1]]
             if required:
-                raise ToolError("no screenshot taken yet in this session: call `screenshot` first so the "
-                                "coordinates have an image to refer to")
+                raise ToolError(
+                    "no screenshot taken yet in this session: call `screenshot` first so the "
+                    "coordinates have an image to refer to"
+                )
             return None
         if vid not in self.views:
-            raise ToolError(f"unknown view {vid!r}; known views: {', '.join(self.view_order[-8:]) or 'none'} "
-                            "(take a new screenshot)")
+            raise ToolError(
+                f"unknown view {vid!r}; known views: {', '.join(self.view_order[-8:]) or 'none'} "
+                "(take a new screenshot)"
+            )
         return self.views[vid]
 
     def to_monitor(self, args, x, y):
@@ -340,8 +503,10 @@ class Server:
             return args.get("monitor"), float(x), float(y)
         v = self.get_view(args.get("view"))
         if not (-2 <= x <= v["w"] + 2 and -2 <= y <= v["h"] + 2):
-            raise ToolError(f"({x}, {y}) is outside view {v['id']} ({v['w']}x{v['h']} px). Coordinates must be "
-                            "pixels of the screenshot image; take a new screenshot if unsure.")
+            raise ToolError(
+                f"({x}, {y}) is outside view {v['id']} ({v['w']}x{v['h']} px). Coordinates must be "
+                "pixels of the screenshot image; take a new screenshot if unsure."
+            )
         return v["monitor"], v["rx"] + float(x) * v["sx"], v["ry"] + float(y) * v["sy"]
 
     # ------------------------------------------------------------------ screenshots
@@ -359,19 +524,26 @@ class Server:
         mons = shot.get("monitors") or []
         me = next((m for m in mons if m["index"] == view["monitor"]), None) or {}
         scale = view["sx"]
-        line = (f"view {view['id']}: monitor {view['monitor']} ({me.get('connector', '?')}, "
-                f"{me.get('width', '?')}x{me.get('height', '?')}"
-                f"{', primary' if me.get('primary') else ''}) ")
+        line = (
+            f"view {view['id']}: monitor {view['monitor']} ({me.get('connector', '?')}, "
+            f"{me.get('width', '?')}x{me.get('height', '?')}"
+            f"{', primary' if me.get('primary') else ''}) "
+        )
         if not view["full"]:
             line += f"region x={view['rx']} y={view['ry']} {view['rw']}x{view['rh']} of the monitor, "
         line += f"image {view['w']}x{view['h']} px"
-        line += (f", 1 image px = {scale:.2f} screen px" if abs(scale - 1) > 0.01 else ", native resolution")
+        line += f", 1 image px = {scale:.2f} screen px" if abs(scale - 1) > 0.01 else ", native resolution"
         lines = [(note + " " if note else "") + line + ". Coordinates for other tools = pixels of this image."]
         others = [m for m in mons if m["index"] != view["monitor"]]
         if others:
-            lines.append("Other monitors: " + "; ".join(
-                f"{m['index']} = {m['connector']} {m['width']}x{m['height']} at desktop ({m['x']},{m['y']})"
-                for m in others) + " (use `monitor` to capture them).")
+            lines.append(
+                "Other monitors: "
+                + "; ".join(
+                    f"{m['index']} = {m['connector']} {m['width']}x{m['height']} at desktop ({m['x']},{m['y']})"
+                    for m in others
+                )
+                + " (use `monitor` to capture them)."
+            )
         sh = shot.get("shell") or {}
         bits = []
         foc = sh.get("focused")
@@ -448,16 +620,26 @@ class Server:
                     raise ToolError("drag needs x, y, to_x and to_y")
             mon, x0, y0 = self.to_monitor(ctx, a["x"], a["y"])
             mon2, x1, y1 = self.to_monitor(ctx, a["to_x"], a["to_y"])
-            step = {"op": "drag", "monitor": mon, "path": [[x0, y0], [x1, y1]], "button": a.get("button", "left"),
-                    "duration_ms": int(a.get("duration_ms", 500)), "mods": a.get("modifiers")}
+            step = {
+                "op": "drag",
+                "monitor": mon,
+                "path": [[x0, y0], [x1, y1]],
+                "button": a.get("button", "left"),
+                "duration_ms": int(a.get("duration_ms", 500)),
+                "mods": a.get("modifiers"),
+            }
             return step, mon, f"dragged ({a['x']:g}, {a['y']:g}) -> ({a['to_x']:g}, {a['to_y']:g})"
         if action == "scroll":
             direction = a.get("direction")
             if direction not in ("up", "down", "left", "right"):
                 raise ToolError("scroll needs direction: up, down, left or right")
             n = int(a.get("amount", 3))
-            step = {"op": "scroll", "dx": {"left": -n, "right": n}.get(direction, 0),
-                    "dy": {"up": -n, "down": n}.get(direction, 0), "mods": a.get("modifiers")}
+            step = {
+                "op": "scroll",
+                "dx": {"left": -n, "right": n}.get(direction, 0),
+                "dy": {"up": -n, "down": n}.get(direction, 0),
+                "mods": a.get("modifiers"),
+            }
             mon = None
             if a.get("x") is not None and a.get("y") is not None:
                 mon, px, py = self.to_monitor(ctx, a["x"], a["y"])
@@ -469,8 +651,12 @@ class Server:
                 raise ToolError("type needs text")
             if a.get("enter"):
                 text += "\n"
-            step = {"op": "type", "text": text, "paste": bool(a.get("paste")),
-                    "paste_keys": a.get("paste_keys") or "ctrl+v"}
+            step = {
+                "op": "type",
+                "text": text,
+                "paste": bool(a.get("paste")),
+                "paste_keys": a.get("paste_keys") or "ctrl+v",
+            }
             return step, None, f"typed {len(text)} characters"
         if action == "key":
             if not a.get("keys"):
@@ -499,8 +685,10 @@ class Server:
         try:
             handler = getattr(self, "tool_" + str(name), None)
             if HEADLESS and name in DESKTOP_TOOLS:
-                raise ToolError(f"{name}: this machine has no desktop (headless), so there is nothing to see or "
-                                "drive; work in the shell")
+                raise ToolError(
+                    f"{name}: this machine has no desktop (headless), so there is nothing to see or "
+                    "drive; work in the shell"
+                )
             if handler is None:
                 raise ToolError(f"unknown tool {name!r}")
             content = handler(args)
@@ -537,7 +725,7 @@ class Server:
         if isinstance(monitor, str) and monitor.lower() == "all":
             n = len(self.daemon.call("monitors"))
             content = []
-            for idx in reversed(range(n)):       # monitor 0 last, so it becomes the default view
+            for idx in reversed(range(n)):  # monitor 0 last, so it becomes the default view
                 shot, view = self.shoot(idx, None, max_side, wait)
                 content[0:0] = [{"type": "text", "text": self.describe(shot, view)}, self.image_block(shot)]
             return content
@@ -586,8 +774,13 @@ class Server:
             if not isinstance(a.get("text"), str):
                 raise ToolError("clipboard set needs text")
             r = self.daemon.call("clipboard_set", text=a["text"])
-            return [{"type": "text", "text": f"Clipboard set ({r['bytes']} bytes). It stays available while "
-                                             f"pcctl's desktop session is open (up to {r['held_for_s']} s idle)."}]
+            return [
+                {
+                    "type": "text",
+                    "text": f"Clipboard set ({r['bytes']} bytes). It stays available while "
+                    f"pcctl's desktop session is open (up to {r['held_for_s']} s idle).",
+                }
+            ]
         got = self.daemon.call("clipboard_get")
         if "text" in got:
             text = got["text"]
@@ -595,10 +788,18 @@ class Server:
                 text = text[:100_000] + f"\n[... truncated, {len(got['text'])} characters in total]"
             return [{"type": "text", "text": text if text else "(clipboard holds an empty text)"}]
         if "image" in got:
-            return [{"type": "text", "text": f"Clipboard holds an image ({got['mime']})."},
-                    {"type": "image", "data": got["image"], "mimeType": got["mime"]}]
-        return [{"type": "text", "text": "Clipboard is empty"
-                 + (f" (unsupported types: {', '.join(got.get('mimes') or [])})" if got.get("mimes") else "") + "."}]
+            return [
+                {"type": "text", "text": f"Clipboard holds an image ({got['mime']})."},
+                {"type": "image", "data": got["image"], "mimeType": got["mime"]},
+            ]
+        return [
+            {
+                "type": "text",
+                "text": "Clipboard is empty"
+                + (f" (unsupported types: {', '.join(got.get('mimes') or [])})" if got.get("mimes") else "")
+                + ".",
+            }
+        ]
 
     def tool_windows(self, a):
         action = a.get("action") or "list"
@@ -608,9 +809,14 @@ class Server:
         params = {k: a[k] for k in ("id", "match", "x", "y", "width", "height") if a.get(k) is not None}
         r = self.daemon.call("windows", action=action, **params)
         w = r.get("window") or {}
-        content = [{"type": "text", "text": f"{'OK' if r.get('ok') else 'Not applied'}: {action} -> "
-                                            + format_windows([w]).splitlines()[-1]
-                                            + (f"\nNote: {r['note']}." if r.get("note") else "")}]
+        content = [
+            {
+                "type": "text",
+                "text": f"{'OK' if r.get('ok') else 'Not applied'}: {action} -> "
+                + format_windows([w]).splitlines()[-1]
+                + (f"\nNote: {r['note']}." if r.get("note") else ""),
+            }
+        ]
         # A window action changes the layout: show the whole monitor, not the framing of an older zoom.
         mon = w.get("monitor") if action != "close" else None
         if mon is None:
@@ -622,23 +828,32 @@ class Server:
     def tool_record(self, a):
         action = a.get("action")
         if action == "start":
-            r = self.daemon.call("record", action="start", **{k: a[k] for k in ("monitor", "seconds", "fps",
-                                                                               "max_side", "path", "format")
-                                                              if a.get(k) is not None})
-            return [{"type": "text", "text":
-                     f"Recording {r['id']} started: monitor {r['monitor']} ({r['connector']}) as "
-                     f"{r['width']}x{r['height']} at up to {r['fps']} fps, {r.get('codec') or 'video'} -> "
-                     f"{r['path']}\nIt is running in the "
-                     f"background and stops by itself after {r['limit_s']:g} s; call record with action=stop "
-                     "when you are done (add frames=N to see stills of it)."}]
+            r = self.daemon.call(
+                "record",
+                action="start",
+                **{
+                    k: a[k] for k in ("monitor", "seconds", "fps", "max_side", "path", "format") if a.get(k) is not None
+                },
+            )
+            return [
+                {
+                    "type": "text",
+                    "text": f"Recording {r['id']} started: monitor {r['monitor']} ({r['connector']}) as "
+                    f"{r['width']}x{r['height']} at up to {r['fps']} fps, {r.get('codec') or 'video'} -> "
+                    f"{r['path']}\nIt is running in the "
+                    f"background and stops by itself after {r['limit_s']:g} s; call record with action=stop "
+                    "when you are done (add frames=N to see stills of it).",
+                }
+            ]
         if action == "stop":
             n = max(0, min(int(a.get("frames") or 0), 12))
             r = self.daemon.call("record", action="stop", id=a.get("id"), frames=n, max_side=a.get("max_side"))
             return [{"type": "text", "text": format_recording(r)}] + self._stills(r.get("stills"))
         if action == "frames":
             n = max(1, min(int(a.get("frames") or 6), 12))
-            r = self.daemon.call("record", action="frames", id=a.get("id"), path=a.get("path"), frames=n,
-                                 max_side=a.get("max_side"))
+            r = self.daemon.call(
+                "record", action="frames", id=a.get("id"), path=a.get("path"), frames=n, max_side=a.get("max_side")
+            )
             return self._stills(r)
         if action in (None, "status"):
             r = self.daemon.call("record", action="status")
@@ -651,11 +866,14 @@ class Server:
     def _stills(self, r):
         if not r:
             return []
-        content = [{"type": "text", "text": f"{len(r['frames'])} still(s) of {r['path']} "
-                                            f"({r['duration']:g} s), in order:"}]
+        content = [
+            {"type": "text", "text": f"{len(r['frames'])} still(s) of {r['path']} ({r['duration']:g} s), in order:"}
+        ]
         for f in r["frames"]:
-            content += [{"type": "text", "text": f"at {f['t']:g} s:"},
-                        {"type": "image", "data": f["data"], "mimeType": "image/jpeg"}]
+            content += [
+                {"type": "text", "text": f"at {f['t']:g} s:"},
+                {"type": "image", "data": f["data"], "mimeType": "image/jpeg"},
+            ]
         return content
 
     def tool_perf(self, a):
@@ -671,16 +889,27 @@ class Server:
         if not ev:
             return [{"type": "text", "text": "No substantial performance changes recorded since the daemon started."}]
         import time
-        return [{"type": "text", "text": "\n".join(
-            f"{time.strftime('%H:%M:%S', time.localtime(e['ts']))} {e['text']}" for e in ev[-30:])}]
+
+        return [
+            {
+                "type": "text",
+                "text": "\n".join(
+                    f"{time.strftime('%H:%M:%S', time.localtime(e['ts']))} {e['text']}" for e in ev[-30:]
+                ),
+            }
+        ]
 
 
-LOOK_ALWAYS = ("Every action returns a fresh screenshot taken after the screen settled, so you always see the "
-               "result; pass `screenshot:false` when you do not need it, or use `actions` to run several steps and "
-               "get one final image.")
-LOOK_ON_REQUEST = ("An action answers with one line of text: pass `screenshot:true` to it (or call `screenshot`) "
-                   "when you need to see the result. Pictures are slow for your model, so look when it matters, "
-                   "not after every step; `actions` runs several steps in one call.")
+LOOK_ALWAYS = (
+    "Every action returns a fresh screenshot taken after the screen settled, so you always see the "
+    "result; pass `screenshot:false` when you do not need it, or use `actions` to run several steps and "
+    "get one final image."
+)
+LOOK_ON_REQUEST = (
+    "An action answers with one line of text: pass `screenshot:true` to it (or call `screenshot`) "
+    "when you need to see the result. Pictures are slow for your model, so look when it matters, "
+    "not after every step; `actions` runs several steps in one call."
+)
 
 
 def for_client(what, cfg, environ=None):
@@ -689,9 +918,13 @@ def for_client(what, cfg, environ=None):
     if feedback_default(cfg, environ):
         return what
     text = json.dumps(what, ensure_ascii=False)
-    for old, new in ((LOOK_ALWAYS, LOOK_ON_REQUEST), (SHOT["description"],
-                                                      "Return a screenshot after the action (default false: ask for "
-                                                      "it when you need to see the result).")):
+    for old, new in (
+        (LOOK_ALWAYS, LOOK_ON_REQUEST),
+        (
+            SHOT["description"],
+            "Return a screenshot after the action (default false: ask for it when you need to see the result).",
+        ),
+    ):
         text = text.replace(json.dumps(old, ensure_ascii=False)[1:-1], json.dumps(new, ensure_ascii=False)[1:-1])
     return json.loads(text)
 
@@ -710,12 +943,16 @@ def feedback_default(cfg, environ=None):
 
 def format_recording(r):
     if r.get("active"):
-        return (f"Recording {r['id']} is running: monitor {r['monitor']}, {r['seconds']:g} s so far of at most "
-                f"{r['limit_s']:g} s, {r['frames']} frames, {r['bytes'] / 1e6:.1f} MB -> {r['path']}")
+        return (
+            f"Recording {r['id']} is running: monitor {r['monitor']}, {r['seconds']:g} s so far of at most "
+            f"{r['limit_s']:g} s, {r['frames']} frames, {r['bytes'] / 1e6:.1f} MB -> {r['path']}"
+        )
     why = r.get("reason") or "stopped"
-    text = (f"Recording {r['id']} {'had already ended' if r.get('already_stopped') else 'ended'} ({why}): "
-            f"{r['seconds']:g} s of monitor {r['monitor']}, {r['width']}x{r['height']}, {r['frames']} frames, "
-            f"{r['bytes'] / 1e6:.1f} MB -> {r['path']}")
+    text = (
+        f"Recording {r['id']} {'had already ended' if r.get('already_stopped') else 'ended'} ({why}): "
+        f"{r['seconds']:g} s of monitor {r['monitor']}, {r['width']}x{r['height']}, {r['frames']} frames, "
+        f"{r['bytes'] / 1e6:.1f} MB -> {r['path']}"
+    )
     return text + (f"\nError: {r['error']}" if r.get("error") else "")
 
 
@@ -728,15 +965,19 @@ def format_windows(wins, state=None):
         title = str(w.get("title") or "")
         if len(title) > 70:
             title = title[:67] + "..."
-        lines.append(f"{w.get('id')} | {title} | {w.get('wm_class') or w.get('app_id') or '?'} | "
-                     f"{w.get('monitor')} | {'all' if w.get('workspace') == -1 else w.get('workspace')} | "
-                     f"{w.get('x')},{w.get('y')} {w.get('width')}x{w.get('height')} | "
-                     f"{' '.join(flags) or '-'}")
+        lines.append(
+            f"{w.get('id')} | {title} | {w.get('wm_class') or w.get('app_id') or '?'} | "
+            f"{w.get('monitor')} | {'all' if w.get('workspace') == -1 else w.get('workspace')} | "
+            f"{w.get('x')},{w.get('y')} {w.get('width')}x{w.get('height')} | "
+            f"{' '.join(flags) or '-'}"
+        )
     if state:
         ws = state.get("workspace") or {}
         lay = state.get("layout") or {}
-        lines.append(f"(top of stack first; workspace {ws.get('index')} of {ws.get('count')}; keyboard layout "
-                     f"{lay.get('id') or lay.get('short_name')}; pointer at desktop {state.get('pointer')})")
+        lines.append(
+            f"(top of stack first; workspace {ws.get('index')} of {ws.get('count')}; keyboard layout "
+            f"{lay.get('id') or lay.get('short_name')}; pointer at desktop {state.get('pointer')})"
+        )
     return "\n".join(lines)
 
 
@@ -745,8 +986,14 @@ def format_history(h):
     if not ts:
         return "No history yet."
     out = [f"{len(ts)} points, one every {h.get('interval_s', '?')} s (oldest first):"]
-    for key, label in (("cpu_pct", "CPU %"), ("mem_used_mb", "RAM used MB"), ("gpu_util_pct", "GPU %"),
-                       ("vram_used_mb", "VRAM used MB"), ("cpu_temp_c", "CPU °C"), ("gpu_temp_c", "GPU °C")):
+    for key, label in (
+        ("cpu_pct", "CPU %"),
+        ("mem_used_mb", "RAM used MB"),
+        ("gpu_util_pct", "GPU %"),
+        ("vram_used_mb", "VRAM used MB"),
+        ("cpu_temp_c", "CPU °C"),
+        ("gpu_temp_c", "GPU °C"),
+    ):
         vals = [v for v in (h.get(key) or []) if v is not None]
         if not vals:
             continue

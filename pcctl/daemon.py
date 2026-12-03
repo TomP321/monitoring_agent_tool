@@ -60,6 +60,7 @@ class Keymap:
             gi.require_version("Gtk", "4.0")
             gi.require_version("Gdk", "4.0")
             from gi.repository import Gdk, Gtk
+
             if Gtk.init_check():
                 self.display = Gdk.Display.get_default()
         except Exception as e:
@@ -94,9 +95,11 @@ class Keymap:
         if now - self.cache_t > 5:
             self.cache, self.cache_t = {}, now
         if keysym not in self.cache:
+
             def look():
                 ok, keys = self.display.map_keyval(keysym)
                 return {k.group for k in keys} if ok and keys else set()
+
             res = self._on_main(look)
             if res is None:
                 return None
@@ -112,8 +115,12 @@ class Keymap:
     def current_group(self):
         """Index of the active keyboard layout, or None when it cannot be determined."""
         st = self.shell.state(max_age=1.0)
-        if st and isinstance(st.get("layout"), dict) and (st["layout"].get("index") or 0) >= 0 \
-                and st["layout"].get("index") is not None:
+        if (
+            st
+            and isinstance(st.get("layout"), dict)
+            and (st["layout"].get("index") or 0) >= 0
+            and st["layout"].get("index") is not None
+        ):
             return int(st["layout"]["index"]) % 3
         if self.source_count() == 1:
             return 0
@@ -130,6 +137,7 @@ class Keymap:
             if self.atspi is None:
                 gi.require_version("Atspi", "2.0")
                 from gi.repository import Atspi
+
                 Atspi.init()
                 self.atspi = Atspi
             Atspi = self.atspi
@@ -149,8 +157,9 @@ class Keymap:
                     return None
                 box = menu.get_child_at_index(0)
                 kids = [box.get_child_at_index(i) for i in range(box.get_child_count())]
-                if len(kids) != want or any(k is None or k.get_role_name() != "label"
-                                            or not 0 < len(k.get_name() or "") <= 4 for k in kids):
+                if len(kids) != want or any(
+                    k is None or k.get_role_name() != "label" or not 0 < len(k.get_name() or "") <= 4 for k in kids
+                ):
                     return None
                 return kids
 
@@ -173,8 +182,7 @@ class Keymap:
             kids = find(shell, 0)
             if not kids:
                 return None
-            showing = [i for i, k in enumerate(kids)
-                       if k.get_state_set().contains(Atspi.StateType.SHOWING)]
+            showing = [i for i, k in enumerate(kids) if k.get_state_set().contains(Atspi.StateType.SHOWING)]
             return showing[0] % 3 if len(showing) == 1 else None
         except Exception:
             return None
@@ -188,8 +196,9 @@ class Daemon:
         os.makedirs(config.STATE_DIR, mode=0o700, exist_ok=True)
         self.desktop = Desktop(self.cfg, log)
         self.shell = Shell(self.desktop.bus)
-        self.overlay = Overlay(self.cfg, self.shell, log, layout=self._layout,
-                               default=lambda: self.desktop.choose(self._layout()).index)
+        self.overlay = Overlay(
+            self.cfg, self.shell, log, layout=self._layout, default=lambda: self.desktop.choose(self._layout()).index
+        )
         self._layout_cache = (0.0, [])
         self.keymap = Keymap(self.shell)
         self.desktop.keymap_fn = self.keymap.groups
@@ -199,20 +208,21 @@ class Daemon:
         self.perf_alert_t = {}
         if perf_mod is not None:
             try:
-                self.perf = perf_mod.PerfSampler(interval=float(self.cfg["perf_interval_s"]),
-                                                 thresholds=self.cfg.get("perf_thresholds") or None)
+                self.perf = perf_mod.PerfSampler(
+                    interval=float(self.cfg["perf_interval_s"]), thresholds=self.cfg.get("perf_thresholds") or None
+                )
                 self.perf.start()
             except Exception as e:
                 log(f"performance sampler failed to start: {e!r}")
         self.journal = journal.Journal(self.cfg, warn=log)
         self.tracker = agents_mod.Tracker()
-        try:                                 # what the agents were doing before this daemon started
+        try:  # what the agents were doing before this daemon started
             recent = time.time() - 6 * 3600
             self.tracker.seed(journal.collect(lambda e: e["t"] >= recent, limit=4000, since=recent))
         except Exception:
             log(traceback.format_exc())
         self.recorder = Recorder(self.desktop, self.cfg, log, on_finish=self._recording_finished)
-        self.ctx = threading.local()         # who is behind the request this thread is serving
+        self.ctx = threading.local()  # who is behind the request this thread is serving
         self.req_n = itertools.count(1)
         self.agent_cwd = {}
         self.loop = GLib.MainLoop()
@@ -228,7 +238,7 @@ class Daemon:
             started = time.time() - elapsed
             e = {"t": round(started, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started))}
             who, peer = getattr(ctx, "agent", None), getattr(ctx, "peer", None)
-            if who is None and peer:           # a client that did not say: look at its process tree ourselves
+            if who is None and peer:  # a client that did not say: look at its process tree ourselves
                 who = agent_mod.detect_pid(peer)
             if who:
                 kind, key = str(who.get("kind") or "other")[:32], str(who.get("key") or "")[:64]
@@ -352,14 +362,14 @@ class Daemon:
         resp = self._dispatch(req)
         try:
             method, error = req.get("method"), resp.get("error")
-            if method == "actions":            # its steps were recorded one by one as they ran
+            if method == "actions":  # its steps were recorded one by one as they ran
                 if error is not None and not ctx.failed:
                     steps = params.get("steps")
-                    self.record("actions", {"steps": len(steps) if isinstance(steps, list) else 0}, t0,
-                                error=error)
+                    self.record("actions", {"steps": len(steps) if isinstance(steps, list) else 0}, t0, error=error)
             else:
-                what = journal.request_entry(method, params, None if error is not None else resp.get("result"),
-                                             text=self.journal.text)
+                what = journal.request_entry(
+                    method, params, None if error is not None else resp.get("result"), text=self.journal.text
+                )
                 if what:
                     self.record(what[0], what[1], t0, focus=what[2], error=error)
         except Exception:
@@ -376,7 +386,7 @@ class Daemon:
             params = dict(req.get("params") or {})
             agent = params.pop("agent", None)
             if agent is not None:
-                try:                      # show the band before the pointer moves
+                try:  # show the band before the pointer moves
                     self.overlay.note(req.get("method"), agent, params, self._monitors_of(req.get("method"), params))
                 except Exception:
                     log(traceback.format_exc())
@@ -395,7 +405,7 @@ class Daemon:
             log(traceback.format_exc())
             return {"id": rid, "error": f"internal error: {e!r}"}
         finally:
-            if agent is not None:         # a long action must not count as silence
+            if agent is not None:  # a long action must not count as silence
                 self.overlay.alive(agent)
 
     def serve(self):
@@ -403,9 +413,10 @@ class Daemon:
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
-                try:                             # who is on the other end, as the kernel knows it
-                    peer = struct.unpack("3i", self.request.getsockopt(
-                        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+                try:  # who is on the other end, as the kernel knows it
+                    peer = struct.unpack(
+                        "3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                    )[0]
                 except (OSError, struct.error):
                     peer = None
                 for raw in self.rfile:
@@ -434,7 +445,7 @@ class Daemon:
                 probe.settimeout(0.5)
                 probe.connect(config.SOCKET)
             except OSError:
-                os.unlink(config.SOCKET)        # stale socket from a dead daemon
+                os.unlink(config.SOCKET)  # stale socket from a dead daemon
             else:
                 probe.close()
                 log("another pcctl daemon is already running; exiting")
@@ -487,17 +498,29 @@ class Daemon:
 
     def rpc_status(self):
         ext = self.shell.available(max_age=5)
-        return {"version": __version__, "pid": os.getpid(), "uptime_s": int(time.time() - self.started),
-                "session_open": self.desktop.is_open(), "monitors": self.desktop.monitors(),
-                "shell_extension": ext, "keymap_lookup": self.keymap.display is not None,
-                "layout_group": self.keymap.current_group(),
-                "perf": self.perf is not None, "perf_error": _perf_import_error,
-                "config_error": self.cfg.get("_config_error"),
-                "idle_close_s": self.cfg["idle_close_s"], "overlay": self.overlay.status(),
-                "recording": self.recorder.status()["active"],
-                "journal": {"enabled": self.journal.enabled, "text": self.journal.text,
-                            "tools": bool(self.cfg.get("journal_tools", True)),
-                            "path": self.journal.path, "failing": self.journal.failing}}
+        return {
+            "version": __version__,
+            "pid": os.getpid(),
+            "uptime_s": int(time.time() - self.started),
+            "session_open": self.desktop.is_open(),
+            "monitors": self.desktop.monitors(),
+            "shell_extension": ext,
+            "keymap_lookup": self.keymap.display is not None,
+            "layout_group": self.keymap.current_group(),
+            "perf": self.perf is not None,
+            "perf_error": _perf_import_error,
+            "config_error": self.cfg.get("_config_error"),
+            "idle_close_s": self.cfg["idle_close_s"],
+            "overlay": self.overlay.status(),
+            "recording": self.recorder.status()["active"],
+            "journal": {
+                "enabled": self.journal.enabled,
+                "text": self.journal.text,
+                "tools": bool(self.cfg.get("journal_tools", True)),
+                "path": self.journal.path,
+                "failing": self.journal.failing,
+            },
+        }
 
     def rpc_agents(self):
         """Live state of every agent on this PC (see agents.py)."""
@@ -550,10 +573,14 @@ class Daemon:
             if kind not in OVERLAY_KINDS:
                 raise UserError(f"kind must be one of {', '.join(OVERLAY_KINDS)}")
             if not ov.supported():
-                raise ShellUnavailable("the band needs the updated pcctl GNOME Shell extension, which loads "
-                                       "at the next logout/login")
-            ov.manual(kind, seconds, None if monitor in (None, "", "all")
-                      else [self.desktop.choose(self._layout(), monitor).index])
+                raise ShellUnavailable(
+                    "the band needs the updated pcctl GNOME Shell extension, which loads at the next logout/login"
+                )
+            ov.manual(
+                kind,
+                seconds,
+                None if monitor in (None, "", "all") else [self.desktop.choose(self._layout(), monitor).index],
+            )
         elif action == "hide":
             ov.manual(None)
         elif action != "status":
@@ -561,8 +588,19 @@ class Daemon:
         return ov.status()
 
     # ------------------------------------------------------------------ RPC: screen
-    def rpc_screenshot(self, monitor=None, region=None, max_side=None, max_pixels=None, format="auto",
-                       scale=None, wait=None, client=None, encode="base64", path=None):
+    def rpc_screenshot(
+        self,
+        monitor=None,
+        region=None,
+        max_side=None,
+        max_pixels=None,
+        format="auto",
+        scale=None,
+        wait=None,
+        client=None,
+        encode="base64",
+        path=None,
+    ):
         shot = self.desktop.screenshot(monitor, region, max_side, max_pixels, format, scale, wait)
         data = shot.pop("data")
         shot["bytes"] = len(data)
@@ -587,27 +625,45 @@ class Daemon:
             except Exception:
                 win = None
             if win:
-                out["focused"] = {k: win.get(k) for k in ("id", "title", "wm_class", "monitor", "x", "y",
-                                                           "width", "height")}
+                out["focused"] = {
+                    k: win.get(k) for k in ("id", "title", "wm_class", "monitor", "x", "y", "width", "height")
+                }
         return out
 
     # ------------------------------------------------------------------ RPC: screen recording
-    def rpc_record(self, action="status", monitor=None, fps=None, seconds=None, max_side=None, path=None,
-                   id=None, frames=0, client=None, format=None, watch=False):
+    def rpc_record(
+        self,
+        action="status",
+        monitor=None,
+        fps=None,
+        seconds=None,
+        max_side=None,
+        path=None,
+        id=None,
+        frames=0,
+        client=None,
+        format=None,
+        watch=False,
+    ):
         """Record a monitor to a video file: start | stop | status, and `frames` for stills out of a recording."""
         r = self.recorder
         who = getattr(self.ctx, "agent", None)
         who = {"kind": str(who.get("kind") or "other")[:32], "key": str(who.get("key") or "")[:64]} if who else None
         if action == "start":
-            info = r.start(monitor, fps, seconds, max_side, path, who=who, client=client, format=format,
-                           watch=bool(watch))
-            if who and not watch:                    # the band stays on for as long as the screen is being recorded
+            info = r.start(
+                monitor, fps, seconds, max_side, path, who=who, client=client, format=format, watch=bool(watch)
+            )
+            if who and not watch:  # the band stays on for as long as the screen is being recorded
                 self.overlay.pin(f"record:{info['id']}", who["kind"], info["limit_s"] + 10, [info["monitor"]])
             return info
         if action == "stop":
-            info = r.stop(id, by=types.SimpleNamespace(agent=who, client=client,
-                                                       peer=getattr(self.ctx, "peer", None),
-                                                       req=getattr(self.ctx, "req", 0)), watch=bool(watch))
+            info = r.stop(
+                id,
+                by=types.SimpleNamespace(
+                    agent=who, client=client, peer=getattr(self.ctx, "peer", None), req=getattr(self.ctx, "req", 0)
+                ),
+                watch=bool(watch),
+            )
             if frames:
                 info["stills"] = self._stills(info["path"], frames, max_side)
             return info
@@ -627,8 +683,11 @@ class Daemon:
         """Called by the recorder when a recording ends, however it ended."""
         self.overlay.unpin(f"record:{rec.id}")
         info = rec.info()
-        detail = {"action": "stop", **{k: info[k] for k in ("id", "monitor", "path", "seconds", "frames", "bytes")},
-                  "reason": rec.reason}
+        detail = {
+            "action": "stop",
+            **{k: info[k] for k in ("id", "monitor", "path", "seconds", "frames", "bytes")},
+            "reason": rec.reason,
+        }
         origin = rec.stopped_by or types.SimpleNamespace(agent=rec.who, client=rec.client, peer=None, req=0)
         self.record("record", detail, error=rec.error, origin=origin)
 
@@ -651,7 +710,7 @@ class Daemon:
         last_monitor = None
         for i, step in enumerate(steps):
             op = step.get("op")
-            info = {}                            # what the activity journal will say about this step
+            info = {}  # what the activity journal will say about this step
             focus = self._focus() if op in journal.KEYBOARD_OPS else None
             t0 = time.monotonic()
             try:
@@ -659,24 +718,41 @@ class Daemon:
                 if op == "move":
                     mon, x, y = self._where(step)
                     info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y))
-                    glide = (max(0, min(int(step.get("duration_ms") or 0), 30000)) if step.get("smooth")
-                             else self._default_glide())
+                    glide = (
+                        max(0, min(int(step.get("duration_ms") or 0), 30000))
+                        if step.get("smooth")
+                        else self._default_glide()
+                    )
                     if glide:
                         info["glide_ms"] = glide
-                    d.move(mon, x, y, smooth=bool(glide), duration_ms=glide, start=self._pointer_now() if glide else None)
+                    d.move(
+                        mon, x, y, smooth=bool(glide), duration_ms=glide, start=self._pointer_now() if glide else None
+                    )
                     last_monitor = mon
                 elif op == "click":
                     mon, x, y = self._where(step)
-                    info.update(monitor=d.monitor(mon).index, x=round(x), y=round(y), button=step.get("button", "left"),
-                                count=step.get("count", 1))
+                    info.update(
+                        monitor=d.monitor(mon).index,
+                        x=round(x),
+                        y=round(y),
+                        button=step.get("button", "left"),
+                        count=step.get("count", 1),
+                    )
                     if step.get("mods"):
                         info["mods"] = step["mods"]
                     glide = self._default_glide()
-                    if glide:                    # travel there first, so that a recording shows where it went
+                    if glide:  # travel there first, so that a recording shows where it went
                         info["glide_ms"] = glide
                         d.move(mon, x, y, smooth=True, duration_ms=glide, start=self._pointer_now())
-                    d.click(mon, x, y, step.get("button", "left"), step.get("count", 1), step.get("mods"),
-                            step.get("hold_ms", 40))
+                    d.click(
+                        mon,
+                        x,
+                        y,
+                        step.get("button", "left"),
+                        step.get("count", 1),
+                        step.get("mods"),
+                        step.get("hold_ms", 40),
+                    )
                     last_monitor = mon
                 elif op == "drag":
                     pts = step.get("path") or []
@@ -713,8 +789,11 @@ class Daemon:
                     info["chars"] = len(text)
                     if self.journal.text:
                         info["text"] = journal.clip(text)
-                    res.update(d.type_text(text, step.get("delay_ms"), bool(step.get("paste")),
-                                           step.get("paste_keys") or "ctrl+v"))
+                    res.update(
+                        d.type_text(
+                            text, step.get("delay_ms"), bool(step.get("paste")), step.get("paste_keys") or "ctrl+v"
+                        )
+                    )
                     if res.get("pasted"):
                         info["pasted"] = res["pasted"]
                 elif op == "wait":
@@ -736,7 +815,9 @@ class Daemon:
                 self.record(op, info, t0, focus, error=e)
                 d.release_all()
                 if isinstance(e, (UserError, DesktopError, KeyError_, ValueError)):
-                    raise UserError(f"step {i + 1} ({op}): {e}" + (f" — {i} earlier step(s) were executed" if i else ""))
+                    raise UserError(
+                        f"step {i + 1} ({op}): {e}" + (f" — {i} earlier step(s) were executed" if i else "")
+                    )
                 raise
         return {"done": len(results), "results": results, "monitor": last_monitor}
 
@@ -752,8 +833,7 @@ class Daemon:
         return {"bytes": n, "held_for_s": self.cfg["clipboard_hold_s"]}
 
     # ------------------------------------------------------------------ RPC: windows (shell extension)
-    def rpc_windows(self, action="list", id=None, match=None, x=-1, y=-1, width=-1, height=-1, state=None,
-                    client=None):
+    def rpc_windows(self, action="list", id=None, match=None, x=-1, y=-1, width=-1, height=-1, state=None, client=None):
         sh = self.shell
         if action == "list":
             return {"windows": sh.windows(), "state": sh.state()}
@@ -771,15 +851,25 @@ class Daemon:
             ok = sh.close(wid)
         elif action in ("move", "resize", "move_resize"):
             ok = self._move_window(win, x, y, width, height)
-        elif action in ("minimize", "unminimize", "maximize", "unmaximize", "fullscreen", "unfullscreen",
-                        "above", "unabove") or action.startswith(("monitor:", "workspace:")):
+        elif action in (
+            "minimize",
+            "unminimize",
+            "maximize",
+            "unmaximize",
+            "fullscreen",
+            "unfullscreen",
+            "above",
+            "unabove",
+        ) or action.startswith(("monitor:", "workspace:")):
             ok = sh.set_state(wid, action)
             if action in ("unmaximize", "unfullscreen") and win.get("above"):
                 self._settle_window(wid)
                 self._reapply_above(wid)
             elif action == "above" and (win.get("maximized") or win.get("fullscreen")):
-                note = ("GNOME does not keep a maximized or full-screen window above the others; the flag is "
-                        "set and takes effect once the window is restored with pcctl")
+                note = (
+                    "GNOME does not keep a maximized or full-screen window above the others; the flag is "
+                    "set and takes effect once the window is restored with pcctl"
+                )
         elif action == "set_state" and state:
             ok = sh.set_state(wid, state)
         else:
@@ -819,7 +909,7 @@ class Daemon:
         if was_special:
             self._settle_window(wid)
         ok = sh.move_resize(wid, x, y, width, height)
-        for _ in range(2):                       # verify the position really took, retry if not
+        for _ in range(2):  # verify the position really took, retry if not
             time.sleep(0.2)
             w = self._window(wid)
             if not w or all(want == -1 or w.get(key) == want for key, want in (("x", x), ("y", y))):
@@ -832,12 +922,23 @@ class Daemon:
     # ------------------------------------------------------------------ RPC: performance
     def _need_perf(self):
         if self.perf is None:
-            raise UserError("performance sampler is not available" +
-                            (f" ({_perf_import_error})" if _perf_import_error else ""))
+            raise UserError(
+                "performance sampler is not available" + (f" ({_perf_import_error})" if _perf_import_error else "")
+            )
         return self.perf
 
-    def rpc_perf(self, kind="snapshot", client=None, top=5, seconds=300, points=60, since_id=0, peek=False,
-                 force=False, text=True):
+    def rpc_perf(
+        self,
+        kind="snapshot",
+        client=None,
+        top=5,
+        seconds=300,
+        points=60,
+        since_id=0,
+        peek=False,
+        force=False,
+        text=True,
+    ):
         p = self._need_perf()
         if kind == "snapshot":
             snap = p.snapshot(top=int(top))

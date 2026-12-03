@@ -40,12 +40,18 @@ CODEX_TOML = os.path.join(CODEX_DIR, "config.toml")
 CODEX_HOOKS = os.path.join(CODEX_DIR, "hooks.json")
 CODEX_MD = os.path.join(CODEX_DIR, "AGENTS.md")
 SYSTEMD_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "systemd", "user")
-EXT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
-                       "gnome-shell", "extensions", EXT_UUID)
+EXT_DIR = os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"), "gnome-shell", "extensions", EXT_UUID
+)
 
 MCP_ENTRY = {"type": "stdio", "command": BIN, "args": ["mcp"], "env": {}}
-CODEX_ENTRY = {"command": BIN, "args": ["mcp"], "startup_timeout_sec": 20, "tool_timeout_sec": 120,
-               "default_tools_approval_mode": "approve"}
+CODEX_ENTRY = {
+    "command": BIN,
+    "args": ["mcp"],
+    "startup_timeout_sec": 20,
+    "tool_timeout_sec": 120,
+    "default_tools_approval_mode": "approve",
+}
 TOML_BEGIN = "# >>> pcctl (managed by `pcctl ensure`; edits inside this block are overwritten) >>>"
 TOML_END = "# <<< pcctl <<<"
 MD_BEGIN = "<!-- pcctl:begin (managed by `pcctl ensure`) -->"
@@ -67,8 +73,14 @@ the clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayl
   `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.
 {MD_END}"""
 
-HOOKS = {"SessionStart": ("session-start", 8), "UserPromptSubmit": ("prompt", 4), "PreToolUse": ("pre-tool", 4),
-         "PostToolUse": ("post-tool", 4), "Stop": ("stop", 4), "SessionEnd": ("session-end", 3)}
+HOOKS = {
+    "SessionStart": ("session-start", 8),
+    "UserPromptSubmit": ("prompt", 4),
+    "PreToolUse": ("pre-tool", 4),
+    "PostToolUse": ("post-tool", 4),
+    "Stop": ("stop", 4),
+    "SessionEnd": ("session-end", 3),
+}
 # Events only Claude Code has: a tool call that failed, and "the agent is waiting for you".
 CLAUDE_EVENTS = dict(HOOKS, PostToolUseFailure=("tool-failed", 4), Notification=("notify", 4))
 CODEX_EVENTS = HOOKS
@@ -129,9 +141,16 @@ def _write(path, text, mode=None):
 
 
 def _which(name):
-    path = os.pathsep.join([os.environ.get("PATH", ""), os.path.join(HOME, ".local", "bin"),
-                            os.path.join(HOME, ".claude", "local"), os.path.join(HOME, ".npm-global", "bin"),
-                            "/usr/local/bin", "/opt/homebrew/bin"])
+    path = os.pathsep.join(
+        [
+            os.environ.get("PATH", ""),
+            os.path.join(HOME, ".local", "bin"),
+            os.path.join(HOME, ".claude", "local"),
+            os.path.join(HOME, ".npm-global", "bin"),
+            "/usr/local/bin",
+            "/opt/homebrew/bin",
+        ]
+    )
     return shutil.which(name, path=path)
 
 
@@ -165,8 +184,12 @@ def _merge_hooks(doc, wanted=None):
             if not isinstance(inner, list):
                 continue
             for i, h in enumerate(list(inner)):
-                if isinstance(h, dict) and "pcctl" in str(h.get("command", "")) and " hook " in str(h.get("command", "")):
-                    if found:                       # duplicate of ours: drop it
+                if (
+                    isinstance(h, dict)
+                    and "pcctl" in str(h.get("command", ""))
+                    and " hook " in str(h.get("command", ""))
+                ):
+                    if found:  # duplicate of ours: drop it
                         inner.remove(h)
                         changed = True
                     elif h != want:
@@ -215,7 +238,7 @@ def ensure_link(rep):
     if rep.check:
         return
     os.makedirs(os.path.dirname(link), exist_ok=True)
-    if not os.access(BIN, os.X_OK):          # an installation owned by root (an image) is executable already
+    if not os.access(BIN, os.X_OK):  # an installation owned by root (an image) is executable already
         os.chmod(BIN, 0o755)
     if os.path.lexists(link):
         os.unlink(link)
@@ -330,20 +353,37 @@ def ensure_extension(rep):
         if not rep.check:
             value = "[" + ", ".join(f"'{e}'" for e in enabled + [EXT_UUID]) + "]"
             _run(["gsettings", "set", "org.gnome.shell", "enabled-extensions", value])
-    code, out = _run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path",
-                      "/local/pcctl/Shell", "--method", "org.freedesktop.DBus.Properties.Get",
-                      "local.pcctl.Shell", "Version"], timeout=5)
+    code, out = _run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.Shell",
+            "--object-path",
+            "/local/pcctl/Shell",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "local.pcctl.Shell",
+            "Version",
+        ],
+        timeout=5,
+    )
     if code == 0:
         loaded = re.search(r"uint32 (\d+)", out)
         current = re.search(r"^const VERSION = (\d+);", _read(os.path.join(src, "extension.js")) or "", re.M)
         if loaded and current and int(loaded.group(1)) < int(current.group(1)):
-            rep.note(f"extension: the running shell still has version {loaded.group(1)}; version "
-                     f"{current.group(1)} (the band on the monitor in use only, not on all of them) loads at the next logout/login")
+            rep.note(
+                f"extension: the running shell still has version {loaded.group(1)}; version "
+                f"{current.group(1)} (the band on the monitor in use only, not on all of them) loads at the next logout/login"
+            )
         else:
             rep.ok("extension: loaded in the running shell")
     else:
-        rep.note("extension: installed, becomes active after the next logout/login "
-                 "(until then `windows` is unavailable; everything else works)")
+        rep.note(
+            "extension: installed, becomes active after the next logout/login "
+            "(until then `windows` is unavailable; everything else works)"
+        )
 
 
 # ---------------------------------------------------------------------------- Claude Code
@@ -377,7 +417,7 @@ def ensure_claude(rep):
                     except ValueError:
                         check = None
                     done = code == 0 and isinstance(check, dict) and check.get("command") == BIN
-                if not done:                             # no CLI (or it failed): edit the file directly
+                if not done:  # no CLI (or it failed): edit the file directly
                     fresh = _read(CLAUDE_JSON)
                     try:
                         d = json.loads(fresh) if fresh else {}
@@ -425,7 +465,7 @@ def ensure_claude(rep):
 def _toml_block():
     lines = [TOML_BEGIN, f"[mcp_servers.{SERVER}]"]
     for k, v in CODEX_ENTRY.items():
-        lines.append(f"{k} = {json.dumps(v)}")       # JSON strings/arrays/ints are valid TOML here
+        lines.append(f"{k} = {json.dumps(v)}")  # JSON strings/arrays/ints are valid TOML here
     lines.append(TOML_END)
     return "\n".join(lines) + "\n"
 
@@ -446,6 +486,7 @@ def _strip_table(text, name):
 
 def ensure_codex(rep):
     import tomllib
+
     codex = _which("codex")
     if codex is None and not os.path.isdir(CODEX_DIR):
         rep.note("Codex: not installed, skipped")
@@ -461,7 +502,9 @@ def ensure_codex(rep):
         if (cfg.get("mcp_servers") or {}).get(SERVER) == CODEX_ENTRY:
             rep.ok("Codex: MCP server `pc` registered")
         else:
-            body = re.sub(r"\n?" + re.escape(TOML_BEGIN) + r".*?" + re.escape(TOML_END) + r"\n?", "\n", text, flags=re.S)
+            body = re.sub(
+                r"\n?" + re.escape(TOML_BEGIN) + r".*?" + re.escape(TOML_END) + r"\n?", "\n", text, flags=re.S
+            )
             body = _strip_table(body, f"mcp_servers.{SERVER}").rstrip("\n")
             new = (body + "\n\n" if body.strip() else "") + _toml_block()
             good = False
@@ -475,7 +518,7 @@ def ensure_codex(rep):
                 rep.change("Codex: MCP server `pc` registered in config.toml")
                 if not rep.check:
                     _write(CODEX_TOML, new, 0o600 if raw is None else None)
-                    if codex:                         # let Codex itself validate; roll back if it objects
+                    if codex:  # let Codex itself validate; roll back if it objects
                         code, out = _run([codex, "mcp", "get", SERVER], timeout=30)
                         if code != 0:
                             if raw is None:
@@ -494,26 +537,36 @@ def ensure_codex(rep):
         doc = None
     if doc is not None:
         if _merge_hooks(doc, CODEX_EVENTS):
-            rep.change("Codex: hooks.json (performance notes, activity journal, end-of-turn signal for the "
-                       "band; Codex asks you to trust new hooks once via /hooks)")
+            rep.change(
+                "Codex: hooks.json (performance notes, activity journal, end-of-turn signal for the "
+                "band; Codex asks you to trust new hooks once via /hooks)"
+            )
             if not rep.check:
                 _write(CODEX_HOOKS, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         else:
             rep.ok("Codex: hooks.json")
         # Codex runs a hook only after the user has approved it: say which ones are still waiting.
-        waiting = [event for event in CODEX_EVENTS
-                   if f'{CODEX_HOOKS}:{re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()}:' not in text]
+        waiting = [
+            event
+            for event in CODEX_EVENTS
+            if f"{CODEX_HOOKS}:{re.sub(r'(?<!^)(?=[A-Z])', '_', event).lower()}:" not in text
+        ]
         if waiting and len(waiting) < len(CODEX_EVENTS):
-            rep.note(f"Codex: the hooks {', '.join(waiting)} wait for your approval (open Codex, type /hooks); "
-                     "until then Codex activity is recorded when a tool call ends, not while it runs")
+            rep.note(
+                f"Codex: the hooks {', '.join(waiting)} wait for your approval (open Codex, type /hooks); "
+                "until then Codex activity is recorded when a tool call ends, not while it runs"
+            )
         elif waiting:
             rep.note("Codex: the pcctl hooks wait for your approval (open Codex, type /hooks)")
     _ensure_note(CODEX_MD, rep, "Codex")
 
 
 # ---------------------------------------------------------------------------- launcher
-LAUNCHER = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
-                        "applications", "local.pcctl.Panel.desktop")
+LAUNCHER = os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
+    "applications",
+    "local.pcctl.Panel.desktop",
+)
 LAUNCHER_TEXT = f"""[Desktop Entry]
 Type=Application
 Name=Agenti
@@ -532,7 +585,7 @@ StartupNotify=true
 
 def ensure_launcher(rep):
     if _read(LAUNCHER) == LAUNCHER_TEXT:
-        rep.ok("panel: launcher \"Agenti\" in the applications menu")
+        rep.ok('panel: launcher "Agenti" in the applications menu')
         return
     rep.change(f"panel: launcher written to {LAUNCHER}")
     if not rep.check:
@@ -601,7 +654,9 @@ def main(quiet=False, check=False):
 
 # ---------------------------------------------------------------------------- uninstall
 def _ours(hook):
-    return isinstance(hook, dict) and "pcctl" in str(hook.get("command", "")) and " hook " in str(hook.get("command", ""))
+    return (
+        isinstance(hook, dict) and "pcctl" in str(hook.get("command", "")) and " hook " in str(hook.get("command", ""))
+    )
 
 
 def _drop_hooks(doc):
@@ -664,7 +719,17 @@ def uninstall(rep):
         rep.change("systemd: daemon, watcher and timer stopped and removed")
         if not rep.check:
             if _which("systemctl"):
-                _run(["systemctl", "--user", "disable", "--now", "pcctld.service", "pcctl-ensure.path", "pcctl-ensure.timer"])
+                _run(
+                    [
+                        "systemctl",
+                        "--user",
+                        "disable",
+                        "--now",
+                        "pcctld.service",
+                        "pcctl-ensure.path",
+                        "pcctl-ensure.timer",
+                    ]
+                )
             for u in present:
                 os.remove(os.path.join(SYSTEMD_DIR, u))
             if _which("systemctl"):
@@ -690,13 +755,21 @@ def uninstall(rep):
     if text and TOML_BEGIN in text and TOML_END in text:
         rep.change(f"Codex: MCP server `{SERVER}` removed from {CODEX_TOML}")
         if not rep.check:
-            _write(CODEX_TOML, re.sub(r"\n?" + re.escape(TOML_BEGIN) + r".*?" + re.escape(TOML_END) + r"\n?", "\n",
-                                      text, flags=re.S).lstrip("\n"))
+            _write(
+                CODEX_TOML,
+                re.sub(
+                    r"\n?" + re.escape(TOML_BEGIN) + r".*?" + re.escape(TOML_END) + r"\n?", "\n", text, flags=re.S
+                ).lstrip("\n"),
+            )
     _drop_json(CODEX_HOOKS, rep, "Codex", _drop_hooks)
     _drop_note(CODEX_MD, rep, "Codex")
 
     link = os.path.join(HOME, ".local", "bin", "pcctl")
-    for label, path in (("panel: launcher", LAUNCHER), ("extension: link", EXT_DIR), ("command: ~/.local/bin/pcctl", link)):
+    for label, path in (
+        ("panel: launcher", LAUNCHER),
+        ("extension: link", EXT_DIR),
+        ("command: ~/.local/bin/pcctl", link),
+    ):
         if os.path.islink(path) or os.path.isfile(path):
             rep.change(f"{label} removed")
             if not rep.check:
@@ -711,8 +784,10 @@ def uninstall_main(check=False):
     if not rep.changed:
         print("Nothing of pcctl is installed here.")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    print(f"Left in place: the sources ({root}), the settings (~/.config/pcctl) and the journal "
-          "(~/.local/state/pcctl). Delete them by hand if you want them gone.")
+    print(
+        f"Left in place: the sources ({root}), the settings (~/.config/pcctl) and the journal "
+        "(~/.local/state/pcctl). Delete them by hand if you want them gone."
+    )
     return 1 if rep.problems else 0
 
 
@@ -723,20 +798,29 @@ def doctor():
     for kind, what in rep.lines:
         print(f"[{kind}] {what}")
     from .client import Client
+
     try:
         c = Client("doctor")
         st = c.call("status")
-        print(f"[ok] daemon: pid {st['pid']}, up {st['uptime_s']} s, session "
-              f"{'open' if st['session_open'] else 'idle (opens on demand)'}")
+        print(
+            f"[ok] daemon: pid {st['pid']}, up {st['uptime_s']} s, session "
+            f"{'open' if st['session_open'] else 'idle (opens on demand)'}"
+        )
         t0 = time.monotonic()
         shot = c.call("screenshot", encode="none")
-        print(f"[ok] capture: monitor {shot['monitor']} {shot['monitor_size'][0]}x{shot['monitor_size'][1]} -> "
-              f"{shot['width']}x{shot['height']} {shot['mime']} in {(time.monotonic() - t0) * 1000:.0f} ms")
+        print(
+            f"[ok] capture: monitor {shot['monitor']} {shot['monitor_size'][0]}x{shot['monitor_size'][1]} -> "
+            f"{shot['width']}x{shot['height']} {shot['mime']} in {(time.monotonic() - t0) * 1000:.0f} ms"
+        )
         for m in shot["monitors"]:
-            print(f"     monitor {m['index']}: {m['connector']} {m['width']}x{m['height']} at ({m['x']},{m['y']}) "
-                  f"scale {m['scale']}{' primary' if m['primary'] else ''}")
-        print(f"[{'ok' if st['keymap_lookup'] else 'note'}] keyboard: layout lookup "
-              f"{'available' if st['keymap_lookup'] else 'unavailable (Latin assumed)'}, active group {st['layout_group']}")
+            print(
+                f"     monitor {m['index']}: {m['connector']} {m['width']}x{m['height']} at ({m['x']},{m['y']}) "
+                f"scale {m['scale']}{' primary' if m['primary'] else ''}"
+            )
+        print(
+            f"[{'ok' if st['keymap_lookup'] else 'note'}] keyboard: layout lookup "
+            f"{'available' if st['keymap_lookup'] else 'unavailable (Latin assumed)'}, active group {st['layout_group']}"
+        )
         if st["perf"]:
             print("[ok] performance: " + c.call("perf", kind="snapshot")["text"].replace("\n", "\n     "))
         else:
@@ -746,14 +830,19 @@ def doctor():
         if not ov.get("enabled"):
             print("[note] band: switched off in the configuration (overlay: false)")
         elif ov.get("in_screenshots_until_login"):
-            print("[note] band: working; until the next logout/login (which loads the newer extension) "
-                  "agents also see it in their screenshots")
+            print(
+                "[note] band: working; until the next logout/login (which loads the newer extension) "
+                "agents also see it in their screenshots"
+            )
         elif ov.get("supported") and not ov.get("per_monitor"):
-            print("[note] band: working, on every monitor at once; after the next logout/login (which loads the "
-                  "newer extension) only on the monitor an agent is using")
+            print(
+                "[note] band: working, on every monitor at once; after the next logout/login (which loads the "
+                "newer extension) only on the monitor an agent is using"
+            )
         elif ov.get("supported"):
-            print(f"[ok] band: ready ({', '.join(f'{k} {v}' for k, v in ov['colors'].items())}; "
-                  f"try `pcctl overlay show`)")
+            print(
+                f"[ok] band: ready ({', '.join(f'{k} {v}' for k, v in ov['colors'].items())}; try `pcctl overlay show`)"
+            )
         else:
             print("[note] band: needs the updated GNOME extension, active after the next logout/login")
         jr = st.get("journal") or {}
@@ -761,13 +850,18 @@ def doctor():
             print(f"[PROBLEM] activity journal: cannot write {jr.get('path')}; operations are not being recorded")
             rep.problems.append("journal")
         elif jr.get("enabled"):
-            print(f"[ok] activity journal: {jr.get('path')} (read it with `pcctl log`"
-                  f"{'' if jr.get('text') else '; typed text, commands and prompts are not recorded'}"
-                  f"{'' if jr.get('tools', True) else '; desktop use only'})")
+            print(
+                f"[ok] activity journal: {jr.get('path')} (read it with `pcctl log`"
+                f"{'' if jr.get('text') else '; typed text, commands and prompts are not recorded'}"
+                f"{'' if jr.get('tools', True) else '; desktop use only'})"
+            )
             try:
                 found = c.call("agents")["agents"]
-                print(f"[ok] agents: {len(found)} running" + (f" ({', '.join(a['key'] for a in found[:6])})"
-                                                              if found else "") + "; see `pcctl agents`, `pcctl panel`")
+                print(
+                    f"[ok] agents: {len(found)} running"
+                    + (f" ({', '.join(a['key'] for a in found[:6])})" if found else "")
+                    + "; see `pcctl agents`, `pcctl panel`"
+                )
             except Exception as e:
                 print(f"[PROBLEM] agents: {e} (restart the daemon: systemctl --user restart pcctld)")
                 rep.problems.append("agents")

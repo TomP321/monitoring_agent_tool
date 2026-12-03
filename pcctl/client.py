@@ -36,8 +36,14 @@ def start_daemon(wait=8.0):
     if not started:
         os.makedirs(config.STATE_DIR, exist_ok=True)
         logf = open(os.path.join(config.STATE_DIR, "daemon.log"), "ab")
-        subprocess.Popen([sys.executable or "/usr/bin/python3", config.BIN, "daemon"], stdin=subprocess.DEVNULL,
-                         stdout=logf, stderr=logf, start_new_session=True, cwd="/")
+        subprocess.Popen(
+            [sys.executable or "/usr/bin/python3", config.BIN, "daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=logf,
+            stderr=logf,
+            start_new_session=True,
+            cwd="/",
+        )
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         try:
@@ -51,7 +57,7 @@ def start_daemon(wait=8.0):
 class Client:
     def __init__(self, name=None, autostart=True, timeout=90.0):
         self.name = name
-        self.agent = None       # {"kind", "key"} of the AI agent behind this client (see agent.py), if any
+        self.agent = None  # {"kind", "key"} of the AI agent behind this client (see agent.py), if any
         self.autostart = autostart
         self.timeout = timeout
         self.sock = None
@@ -66,8 +72,8 @@ class Client:
                 raise DaemonUnavailable(f"pcctl daemon is not running ({e})") from None
             if not start_daemon():
                 raise DaemonUnavailable(
-                    "could not start the pcctl daemon; try `pcctl doctor` or "
-                    "`journalctl --user -u pcctld -n 50`") from None
+                    "could not start the pcctl daemon; try `pcctl doctor` or `journalctl --user -u pcctld -n 50`"
+                ) from None
             self.sock = _connect(self.timeout)
         self.rfile = self.sock.makefile("rb")
 
@@ -80,8 +86,11 @@ class Client:
         self.sock = self.rfile = None
 
     def call(self, method, **params):
-        if self.name and "client" not in params and method in (
-                "screenshot", "actions", "clipboard_get", "clipboard_set", "windows", "perf", "record"):
+        if (
+            self.name
+            and "client" not in params
+            and method in ("screenshot", "actions", "clipboard_get", "clipboard_set", "windows", "perf", "record")
+        ):
             params["client"] = self.name
         if self.agent and "agent" not in params:
             params["agent"] = self.agent
@@ -98,7 +107,7 @@ class Client:
                     raise ConnectionError("daemon closed the connection")
                 resp = json.loads(line)
                 break
-            except (OSError, ValueError) as e:   # daemon restarted: reconnect once
+            except (OSError, ValueError) as e:  # daemon restarted: reconnect once
                 last = e
                 self.close()
                 if attempt or isinstance(e, socket.timeout):

@@ -9,7 +9,7 @@ agent that was moving the mouse a moment ago.
 import os
 
 KINDS = ("claude", "codex", "other")
-NAMED = KINDS[:-1]                   # the agents recognised by the name of their process
+NAMED = KINDS[:-1]  # the agents recognised by the name of their process
 _RUNTIMES = ("node", "nodejs", "bun", "deno")
 
 
@@ -25,7 +25,7 @@ def _proc(pid):
     # The command name is in parentheses and may itself contain spaces or parentheses.
     left, right = stat.find("("), stat.rfind(")")
     try:
-        return int(stat[right + 2:].split()[1]), stat[left + 1:right], argv
+        return int(stat[right + 2 :].split()[1]), stat[left + 1 : right], argv
     except (IndexError, ValueError):
         return None
 
@@ -34,9 +34,9 @@ def _classify(comm, argv):
     names = {comm, os.path.basename(argv[0]) if argv else ""}
     if "claude" in names:
         return "claude"
-    if "codex" in names:                 # the main binary only: codex-* helpers have a codex parent
+    if "codex" in names:  # the main binary only: codex-* helpers have a codex parent
         return "codex"
-    if names & set(_RUNTIMES) or comm == "MainThread":      # agents shipped as a JavaScript package
+    if names & set(_RUNTIMES) or comm == "MainThread":  # agents shipped as a JavaScript package
         script = next((a for a in argv[1:] if not a.startswith("-")), "").lower()
         if "claude" in script:
             return "claude"
@@ -99,7 +99,7 @@ def _started(pid, boot=None):
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("utf-8", "replace")
-        ticks = int(stat[stat.rfind(")") + 2:].split()[19])
+        ticks = int(stat[stat.rfind(")") + 2 :].split()[19])
         return boot + ticks / os.sysconf("SC_CLK_TCK") if boot is not None else None
     except (OSError, ValueError, IndexError):
         return None
@@ -167,8 +167,14 @@ def scan(known=()):
             cwd = os.readlink(f"/proc/{pid}/cwd")
         except OSError:
             cwd = None
-        out[key] = {"kind": kind, "key": key, "pid": pid, "cwd": cwd, "started": _started(pid, boot),
-                    "parent": f"{parent[1]}:{parent[0]}" if parent and f"{parent[1]}:{parent[0]}" != key else None}
+        out[key] = {
+            "kind": kind,
+            "key": key,
+            "pid": pid,
+            "cwd": cwd,
+            "started": _started(pid, boot),
+            "parent": f"{parent[1]}:{parent[0]}" if parent and f"{parent[1]}:{parent[0]}" != key else None,
+        }
     return out
 
 

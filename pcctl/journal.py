@@ -40,7 +40,7 @@ CATEGORIES = ("desktop", "shell", "file", "look", "agent", "other")
 KEYBOARD_OPS = ("key", "type", "keydown", "keyup")
 # Pointer input: the window focused *after* the step is the one that received it (a click focuses its target).
 POINTER_OPS = ("click", "drag", "scroll", "mousedown", "mouseup")
-TEXT_LIMIT = 500             # characters of typed / clipboard text kept per entry
+TEXT_LIMIT = 500  # characters of typed / clipboard text kept per entry
 
 
 # ---------------------------------------------------------------------------------------------- writing
@@ -116,15 +116,17 @@ def category(e):
 def short_path(path, home=None):
     path = str(path or "")
     home = home or os.path.expanduser("~")
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+    return "~" + path[len(home) :] if path == home or path.startswith(home + "/") else path
 
 
 def window_brief(win):
     """The two things worth remembering about a window: its title and its application."""
     if not isinstance(win, dict):
         return None
-    out = {"title": clip(win.get("title") or "", 120),
-           "app": win.get("wm_class") or win.get("app_id") or win.get("wm_class_instance") or ""}
+    out = {
+        "title": clip(win.get("title") or "", 120),
+        "app": win.get("wm_class") or win.get("app_id") or win.get("wm_class_instance") or "",
+    }
     return out if out["title"] or out["app"] else None
 
 
@@ -180,8 +182,14 @@ def request_entry(method, params, result, text=True):
         if action == "start":
             d = {"action": "start"}
             if r:
-                d.update(id=r.get("id"), monitor=r.get("monitor"), size=[r.get("width"), r.get("height")],
-                         fps=r.get("fps"), limit_s=r.get("limit_s"), path=r.get("path"))
+                d.update(
+                    id=r.get("id"),
+                    monitor=r.get("monitor"),
+                    size=[r.get("width"), r.get("height")],
+                    fps=r.get("fps"),
+                    limit_s=r.get("limit_s"),
+                    path=r.get("path"),
+                )
                 if r.get("codec"):
                     d["codec"] = r["codec"]
             else:
@@ -272,7 +280,7 @@ def follow(path=None, poll=0.3):
                 rotated = os.stat(path).st_ino != os.fstat(f.fileno()).st_ino
             except OSError:
                 rotated = True
-            if rotated:                    # the file we hold was renamed away: start on the new one
+            if rotated:  # the file we hold was renamed away: start on the new one
                 f.close()
                 f = None
                 continue
@@ -301,7 +309,7 @@ class Tailer:
 
     def poll(self):
         out = []
-        for _ in range(2):                 # at most: finish the old file, then read the one that replaced it
+        for _ in range(2):  # at most: finish the old file, then read the one that replaced it
             if self.f is None:
                 self._open()
                 if self.f is None:
@@ -357,8 +365,9 @@ def parse_when(text, now=None):
         except ValueError:
             continue
         return time.mktime(t[:6] + (0, 0, -1))
-    raise ValueError(f"cannot read {text!r} as a time: use 30m, 2h, 3d, today, yesterday, 16:30, "
-                     "2026-11-28 or '2026-11-28 16:30'")
+    raise ValueError(
+        f"cannot read {text!r} as a time: use 30m, 2h, 3d, today, yesterday, 16:30, 2026-11-28 or '2026-11-28 16:30'"
+    )
 
 
 def who(e):
@@ -430,16 +439,26 @@ def describe(e):
         return f"drag {a[0]},{a[1]} → {b[0]},{b[1]}{_mon(d)}{button}{mods}"
     if op == "scroll":
         dx, dy = d.get("dx") or 0, d.get("dy") or 0
-        parts = [f"{name} {abs(n)}" for n, name in ((dy, "down" if dy > 0 else "up"),
-                                                    (dx, "right" if dx > 0 else "left")) if n]
+        parts = [
+            f"{name} {abs(n)}"
+            for n, name in ((dy, "down" if dy > 0 else "up"), (dx, "right" if dx > 0 else "left"))
+            if n
+        ]
         at = f" at {_xy(d)}{_mon(d)}" if d.get("x") is not None else ""
         return f"scroll {' '.join(parts) or '0'}{at}{mods}"
     if op == "key":
         return f"key {d.get('keys')}" + (f" ×{d['repeat']}" if (d.get("repeat") or 1) > 1 else "")
     if op == "type":
         pasted = d.get("pasted") or 0
-        how = "" if not pasted else (" via clipboard paste" if pasted >= (d.get("chars") or 0)
-                                     else f" ({pasted} of the characters via clipboard paste)")
+        how = (
+            ""
+            if not pasted
+            else (
+                " via clipboard paste"
+                if pasted >= (d.get("chars") or 0)
+                else f" ({pasted} of the characters via clipboard paste)"
+            )
+        )
         return f"type {_text(d)}{how}"
     if op in ("keydown", "keyup"):
         return f"{op} {d.get('key')}"
@@ -469,19 +488,28 @@ def describe(e):
         n = f" ({d['count']} open)" if d.get("count") is not None else ""
         return ("list windows" if d.get("action") != "state" else "read shell state") + n
     if op == "window":
-        target = _quote(d["title"]) if d.get("title") else (f"matching {_quote(d['match'])}" if d.get("match")
-                                                            else f"id {d.get('id')}")
+        target = (
+            _quote(d["title"])
+            if d.get("title")
+            else (f"matching {_quote(d['match'])}" if d.get("match") else f"id {d.get('id')}")
+        )
         app = f" [{d['app']}]" if d.get("app") else ""
         geo = " ".join(f"{k}={d[k]}" for k in ("x", "y", "width", "height") if k in d)
-        return (f"window {d.get('action')}: {target}{app}" + (f" {geo}" if geo else "")
-                + (" (not applied)" if d.get("applied") is False else ""))
+        return (
+            f"window {d.get('action')}: {target}{app}"
+            + (f" {geo}" if geo else "")
+            + (" (not applied)" if d.get("applied") is False else "")
+        )
     if op == "record":
         where = f" → {d['path']}" if d.get("path") else ""
         if d.get("action") == "start":
             size = d.get("size") or []
-            bits = ([f"{size[0]}×{size[1]}"] if len(size) == 2 and size[0] else []) \
-                + ([f"{d['fps']} fps"] if d.get("fps") else []) + ([d["codec"]] if d.get("codec") else []) \
+            bits = (
+                ([f"{size[0]}×{size[1]}"] if len(size) == 2 and size[0] else [])
+                + ([f"{d['fps']} fps"] if d.get("fps") else [])
+                + ([d["codec"]] if d.get("codec") else [])
                 + ([f"up to {d['limit_s']:g} s"] if d.get("limit_s") else [])
+            )
             mon = f" monitor {d['monitor']}" if d.get("monitor") is not None else ""
             return f"start recording{mon}" + (f" ({', '.join(bits)})" if bits else "") + where
         s = "stop recording" + (f" {d['id']}" if d.get("id") else "")
@@ -499,9 +527,13 @@ def describe(e):
         cmd = str(d.get("cmd") if d.get("cmd") is not None else f"({d.get('chars', '?')} chars, text not recorded)")
         first, _, rest = cmd.strip().partition("\n")
         more = f" …(+{rest.count(chr(10)) + 1} lines)" if rest.strip() else ""
-        tail = "".join([" [background]" if d.get("bg") else "",
-                        f" (exit {d['exit']})" if d.get("exit") not in (None, 0) else "",
-                        " (interrupted)" if d.get("interrupted") else ""])
+        tail = "".join(
+            [
+                " [background]" if d.get("bg") else "",
+                f" (exit {d['exit']})" if d.get("exit") not in (None, 0) else "",
+                " (interrupted)" if d.get("interrupted") else "",
+            ]
+        )
         return f"$ {clip(first, 300)}{more}{tail}"
     if op == "edit":
         kind = d.get("kind") or "edit"
@@ -516,14 +548,21 @@ def describe(e):
         where = f" in {short_path(d['path'])}" if d.get("path") else ""
         return f"search {_quote(clip(d.get('pattern') or '', 120))}{where}"
     if op == "web":
-        return f"web fetch {clip(d['url'], 200)}" if d.get("url") else f"web search {_quote(clip(d.get('query') or '', 160))}"
+        return (
+            f"web fetch {clip(d['url'], 200)}"
+            if d.get("url")
+            else f"web search {_quote(clip(d.get('query') or '', 160))}"
+        )
     if op == "subagent":
-        return f"subagent {d.get('type') or ''}".rstrip() + (f": {_quote(clip(d['desc'], 120))}" if d.get("desc") else "")
+        return f"subagent {d.get('type') or ''}".rstrip() + (
+            f": {_quote(clip(d['desc'], 120))}" if d.get("desc") else ""
+        )
     if op == "tool":
         return f"tool {d.get('name') or '?'}" + (f" {clip(d['arg'], 160)}" if d.get("arg") else "")
     if op == "prompt":
-        return ("automatic prompt " if d.get("auto") else "prompt ") + (_quote(clip(" ".join(str(d["text"]).split()), 200)) if d.get("text")
-                            else f"({d.get('chars', '?')} chars)")
+        return ("automatic prompt " if d.get("auto") else "prompt ") + (
+            _quote(clip(" ".join(str(d["text"]).split()), 200)) if d.get("text") else f"({d.get('chars', '?')} chars)"
+        )
     if op == "turn_end":
         return "turn finished" + (f": {_quote(clip(' '.join(str(d['text']).split()), 160))}" if d.get("text") else "")
     if op == "session_start":
@@ -577,12 +616,23 @@ def sessions(entries, gap=900):
         if run is None or e["t"] - run["end"] > gap:
             if run is not None:
                 done.append(run)
-            run = open_runs[key] = {"who": key, "agent": e.get("agent") or "manual", "cwd": e.get("cwd"),
-                                    "start": e["t"], "end": e["t"], "ops": Counter(), "apps": Counter(),
-                                    "errors": 0, "typed": 0, "total": 0, "prompts": 0, "files": Counter()}
+            run = open_runs[key] = {
+                "who": key,
+                "agent": e.get("agent") or "manual",
+                "cwd": e.get("cwd"),
+                "start": e["t"],
+                "end": e["t"],
+                "ops": Counter(),
+                "apps": Counter(),
+                "errors": 0,
+                "typed": 0,
+                "total": 0,
+                "prompts": 0,
+                "files": Counter(),
+            }
         run["end"] = max(run["end"], e["t"] + (e.get("ms") or 0) / 1000)
         run["cwd"] = run["cwd"] or e.get("cwd")
-        if e.get("op") in LIFECYCLE_OPS:           # not something the agent did
+        if e.get("op") in LIFECYCLE_OPS:  # not something the agent did
             run["prompts"] += e.get("op") == "prompt"
             continue
         run["total"] += 1
@@ -593,7 +643,9 @@ def sessions(entries, gap=900):
             run["errors"] += 1
         if e.get("op") == "type":
             run["typed"] += int((e.get("d") or {}).get("chars") or 0)
-        app = (e.get("focus") or {}).get("app") or (e.get("d") or {}).get("app") if e.get("op") != "screenshot" else None
+        app = (
+            (e.get("focus") or {}).get("app") or (e.get("d") or {}).get("app") if e.get("op") != "screenshot" else None
+        )
         if app and category(e) == "desktop":
             run["apps"][app] += 1
     return sorted(done + list(open_runs.values()), key=lambda r: r["start"])
@@ -613,9 +665,11 @@ def format_summary(entries, color=False, gap=900):
         length = f"{span:.0f} s" if span < 120 else f"{span / 60:.0f} min"
         cwd = r["cwd"] or ""
         if cwd == home or cwd.startswith(home + "/"):
-            cwd = "~" + cwd[len(home):]
-        lines.append(f"{paint('1', f'{day} {a} → {b}')} ({length})  "
-                     f"{paint(_COLORS.get(r['agent'], _COLORS['other']), r['who'])}" + (f"  in {cwd}" if cwd else ""))
+            cwd = "~" + cwd[len(home) :]
+        lines.append(
+            f"{paint('1', f'{day} {a} → {b}')} ({length})  "
+            f"{paint(_COLORS.get(r['agent'], _COLORS['other']), r['who'])}" + (f"  in {cwd}" if cwd else "")
+        )
         acts = sum(n for op, n in r["ops"].items() if category(op) == "desktop")
         ops = ", ".join(f"{n} {op}" for op, n in r["ops"].most_common())
         failed = paint("1;31", f"   {r['errors']} failed") if r["errors"] else ""
@@ -633,8 +687,10 @@ def format_summary(entries, color=False, gap=900):
     for r in runs:
         by_agent[r["agent"]] += r["total"]
     lines.append("")
-    lines.append(f"Total: {sum(by_agent.values())} operations in {len(runs)} session(s) — "
-                 + ", ".join(f"{k} {n}" for k, n in by_agent.most_common()))
+    lines.append(
+        f"Total: {sum(by_agent.values())} operations in {len(runs)} session(s) — "
+        + ", ".join(f"{k} {n}" for k, n in by_agent.most_common())
+    )
     return "\n".join(lines)
 
 
@@ -650,10 +706,18 @@ def main(args):
     except ValueError as e:
         print(f"pcctl: {e}", file=sys.stderr)
         return 2
-    keep = make_filter(agent=args.agent, ops=args.op, acts=args.acts, errors=args.errors, grep=args.grep,
-                       since=since, until=until, kinds=getattr(args, "kind", None))
+    keep = make_filter(
+        agent=args.agent,
+        ops=args.op,
+        acts=args.acts,
+        errors=args.errors,
+        grep=args.grep,
+        since=since,
+        until=until,
+        kinds=getattr(args, "kind", None),
+    )
     limit = args.lines
-    if limit is None:        # a period or a summary means "all of it", a bare `pcctl log` the latest screenful
+    if limit is None:  # a period or a summary means "all of it", a bare `pcctl log` the latest screenful
         limit = 0 if (since is not None or until is not None or args.summary) else 40
     entries = collect(keep, limit=max(0, limit), since=since)
     color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")

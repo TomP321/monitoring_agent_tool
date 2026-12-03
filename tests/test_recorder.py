@@ -17,12 +17,15 @@ from pcctl.desktop import Desktop, DesktopError, Monitor  # noqa: E402
 
 class FakeDesktop:
     """Two monitors, no session; recordings never reach the compositor in these tests."""
+
     sess = None
     pick = staticmethod(Desktop.pick)
 
     def read_layout(self):
-        return [Monitor(0, "DP-3", "Main", 0, 0, 2560, 1440, 1.0, True),
-                Monitor(1, "HDMI-1", "Side", 2560, 0, 1920, 1080, 1.0, False)]
+        return [
+            Monitor(0, "DP-3", "Main", 0, 0, 2560, 1440, 1.0, True),
+            Monitor(1, "HDMI-1", "Side", 2560, 0, 1920, 1080, 1.0, False),
+        ]
 
 
 class Launched(recorder.Recorder):
@@ -51,8 +54,10 @@ class Starting(unittest.TestCase):
     def test_defaults(self):
         info = self.r.start()
         rec, scale, chains = self.r.launched[0]
-        self.assertEqual((info["id"], info["monitor"], info["width"], info["height"], info["fps"], info["limit_s"]),
-                         ("r1", 0, 2560, 1440, 30, 1800.0))
+        self.assertEqual(
+            (info["id"], info["monitor"], info["width"], info["height"], info["fps"], info["limit_s"]),
+            ("r1", 0, 2560, 1440, 30, 1800.0),
+        )
         self.assertEqual((scale, [c for c, _ in chains], info["format"], info["codec"]), ("", ["vp8"], "webm", "vp8"))
         self.assertIn("vp8enc name=enc cpu-used=16 max-quantizer=30 ", chains[0][1])
         self.assertTrue(info["active"])
@@ -62,11 +67,12 @@ class Starting(unittest.TestCase):
     def test_requested_settings_are_clamped(self):
         r = Launched({"record_dir": self.dir.name, "record_max_s": 120, "record_quantizer": 99})
         info = r.start(monitor="hdmi-1", fps=500, seconds=3600, max_side=1280)
-        self.assertEqual((info["monitor"], info["fps"], info["limit_s"], info["width"], info["height"]),
-                         (1, 60, 120.0, 1280, 720))
+        self.assertEqual(
+            (info["monitor"], info["fps"], info["limit_s"], info["width"], info["height"]), (1, 60, 120.0, 1280, 720)
+        )
         self.assertEqual(r.launched[0][1], "videoscale ! video/x-raw,width=1280,height=720 ! ")
         self.assertIn("max-quantizer=63 ", r.launched[0][2][0][1])
-        self.assertEqual(r.start(monitor=0, seconds=5, max_side=5000)["limit_s"], 5.0)    # never upscaled
+        self.assertEqual(r.start(monitor=0, seconds=5, max_side=5000)["limit_s"], 5.0)  # never upscaled
         self.assertEqual(r.launched[1][1], "")
 
     def test_mp4_by_name_by_request_and_by_setting(self):
@@ -84,7 +90,7 @@ class Starting(unittest.TestCase):
     def test_h264_encoders_in_order_of_preference(self):
         chains = recorder.encoder_chains("mp4", 30, 8, 30, 23, 60, available=lambda name: True)
         self.assertEqual([c for c, _ in chains], ["h264 (nvenc)", "h264 (openh264)"])
-        for _codec, chain in chains:            # a file that stays playable if the recording is cut short
+        for _codec, chain in chains:  # a file that stays playable if the recording is cut short
             self.assertIn("mp4mux reserved-max-duration=90000000000 reserved-moov-update-period=1000000000", chain)
             self.assertIn(" name=enc ", chain)
         self.assertIn("qp-const=23 gop-size=120", chains[0][1])
@@ -110,8 +116,12 @@ class Starting(unittest.TestCase):
         self.assertEqual([x["id"] for x in self.r.status()["active"]], ["r1", "r2"])
 
     def test_bad_requests(self):
-        for kwargs, msg in (({"monitor": 5}, "out of range"), ({"monitor": "VGA-9"}, "unknown monitor"),
-                            ({"fps": "fast"}, "must be numbers"), ({"seconds": -1}, "positive")):
+        for kwargs, msg in (
+            ({"monitor": 5}, "out of range"),
+            ({"monitor": "VGA-9"}, "unknown monitor"),
+            ({"fps": "fast"}, "must be numbers"),
+            ({"seconds": -1}, "positive"),
+        ):
             with self.assertRaisesRegex(DesktopError, msg):
                 self.r.start(**kwargs)
         self.assertEqual(self.r.launched, [])
@@ -137,6 +147,7 @@ class Starting(unittest.TestCase):
         def boom(rec, scale, quantizer):
             open(rec.path, "w").close()
             raise DesktopError("no stream")
+
         self.r._launch = boom
         with self.assertRaisesRegex(DesktopError, "no stream"):
             self.r.start()
@@ -162,9 +173,11 @@ class Starting(unittest.TestCase):
         self.r._finish(rec, "time limit")
         st = self.r.status()
         self.assertEqual((st["active"], [x["id"] for x in st["finished"]], seen), ([], ["r1"], [rec]))
-        info = self.r.stop()                       # asking again returns what happened, it does not fail
-        self.assertEqual((info["reason"], info["active"], info["already_stopped"], info["agent"]),
-                         ("time limit", False, True, "codex:20"))
+        info = self.r.stop()  # asking again returns what happened, it does not fail
+        self.assertEqual(
+            (info["reason"], info["active"], info["already_stopped"], info["agent"]),
+            ("time limit", False, True, "codex:20"),
+        )
 
 
 class DefaultMonitor(unittest.TestCase):
@@ -213,26 +226,44 @@ class Frames(unittest.TestCase):
 
 
 class Text(unittest.TestCase):
-    INFO = {"id": "r1", "monitor": 0, "seconds": 3.6, "limit_s": 60.0, "frames": 49, "bytes": 2_340_000,
-            "path": "/v/a.webm", "width": 1280, "height": 720}
+    INFO = {
+        "id": "r1",
+        "monitor": 0,
+        "seconds": 3.6,
+        "limit_s": 60.0,
+        "frames": 49,
+        "bytes": 2_340_000,
+        "path": "/v/a.webm",
+        "width": 1280,
+        "height": 720,
+    }
 
     def test_format_recording(self):
-        self.assertEqual(mcp.format_recording(dict(self.INFO, active=True)),
-                         "Recording r1 is running: monitor 0, 3.6 s so far of at most 60 s, 49 frames, 2.3 MB "
-                         "-> /v/a.webm")
-        self.assertEqual(mcp.format_recording(dict(self.INFO, active=False, reason="time limit")),
-                         "Recording r1 ended (time limit): 3.6 s of monitor 0, 1280x720, 49 frames, 2.3 MB "
-                         "-> /v/a.webm")
-        text = mcp.format_recording(dict(self.INFO, active=False, reason="error", error="disk gone",
-                                         already_stopped=True))
+        self.assertEqual(
+            mcp.format_recording(dict(self.INFO, active=True)),
+            "Recording r1 is running: monitor 0, 3.6 s so far of at most 60 s, 49 frames, 2.3 MB -> /v/a.webm",
+        )
+        self.assertEqual(
+            mcp.format_recording(dict(self.INFO, active=False, reason="time limit")),
+            "Recording r1 ended (time limit): 3.6 s of monitor 0, 1280x720, 49 frames, 2.3 MB -> /v/a.webm",
+        )
+        text = mcp.format_recording(
+            dict(self.INFO, active=False, reason="error", error="disk gone", already_stopped=True)
+        )
         self.assertIn("had already ended (error)", text)
         self.assertTrue(text.endswith("Error: disk gone"))
 
     def test_a_client_can_get_screenshots_only_on_request(self):
         off, on = {"PCCTL_FEEDBACK_SCREENSHOT": "0"}, {"PCCTL_FEEDBACK_SCREENSHOT": "1"}
-        self.assertEqual((mcp.feedback_default({}, {}), mcp.feedback_default({}, off),
-                          mcp.feedback_default({"feedback_screenshot": False}, {}),
-                          mcp.feedback_default({"feedback_screenshot": False}, on)), (True, False, False, True))
+        self.assertEqual(
+            (
+                mcp.feedback_default({}, {}),
+                mcp.feedback_default({}, off),
+                mcp.feedback_default({"feedback_screenshot": False}, {}),
+                mcp.feedback_default({"feedback_screenshot": False}, on),
+            ),
+            (True, False, False, True),
+        )
         self.assertIn(mcp.LOOK_ALWAYS, mcp.INSTRUCTIONS)
         self.assertEqual(mcp.for_client(mcp.INSTRUCTIONS, {}, {}), mcp.INSTRUCTIONS)
         told = mcp.for_client(mcp.INSTRUCTIONS, {}, off)

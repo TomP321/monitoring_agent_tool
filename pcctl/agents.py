@@ -16,8 +16,8 @@ from . import activity, agent as agent_mod, journal
 
 STATES = ("working", "waiting", "idle", "unknown")
 COUNTED = ("shell", "file", "desktop", "look", "other")
-IDLE_NOTIFICATIONS = ("idle_prompt",)        # "still waiting for your next prompt": idle, not blocked
-STALE_CALL_S = 6 * 3600                      # a tool call "in progress" for longer than this is forgotten
+IDLE_NOTIFICATIONS = ("idle_prompt",)  # "still waiting for your next prompt": idle, not blocked
+STALE_CALL_S = 6 * 3600  # a tool call "in progress" for longer than this is forgotten
 
 
 def _pid(key):
@@ -39,15 +39,31 @@ class Tracker:
     def _get(self, key, kind, t):
         a = self.agents.get(key)
         if a is None:
-            if len(self.agents) > 300:           # runaway protection: forget the oldest that are gone
+            if len(self.agents) > 300:  # runaway protection: forget the oldest that are gone
                 for k in [k for k, v in self.agents.items() if not v["alive"]][:100]:
                     del self.agents[k]
             a = self.agents[key] = {
-                "key": key, "kind": kind if kind in agent_mod.KINDS else "other", "pid": _pid(key), "alive": True,
-                "parent": None, "cwd": None, "model": None, "session": None, "state": "unknown", "state_t": t,
-                "started": None, "first": t, "seen": None, "prompt": None, "turn_t": None, "running": {},
-                "last": None, "waiting": None, "ended": None,
-                "counts": dict.fromkeys(COUNTED + ("errors",), 0)}
+                "key": key,
+                "kind": kind if kind in agent_mod.KINDS else "other",
+                "pid": _pid(key),
+                "alive": True,
+                "parent": None,
+                "cwd": None,
+                "model": None,
+                "session": None,
+                "state": "unknown",
+                "state_t": t,
+                "started": None,
+                "first": t,
+                "seen": None,
+                "prompt": None,
+                "turn_t": None,
+                "running": {},
+                "last": None,
+                "waiting": None,
+                "ended": None,
+                "counts": dict.fromkeys(COUNTED + ("errors",), 0),
+            }
         return a
 
     @staticmethod
@@ -69,7 +85,7 @@ class Tracker:
             a = self._get(str(key), str(kind), t)
             a["seen"] = max(a["seen"] or 0, end)
             a["first"] = min(a["first"], t)
-            if a["ended"] is not None and op != "session_end":     # it spoke again: it is not gone
+            if a["ended"] is not None and op != "session_end":  # it spoke again: it is not gone
                 a["ended"], a["alive"] = None, True
             for field in ("cwd", "session", "model"):
                 if e.get(field):
@@ -77,7 +93,7 @@ class Tracker:
             if op == "prompt":
                 # A prompt may arrive in the middle of a turn: the calls in progress go on.
                 auto = d.get("auto") or activity._AUTOMATIC.match(str(d.get("text") or ""))
-                if not auto or a["turn_t"] is None:              # a task result is not what the user asked
+                if not auto or a["turn_t"] is None:  # a task result is not what the user asked
                     a["prompt"], a["turn_t"] = d.get("text") or None, t
                 self._state(a, "working", t)
             elif op == "turn_end":
@@ -104,7 +120,7 @@ class Tracker:
                 if e.get("err"):
                     a["counts"]["errors"] += 1
                 a["last"] = {"op": op, "text": journal.describe(e), "t": end, "err": bool(e.get("err"))}
-                self._state(a, "working", t)     # it is doing things: a turn is in progress
+                self._state(a, "working", t)  # it is doing things: a turn is in progress
 
     def about(self, who, model=None, session=None):
         """What a hook says about its agent besides the event itself."""
@@ -124,7 +140,7 @@ class Tracker:
             a["seen"] = t
             a["cwd"], a["session"] = cwd or a["cwd"], session or a["session"]
             for old in [k for k, c in a["running"].items() if t - c["t"] > STALE_CALL_S]:
-                del a["running"][old]            # its end was never reported (the agent was interrupted)
+                del a["running"][old]  # its end was never reported (the agent was interrupted)
             if len(a["running"]) >= 50:
                 a["running"].clear()
             a["running"][str(call or f"call-{t}")] = {"op": op, "text": text, "t": t}
@@ -151,14 +167,15 @@ class Tracker:
                 pass
         with self.lock:
             procs = self._procs(force=True)
-            for key in [k for k, a in self.agents.items()
-                        if k not in procs or (procs[k].get("started") or 0) > a["first"] + 5]:
-                del self.agents[key]             # exited, or its pid now belongs to a newer process
+            for key in [
+                k for k, a in self.agents.items() if k not in procs or (procs[k].get("started") or 0) > a["first"] + 5
+            ]:
+                del self.agents[key]  # exited, or its pid now belongs to a newer process
             now = self.clock()
             for a in self.agents.values():
-                a["running"].clear()             # nobody told us how those calls ended
+                a["running"].clear()  # nobody told us how those calls ended
                 if a["state"] == "working" and now - (a["seen"] or 0) > 120:
-                    self._state(a, "unknown", now)       # ...nor whether that turn is still going on
+                    self._state(a, "unknown", now)  # ...nor whether that turn is still going on
 
     # ------------------------------------------------------------------ reading
     def _procs(self, force=False):
@@ -186,7 +203,7 @@ class Tracker:
             for key, a in list(self.agents.items()):
                 if key in procs:
                     continue
-                if a["seen"] is None:                 # it came and went without a word: nothing to remember
+                if a["seen"] is None:  # it came and went without a word: nothing to remember
                     del self.agents[key]
                 elif a["ended"] is None:
                     a["ended"], a["alive"] = now, False
@@ -221,8 +238,12 @@ def format_snapshot(snap, color=False):
         return "No agent is running."
     paint = (lambda code, s: f"\033[{code}m{s}\033[0m") if color else (lambda code, s: s)
     colors = journal._COLORS
-    states = {"working": ("1;32", "working"), "waiting": ("1;33", "WAITING FOR YOU"), "idle": ("2", "idle"),
-              "unknown": ("2", "no news yet")}
+    states = {
+        "working": ("1;32", "working"),
+        "waiting": ("1;33", "WAITING FOR YOU"),
+        "idle": ("2", "idle"),
+        "unknown": ("2", "no news yet"),
+    }
     lines = []
     for a in agents:
         code, label = states.get(a["state"], ("2", a["state"]))
@@ -245,10 +266,18 @@ def format_snapshot(snap, color=False):
         if a.get("prompt"):
             lines.append(f"    task  {journal.clip(' '.join(a['prompt'].split()), 110)}")
         c = a.get("counts") or {}
-        done = [f"{c[k]} {one if c[k] == 1 else many}" for k, one, many in (
-            ("shell", "command", "commands"), ("file", "file change", "file changes"),
-            ("desktop", "desktop action", "desktop actions"), ("look", "look", "looks"),
-            ("other", "other tool", "other tools"), ("errors", "failed", "failed")) if c.get(k)]
+        done = [
+            f"{c[k]} {one if c[k] == 1 else many}"
+            for k, one, many in (
+                ("shell", "command", "commands"),
+                ("file", "file change", "file changes"),
+                ("desktop", "desktop action", "desktop actions"),
+                ("look", "look", "looks"),
+                ("other", "other tool", "other tools"),
+                ("errors", "failed", "failed"),
+            )
+            if c.get(k)
+        ]
         if done:
             lines.append(paint("2", "    " + ", ".join(done)))
     return "\n".join(lines)

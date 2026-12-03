@@ -1,0 +1,56 @@
+[project]
+name = "pcctl"
+description = "Eyes, hands and an activity journal for AI coding agents on GNOME/Wayland, and a Docker sandbox for them"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dynamic = ["version"]
+# No dependencies on purpose: pcctl runs on the desktop's own Python with PyGObject, sandboxctl on the standard
+# library alone. Installed by install.sh and `pcctl ensure`, not by pip.
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-include = ["bin/pcctl", "sandbox/sandboxctl", "sandbox/image/bin/sandbox-*"]
+extend-exclude = ["sandbox/image/bin/sandbox-run"]      # a shell script among the Python ones
+
+# sandboxctl must run on the Python 3.9 that macOS ships.
+[tool.ruff.per-file-target-version]
+"sandbox/sandboxctl" = "py39"
+"sandbox/src/**" = "py39"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",   # pycodestyle, pyflakes
+    "I",             # import order
+    "UP",            # syntax of the target Python version
+    "B",             # likely bugs
+    "SIM", "C4",     # simpler expressions and comprehensions
+    "PTH",           # pathlib instead of os.path
+    "RET", "PIE",    # returns, small redundancies
+    "RUF",           # ruff's own
+    "ANN",           # every function annotated
+]
+ignore = [
+    "E501",          # the formatter owns line length; long strings stay whole
+    "RUF001", "RUF002", "RUF003",  # typographic characters in texts are deliberate (×, −, …)
+]
+
+# The migration ledger: files not yet rewritten are held to pyflakes only. A file leaves this list when it
+# passes the full rule set and the type checker.
+[tool.ruff.lint.per-file-ignores]
+"pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+"bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+"sandbox/sandboxctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+"sandbox/image/bin/*" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+"tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+# Checked packages are added here as they are rewritten (see the ledger above).
+files = []

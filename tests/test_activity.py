@@ -19,16 +19,25 @@ def bash(command, **more):
 class Redaction(unittest.TestCase):
     def test_tokens_and_passwords_are_blanked(self):
         for secret, text in (
-                ("ghp_abcdefghijklmnopqrstuvwxyz0123456789", "git push https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b"),
-                ("sk-ant-REALLYSECRETVALUE0123456789", "export ANTHROPIC_API_KEY=sk-ant-REALLYSECRETVALUE0123456789"),
-                ("hunter2hunter2", "mysql --password=hunter2hunter2 -e 'select 1'"),
-                ("s3cr3tvalue", "curl -H 'Authorization: Bearer s3cr3tvalue' https://api.example"),
-                ("pa55word", "curl https://user:pa55word@example.com/x")):
+            (
+                "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                "git push https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b",
+            ),
+            ("sk-ant-REALLYSECRETVALUE0123456789", "export ANTHROPIC_API_KEY=sk-ant-REALLYSECRETVALUE0123456789"),
+            ("hunter2hunter2", "mysql --password=hunter2hunter2 -e 'select 1'"),
+            ("s3cr3tvalue", "curl -H 'Authorization: Bearer s3cr3tvalue' https://api.example"),
+            ("pa55word", "curl https://user:pa55word@example.com/x"),
+        ):
             self.assertNotIn(secret, activity.redact(text), text)
 
     def test_ordinary_commands_are_left_alone(self):
-        for text in ("git commit -m 'fix the token parser'", "ls -la ~/project", "echo $API_KEY",
-                     "python3 -m unittest tests.test_journal", "grep -rn password_field src/"):
+        for text in (
+            "git commit -m 'fix the token parser'",
+            "ls -la ~/project",
+            "echo $API_KEY",
+            "python3 -m unittest tests.test_journal",
+            "grep -rn password_field src/",
+        ):
             self.assertEqual(activity.redact(text), text)
 
 
@@ -39,8 +48,10 @@ class ToolCalls(unittest.TestCase):
         return ops[0]
 
     def test_shell_command(self):
-        op = self.one("post-tool", bash("npm test", duration_ms=1200,
-                                        tool_response={"stdout": "ok", "stderr": "", "interrupted": False}))
+        op = self.one(
+            "post-tool",
+            bash("npm test", duration_ms=1200, tool_response={"stdout": "ok", "stderr": "", "interrupted": False}),
+        )
         self.assertEqual((op["op"], op["d"]["cmd"], op["ms"]), ("shell", "npm test", 1200))
         self.assertEqual(journal.describe(op), "$ npm test")
 
@@ -53,8 +64,9 @@ class ToolCalls(unittest.TestCase):
     def test_codex_command_and_background(self):
         op = self.one("post-tool", bash(["bash", "-lc", "make -j8"], tool_response="done\n"))
         self.assertEqual(op["d"]["cmd"], "make -j8")
-        op = self.one("post-tool", {"tool_name": "Bash", "tool_input": {"command": "npm run dev",
-                                                                        "run_in_background": True}})
+        op = self.one(
+            "post-tool", {"tool_name": "Bash", "tool_input": {"command": "npm run dev", "run_in_background": True}}
+        )
         self.assertEqual(journal.describe(op), "$ npm run dev [background]")
 
     def test_multiline_command_shows_first_line(self):
@@ -68,38 +80,61 @@ class ToolCalls(unittest.TestCase):
         self.assertEqual(self.one("prompt", {"prompt": "do it"}, text=False)["d"], {"chars": 5})
 
     def test_edit_counts_lines_from_the_patch(self):
-        op = self.one("post-tool", {"tool_name": "Edit", "cwd": "/work", "tool_input": {
-            "file_path": "/work/a.py", "old_string": "x", "new_string": "y\nz"},
-            "tool_response": {"structuredPatch": [{"lines": [" keep", "-x", "+y", "+z"]}]}})
+        op = self.one(
+            "post-tool",
+            {
+                "tool_name": "Edit",
+                "cwd": "/work",
+                "tool_input": {"file_path": "/work/a.py", "old_string": "x", "new_string": "y\nz"},
+                "tool_response": {"structuredPatch": [{"lines": [" keep", "-x", "+y", "+z"]}]},
+            },
+        )
         self.assertEqual(op["d"], {"path": "/work/a.py", "kind": "edit", "add": 2, "del": 1})
         self.assertEqual(journal.describe(op), "edit /work/a.py (+2 −1)")
 
     def test_write_create_and_overwrite(self):
-        data = {"tool_name": "Write", "tool_input": {"file_path": "/work/n.txt", "content": "a\nb\n"},
-                "tool_response": {"type": "create"}}
+        data = {
+            "tool_name": "Write",
+            "tool_input": {"file_path": "/work/n.txt", "content": "a\nb\n"},
+            "tool_response": {"type": "create"},
+        }
         self.assertEqual(self.one("post-tool", data)["d"], {"path": "/work/n.txt", "kind": "create", "add": 2})
         data["tool_response"] = {"type": "update"}
         self.assertEqual(self.one("post-tool", data)["d"]["kind"], "write")
 
     def test_apply_patch_lists_every_file(self):
-        patch = ("*** Begin Patch\n*** Add File: new.py\n+one\n+two\n*** Update File: src/a.py\n@@\n-old\n+new\n"
-                 "*** Delete File: gone.txt\n*** Update File: b.py\n*** Move to: c.py\n@@\n+x\n*** End Patch\n")
-        for data in ({"tool_name": "apply_patch", "tool_input": {"patch": patch}, "cwd": "/work"},
-                     bash(f"apply_patch <<'EOF'\n{patch}EOF")):
+        patch = (
+            "*** Begin Patch\n*** Add File: new.py\n+one\n+two\n*** Update File: src/a.py\n@@\n-old\n+new\n"
+            "*** Delete File: gone.txt\n*** Update File: b.py\n*** Move to: c.py\n@@\n+x\n*** End Patch\n"
+        )
+        for data in (
+            {"tool_name": "apply_patch", "tool_input": {"patch": patch}, "cwd": "/work"},
+            bash(f"apply_patch <<'EOF'\n{patch}EOF"),
+        ):
             ops = activity.from_hook("post-tool", data)
-            self.assertEqual([(o["d"]["path"], o["d"]["kind"], o["d"]["add"], o["d"]["del"]) for o in ops],
-                             [("/work/new.py", "create", 2, 0), ("/work/src/a.py", "edit", 1, 1),
-                              ("/work/gone.txt", "delete", 0, 0), ("/work/b.py", "edit", 1, 0)])
+            self.assertEqual(
+                [(o["d"]["path"], o["d"]["kind"], o["d"]["add"], o["d"]["del"]) for o in ops],
+                [
+                    ("/work/new.py", "create", 2, 0),
+                    ("/work/src/a.py", "edit", 1, 1),
+                    ("/work/gone.txt", "delete", 0, 0),
+                    ("/work/b.py", "edit", 1, 0),
+                ],
+            )
             self.assertEqual(ops[3]["d"]["to"], "/work/c.py")
 
     def test_reads_searches_web_subagents_and_other_tools(self):
-        self.assertEqual(self.one("post-tool", {"tool_name": "Read", "tool_input": {"file_path": "/a/b"}})["op"], "read")
+        self.assertEqual(
+            self.one("post-tool", {"tool_name": "Read", "tool_input": {"file_path": "/a/b"}})["op"], "read"
+        )
         op = self.one("post-tool", {"tool_name": "Grep", "tool_input": {"pattern": "TODO", "path": "src"}, "cwd": "/w"})
         self.assertEqual(journal.describe(op), 'search "TODO" in /w/src')
         op = self.one("post-tool", {"tool_name": "WebFetch", "tool_input": {"url": "https://example.com"}})
         self.assertEqual(journal.describe(op), "web fetch https://example.com")
-        op = self.one("post-tool", {"tool_name": "Agent", "tool_input": {"subagent_type": "Explore",
-                                                                         "description": "find the parser"}})
+        op = self.one(
+            "post-tool",
+            {"tool_name": "Agent", "tool_input": {"subagent_type": "Explore", "description": "find the parser"}},
+        )
         self.assertEqual(journal.describe(op), 'subagent Explore: "find the parser"')
         op = self.one("post-tool", {"tool_name": "mcp__gmail__search", "tool_input": {"query": "invoices"}})
         self.assertEqual(journal.describe(op), "tool mcp__gmail__search invoices")
@@ -109,52 +144,86 @@ class ToolCalls(unittest.TestCase):
 
     def test_lifecycle_events(self):
         self.assertEqual(journal.describe(self.one("prompt", {"prompt": "fix   the\ntest"})), 'prompt "fix the test"')
-        self.assertEqual(journal.describe(self.one("stop", {"last_assistant_message": "Done."})),
-                         'turn finished: "Done."')
-        self.assertEqual(journal.describe(self.one("session-start", {"source": "startup", "model": "m1"})),
-                         "session started (startup, m1)")
+        self.assertEqual(
+            journal.describe(self.one("stop", {"last_assistant_message": "Done."})), 'turn finished: "Done."'
+        )
+        self.assertEqual(
+            journal.describe(self.one("session-start", {"source": "startup", "model": "m1"})),
+            "session started (startup, m1)",
+        )
         self.assertEqual(journal.describe(self.one("session-end", {"reason": "exit"})), "session ended (exit)")
         op = self.one("notify", {"message": "Claude needs your permission", "notification_type": "permission_prompt"})
         self.assertEqual(journal.describe(op), "waiting for the user: Claude needs your permission")
 
     def test_prompts_written_by_the_harness(self):
-        note = ("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
-                "<summary>Background command \"build\" completed (exit code 0)</summary>\n</task-notification>")
+        note = (
+            "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
+            '<summary>Background command "build" completed (exit code 0)</summary>\n</task-notification>'
+        )
         op = self.one("prompt", {"prompt": note})
         self.assertEqual(op["d"]["auto"], "task-notification")
-        self.assertEqual(journal.describe(op), 'automatic prompt "Background command \\"build\\" completed (exit code 0)"')
+        self.assertEqual(
+            journal.describe(op), 'automatic prompt "Background command \\"build\\" completed (exit code 0)"'
+        )
         op = self.one("prompt", {"prompt": "<system-reminder>remember   the rules</system-reminder>"})
         self.assertEqual(journal.describe(op), 'automatic prompt "remember the rules"')
         self.assertNotIn("auto", self.one("prompt", {"prompt": "why does <b> not work?"})["d"])
 
     def test_garbage_never_raises(self):
         for event in activity.EVENTS + ("unknown",):
-            for data in (None, {}, {"tool_name": 5, "tool_input": "x"}, {"tool_name": "Bash", "tool_input": None},
-                         {"prompt": None, "error": 3, "duration_ms": "soon"}):
+            for data in (
+                None,
+                {},
+                {"tool_name": 5, "tool_input": "x"},
+                {"tool_name": "Bash", "tool_input": None},
+                {"prompt": None, "error": 3, "duration_ms": "soon"},
+            ):
                 activity.from_hook(event, data)
 
     def test_entry_and_categories(self):
         op = activity.from_hook("post-tool", bash("true", duration_ms=2000))[0]
         e = activity.make_entry(op, CLAUDE, client="hook:s1", session="s1", cwd="/work", now=1000.0)
-        self.assertEqual((e["t"], e["agent"], e["key"], e["cwd"], e["session"], e["ms"]),
-                         (998.0, "claude", "claude:100", "/work", "s1", 2000))
+        self.assertEqual(
+            (e["t"], e["agent"], e["key"], e["cwd"], e["session"], e["ms"]),
+            (998.0, "claude", "claude:100", "/work", "s1", 2000),
+        )
         self.assertIsNotNone(journal.parse_line(__import__("json").dumps(e)))
-        kinds = {"shell": "shell", "edit": "file", "read": "look", "screenshot": "look", "click": "desktop",
-                 "prompt": "agent", "turn_end": "agent", "tool": "other", "subagent": "other", "type": "desktop"}
+        kinds = {
+            "shell": "shell",
+            "edit": "file",
+            "read": "look",
+            "screenshot": "look",
+            "click": "desktop",
+            "prompt": "agent",
+            "turn_end": "agent",
+            "tool": "other",
+            "subagent": "other",
+            "type": "desktop",
+        }
         for op_name, kind in kinds.items():
             self.assertEqual(journal.category({"op": op_name}), kind, op_name)
 
 
 def entry(who, event, data, t, **kw):
-    return [activity.make_entry(op, who, session="s", cwd="/work", now=t + (op.get("ms") or 0) / 1000)
-            for op in activity.from_hook(event, data, **kw)]
+    return [
+        activity.make_entry(op, who, session="s", cwd="/work", now=t + (op.get("ms") or 0) / 1000)
+        for op in activity.from_hook(event, data, **kw)
+    ]
 
 
 class LiveState(unittest.TestCase):
     def setUp(self):
         self.now = 1000.0
-        self.procs = {"claude:100": {"kind": "claude", "key": "claude:100", "pid": 100, "parent": None,
-                                     "cwd": "/home/me", "started": 900.0}}
+        self.procs = {
+            "claude:100": {
+                "kind": "claude",
+                "key": "claude:100",
+                "pid": 100,
+                "parent": None,
+                "cwd": "/home/me",
+                "started": 900.0,
+            }
+        }
         self.t = agents.Tracker(scan=lambda known=(): dict(self.procs), clock=lambda: self.now, scan_every=0)
 
     def feed(self, who, event, data, t):
@@ -199,13 +268,15 @@ class LiveState(unittest.TestCase):
         self.feed(CLAUDE, "prompt", {"prompt": "and run the tests"}, 1005)
         a = self.agent()
         self.assertEqual((a["prompt"], a["current"]["text"], a["state"]), ("and run the tests", "$ make", "working"))
-        self.now += 7 * 3600                                 # nobody ever reported its end
+        self.now += 7 * 3600  # nobody ever reported its end
         self.assertIsNone(self.agent()["current"])
 
     def test_a_task_result_does_not_replace_what_the_user_asked(self):
         self.feed(CLAUDE, "prompt", {"prompt": "build it"}, 1000)
         self.feed(CLAUDE, "stop", {}, 1010)
-        self.feed(CLAUDE, "prompt", {"prompt": "<task-notification><summary>build done</summary></task-notification>"}, 1100)
+        self.feed(
+            CLAUDE, "prompt", {"prompt": "<task-notification><summary>build done</summary></task-notification>"}, 1100
+        )
         a = self.agent()
         self.assertEqual((a["prompt"], a["turn_t"], a["state"]), ("build it", 1000, "working"))
 
@@ -226,7 +297,7 @@ class LiveState(unittest.TestCase):
     def test_model_and_session_come_with_any_event(self):
         self.feed(CLAUDE, "prompt", {"prompt": "x"}, 1000)
         self.t.about(CLAUDE, model="fable", session="s9")
-        self.t.about({"kind": "codex", "key": "codex:404"}, model="ignored")      # unknown agents are not created
+        self.t.about({"kind": "codex", "key": "codex:404"}, model="ignored")  # unknown agents are not created
         a = self.agent()
         self.assertEqual((a["model"], a["session"]), ("fable", "s9"))
         self.assertEqual(len(self.t.snapshot()["agents"]), 1)
@@ -243,8 +314,14 @@ class LiveState(unittest.TestCase):
         self.assertEqual([a["key"] for a in self.t.snapshot()["agents"]], ["claude:100"])
 
     def test_an_agent_that_exits_is_shown_for_a_while_then_forgotten(self):
-        self.procs["codex:200"] = {"kind": "codex", "key": "codex:200", "pid": 200, "parent": "claude:100",
-                                   "cwd": "/work", "started": 990.0}
+        self.procs["codex:200"] = {
+            "kind": "codex",
+            "key": "codex:200",
+            "pid": 200,
+            "parent": "claude:100",
+            "cwd": "/work",
+            "started": 990.0,
+        }
         self.feed(CODEX, "prompt", {"prompt": "build"}, 1000)
         self.assertEqual(self.agent("codex:200")["parent"], "claude:100")
         del self.procs["codex:200"]
@@ -265,7 +342,12 @@ class LiveState(unittest.TestCase):
             self.procs[f"codex:{pid}"] = {"kind": "codex", "key": f"codex:{pid}", "pid": pid}
         self.feed({"kind": "codex", "key": "codex:1"}, "stop", {}, 1000)
         self.feed({"kind": "codex", "key": "codex:2"}, "prompt", {"prompt": "x"}, 1000)
-        self.feed({"kind": "codex", "key": "codex:3"}, "notify", {"message": "?", "notification_type": "permission_prompt"}, 1000)
+        self.feed(
+            {"kind": "codex", "key": "codex:3"},
+            "notify",
+            {"message": "?", "notification_type": "permission_prompt"},
+            1000,
+        )
         self.feed({"kind": "codex", "key": "codex:9"}, "prompt", {"prompt": "gone"}, 1000)
         keys = [a["key"] for a in self.t.snapshot()["agents"]]
         self.assertEqual(keys, ["codex:3", "codex:2", "codex:1", "claude:100", "codex:9"])
@@ -279,9 +361,9 @@ class LiveState(unittest.TestCase):
         self.t.seed(old)
         agents_now = {a["key"]: a for a in self.t.snapshot()["agents"]}
         self.assertEqual(sorted(agents_now), ["claude:100", "claude:300"])
-        self.assertEqual(agents_now["claude:300"]["state"], "unknown")        # a new process with an old pid
+        self.assertEqual(agents_now["claude:300"]["state"], "unknown")  # a new process with an old pid
         self.assertEqual((agents_now["claude:100"]["prompt"], agents_now["claude:100"]["current"]), ("earlier", None))
-        self.assertEqual(agents_now["claude:100"]["state"], "unknown")        # too long ago to call it working
+        self.assertEqual(agents_now["claude:100"]["state"], "unknown")  # too long ago to call it working
 
     def test_text_output(self):
         self.assertEqual(agents.format_snapshot({"agents": [], "now": 0}), "No agent is running.")

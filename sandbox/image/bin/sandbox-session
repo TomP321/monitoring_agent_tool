@@ -35,17 +35,22 @@ RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 RESOLUTION = os.environ.get("SANDBOX_RESOLUTION") or "1920x1080"
 LISTEN = os.environ.get("SANDBOX_MCP_LISTEN", "0.0.0.0:8765")
 PCCTL = os.environ.get("SANDBOX_PCCTL") or "pcctl"
-ACCOUNTS = os.environ.get("SANDBOX_ACCOUNTS", "sandbox-accounts")      # "" = skip (tests outside the image)
+ACCOUNTS = os.environ.get("SANDBOX_ACCOUNTS", "sandbox-accounts")  # "" = skip (tests outside the image)
 LOG_DIR = os.environ.get("SANDBOX_LOG_DIR") or os.path.join(HOME, ".local", "state", "sandbox", "logs")
-DESKTOP = ((os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() not in ("0", "false", "no", "off")
-           and shutil.which("gnome-shell") is not None)
+DESKTOP = (os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+) and shutil.which("gnome-shell") is not None
 ENV_FILE = os.path.join(RUNTIME, "sandbox.env")
 BUS = f"unix:path={RUNTIME}/bus"
 # An empty "system bus" of our own (see /etc/sandbox/system-bus.conf): at the standard place when the image
 # left it writable for us, so that every program finds it, else in the runtime directory.
 SYSTEM_BUS_CONF = os.environ.get("SANDBOX_SYSTEM_BUS_CONF", "/etc/sandbox/system-bus.conf")
-SYSTEM_BUS_SOCKET = ("/run/dbus/system_bus_socket" if os.access("/run/dbus", os.W_OK)
-                     else os.path.join(RUNTIME, "system_bus_socket"))
+SYSTEM_BUS_SOCKET = (
+    "/run/dbus/system_bus_socket" if os.access("/run/dbus", os.W_OK) else os.path.join(RUNTIME, "system_bus_socket")
+)
 
 # What every program of the session (and every shell an agent opens, through ENV_FILE) has to know.
 SESSION_ENV = {
@@ -68,7 +73,7 @@ GSETTINGS = [
     ("org.gnome.shell", "enabled-extensions", "['pcctl@local']"),
     ("org.gnome.shell", "disable-user-extensions", "false"),
     ("org.gnome.shell", "welcome-dialog-last-shown-version", "'999'"),
-    ("org.gnome.shell", "start-in-overview", "false"),     # an agent's first keys must not go to its search box
+    ("org.gnome.shell", "start-in-overview", "false"),  # an agent's first keys must not go to its search box
     ("org.gnome.desktop.interface", "enable-animations", "false"),
     # The pointer of a fresh session sits in the top-left corner: with the hot corner on, the first movement
     # opens the overview. An agent aiming near that corner would trigger it too.
@@ -78,8 +83,8 @@ GSETTINGS = [
     ("org.gnome.desktop.screensaver", "idle-activation-enabled", "false"),
     ("org.gnome.desktop.lockdown", "disable-lock-screen", "true"),
     ("org.gnome.desktop.notifications", "show-in-lock-screen", "false"),
-    ("org.gnome.mutter", "check-alive-timeout", "uint32 60000"),   # software rendering: slow is not hung
-    ("org.gnome.desktop.interface", "cursor-size", "36"),   # big enough to follow in the screen recordings
+    ("org.gnome.mutter", "check-alive-timeout", "uint32 60000"),  # software rendering: slow is not hung
+    ("org.gnome.desktop.interface", "cursor-size", "36"),  # big enough to follow in the screen recordings
 ]
 
 out_lock = threading.Lock()
@@ -102,9 +107,23 @@ def wait_for(test, timeout, step=0.1):
 
 
 def bus_has(name):
-    r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
-                        "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", name],
-                       capture_output=True, text=True, timeout=10)
+    r = subprocess.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.DBus",
+            "--object-path",
+            "/org/freedesktop/DBus",
+            "--method",
+            "org.freedesktop.DBus.NameHasOwner",
+            name,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     return r.returncode == 0 and "true" in r.stdout
 
 
@@ -112,12 +131,11 @@ class Service:
     """One long-running program: started, its output copied to the container log and to a file, restarted
     when it dies (with a growing pause, so a program that cannot start does not spin)."""
 
-    def __init__(self, name, argv, ready=None, ready_timeout=60, vital=False, after_start=None, env=None,
-                 on_line=None):
+    def __init__(self, name, argv, ready=None, ready_timeout=60, vital=False, after_start=None, env=None, on_line=None):
         self.name, self.argv, self.ready, self.ready_timeout = name, argv, ready, ready_timeout
-        self.vital = vital                   # without it nothing else can work: the session ends with it
+        self.vital = vital  # without it nothing else can work: the session ends with it
         self.after_start = after_start
-        self.on_line = on_line               # called with every line the program prints
+        self.on_line = on_line  # called with every line the program prints
         self.env = env or {}
         self.proc = None
         self.starts = 0
@@ -128,12 +146,20 @@ class Service:
         self.starts += 1
         self.last_start = time.monotonic()
         logf = open(os.path.join(LOG_DIR, self.name + ".log"), "ab")
-        logf.write(f"\n--- start {self.starts} at {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(self.argv)}\n".encode())
+        logf.write(
+            f"\n--- start {self.starts} at {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(self.argv)}\n".encode()
+        )
         logf.flush()
         try:
-            self.proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, env={**os.environ, **self.env},
-                                         start_new_session=True, cwd=HOME)
+            self.proc = subprocess.Popen(
+                self.argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, **self.env},
+                start_new_session=True,
+                cwd=HOME,
+            )
         except OSError as e:
             say(f"cannot start: {e}", self.name)
             logf.close()
@@ -149,7 +175,7 @@ class Service:
         if self.after_start:
             try:
                 self.after_start()
-            except Exception as e:      # a convenience step must never take the session down
+            except Exception as e:  # a convenience step must never take the session down
                 say(f"after-start step failed: {e!r}", self.name)
         return True
 
@@ -203,8 +229,9 @@ def attach_accounts():
         return
     out = os.path.join(RUNTIME, "accounts.env")
     try:
-        r = subprocess.run([ACCOUNTS, "apply"], env={**os.environ, "SANDBOX_ENV_OUT": out}, capture_output=True,
-                           text=True, timeout=120)
+        r = subprocess.run(
+            [ACCOUNTS, "apply"], env={**os.environ, "SANDBOX_ENV_OUT": out}, capture_output=True, text=True, timeout=120
+        )
         for line in (r.stdout + r.stderr).splitlines():
             say(line, "accounts")
         with open(out, encoding="utf-8") as f:
@@ -225,7 +252,7 @@ def register_agents():
     """pcctl's own installer: MCP server `pc`, journal hooks and notes for Claude Code and Codex, in the home
     volume (idempotent). One monitor here, so that is the agents' monitor; and nobody to disturb with an open
     remote-desktop session, so it is never closed for idleness (the virtual keyboard and pointer stay)."""
-    for folder in ("work", os.path.join("Videos", "pcctl")):         # where agents are told to put things
+    for folder in ("work", os.path.join("Videos", "pcctl")):  # where agents are told to put things
         os.makedirs(os.path.join(HOME, folder), exist_ok=True)
     cfg = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "pcctl", "config.json")
     # the pointer glides to where it clicks (pointer_glide_ms): in the recordings one sees it travel instead of
@@ -237,13 +264,18 @@ def register_agents():
             current = json.load(f)
     except (OSError, ValueError):
         current = {}
-    wanted = {"default_monitor": 0, "idle_close_s": 0, "task_cast": True,
-              "pointer_glide_ms": int(os.environ.get("SANDBOX_POINTER_GLIDE_MS") or 300),
-              "task_window": {"0": False, "off": False, "false": False, "1": True, "on": True, "true": True}.get(
-                  (os.environ.get("SANDBOX_TASK_WINDOW") or "maximized").lower(), "maximized")}
+    wanted = {
+        "default_monitor": 0,
+        "idle_close_s": 0,
+        "task_cast": True,
+        "pointer_glide_ms": int(os.environ.get("SANDBOX_POINTER_GLIDE_MS") or 300),
+        "task_window": {"0": False, "off": False, "false": False, "1": True, "on": True, "true": True}.get(
+            (os.environ.get("SANDBOX_TASK_WINDOW") or "maximized").lower(), "maximized"
+        ),
+    }
     merged = {**wanted, **current}
     if not DESKTOP:
-        merged["task_window"] = False        # no screen to show it on: the terminal recording is the record
+        merged["task_window"] = False  # no screen to show it on: the terminal recording is the record
     if merged != current:
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
@@ -252,7 +284,7 @@ def register_agents():
     try:
         r = subprocess.run([PCCTL, "ensure", "--quiet"], capture_output=True, text=True, timeout=180)
         for line in (r.stdout + r.stderr).splitlines():
-            if "systemd" not in line:        # there is none here, and this process does its job
+            if "systemd" not in line:  # there is none here, and this process does its job
                 say(line, "ensure")
     except (OSError, subprocess.SubprocessError) as e:
         say(f"pcctl ensure: {e}")
@@ -279,7 +311,7 @@ def settle_desktop():
     """The first pointer event of a fresh session is the one that places the pointer: spend it here, so that
     an agent's first click lands where it aims."""
     w, _, h = RESOLUTION.partition("@")[0].partition("x")
-    time.sleep(1.0)                          # the shell finishes starting up after its bus names appear
+    time.sleep(1.0)  # the shell finishes starting up after its bus names appear
     # ...and the virtual keyboard exists only while pcctl's desktop session is open: an application started
     # while the seat has no keyboard does not see the modifiers held for its first click. So the session is
     # opened here and kept open (idle_close_s 0 in pcctl's configuration, see register_agents).
@@ -291,8 +323,17 @@ def write_env_file():
     """Shells that are not children of this process (docker exec, ssh) read this file to land inside the
     desktop session: its display, its bus, the attached accounts."""
     keep = dict(SESSION_ENV)
-    for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "LIBGL_ALWAYS_SOFTWARE",
-              "DISABLE_AUTOUPDATER", "IS_SANDBOX", "SANDBOX_NAME", "SANDBOX_AUTONOMOUS", "TZ"):
+    for k in (
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "LIBGL_ALWAYS_SOFTWARE",
+        "DISABLE_AUTOUPDATER",
+        "IS_SANDBOX",
+        "SANDBOX_NAME",
+        "SANDBOX_AUTONOMOUS",
+        "TZ",
+    ):
         if os.environ.get(k):
             keep[k] = os.environ[k]
     quote = "'\\''"
@@ -308,12 +349,15 @@ def cuda_match(nvidia):
     try:
         with open("/usr/local/cuda/version.json", encoding="utf-8") as f:
             have = json.load(f)["cuda"]["version"]
-        m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", subprocess.run([nvidia], capture_output=True, text=True,
-                                                                        timeout=15).stdout)
+        m = re.search(
+            r"CUDA Version:\s*(\d+)\.(\d+)", subprocess.run([nvidia], capture_output=True, text=True, timeout=15).stdout
+        )
         if m and tuple(int(x) for x in have.split(".")[:2]) > (int(m.group(1)), int(m.group(2))):
-            say(f"WARNING: this image has the CUDA {have} toolkit but the host's driver supports CUDA up to "
+            say(
+                f"WARNING: this image has the CUDA {have} toolkit but the host's driver supports CUDA up to "
                 f"{m.group(1)}.{m.group(2)}: programs built here will not run on the card. Update the host's "
-                "driver, or build the image with a matching `cuda` version in manifest.json.")
+                "driver, or build the image with a matching `cuda` version in manifest.json."
+            )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         pass
 
@@ -326,8 +370,12 @@ def describe_graphics():
         r = None
         if nvidia:
             try:
-                r = subprocess.run([nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                                   capture_output=True, text=True, timeout=15)
+                r = subprocess.run(
+                    [nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
             except (OSError, subprocess.SubprocessError):
                 r = None
         if r and r.returncode == 0 and r.stdout.strip():
@@ -340,18 +388,29 @@ def describe_graphics():
     nvidia = shutil.which("nvidia-smi")
     if nvidia:
         try:
-            r = subprocess.run([nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                               capture_output=True, text=True, timeout=15)
+            r = subprocess.run(
+                [nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
         except (OSError, subprocess.SubprocessError):
             r = None
         if r and r.returncode == 0 and r.stdout.strip():
-            say(f"graphics: {r.stdout.strip().splitlines()[0]} available for compute (CUDA/OptiX/NVENC); "
-                f"render nodes: {', '.join(nodes) or 'none'}")
+            say(
+                f"graphics: {r.stdout.strip().splitlines()[0]} available for compute (CUDA/OptiX/NVENC); "
+                f"render nodes: {', '.join(nodes) or 'none'}"
+            )
             cuda_match(nvidia)
             return
-    say("graphics: " + (f"render nodes {', '.join(nodes)}" if nodes else
-                        "no GPU: the desktop and OpenGL/Vulkan applications are drawn on the CPU "
-                        "(Mesa llvmpipe/lavapipe)"))
+    say(
+        "graphics: "
+        + (
+            f"render nodes {', '.join(nodes)}"
+            if nodes
+            else "no GPU: the desktop and OpenGL/Vulkan applications are drawn on the CPU (Mesa llvmpipe/lavapipe)"
+        )
+    )
 
 
 def main():
@@ -362,18 +421,34 @@ def main():
         say(f"cannot create {RUNTIME}: {e}")
         return 1
     if not DESKTOP:
-        for k in ("XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "WAYLAND_DISPLAY", "DISPLAY",
-                  "MOZ_ENABLE_WAYLAND", "QT_QPA_PLATFORM", "NO_AT_BRIDGE"):
+        for k in (
+            "XDG_SESSION_TYPE",
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_DESKTOP",
+            "WAYLAND_DISPLAY",
+            "DISPLAY",
+            "MOZ_ENABLE_WAYLAND",
+            "QT_QPA_PLATFORM",
+            "NO_AT_BRIDGE",
+        ):
             SESSION_ENV.pop(k, None)
         SESSION_ENV["PCCTL_HEADLESS"] = "1"
-        SESSION_ENV["QT_QPA_PLATFORM"] = "offscreen"      # a Qt program (FreeCAD) without a display
+        SESSION_ENV["QT_QPA_PLATFORM"] = "offscreen"  # a Qt program (FreeCAD) without a display
     os.environ.update(SESSION_ENV)
     attach_accounts()
     write_env_file()
     describe_graphics()
-    for stale in ("bus", "wayland-0", "wayland-0.lock", "pipewire-0", "pipewire-0.lock", "pipewire-0-manager",
-                  "pipewire-0-manager.lock", os.path.join("pcctl", "daemon.sock")):
-        try:                                # left over when the container was killed: the next start would fail
+    for stale in (
+        "bus",
+        "wayland-0",
+        "wayland-0.lock",
+        "pipewire-0",
+        "pipewire-0.lock",
+        "pipewire-0-manager",
+        "pipewire-0-manager.lock",
+        os.path.join("pcctl", "daemon.sock"),
+    ):
+        try:  # left over when the container was killed: the next start would fail
             os.unlink(os.path.join(RUNTIME, stale))
         except OSError:
             pass
@@ -384,37 +459,68 @@ def main():
         except OSError:
             pass
 
-    sock = lambda name: (lambda: os.path.exists(os.path.join(RUNTIME, name)))  # noqa: E731
+    sock = lambda name: lambda: os.path.exists(os.path.join(RUNTIME, name))  # noqa: E731
     services = []
     if os.access("/run/sandbox", os.W_OK) and shutil.which("sandbox-exectrace"):
         # first of all: from here on every program that starts in the container is written down
-        services.append(Service("exectrace", ["sandbox-exectrace"], ready=lambda: os.path.exists("/run/sandbox/exec.sock")))
-    if os.path.exists(SYSTEM_BUS_CONF) and not os.path.exists("/run/systemd/system"):   # no real one around
+        services.append(
+            Service("exectrace", ["sandbox-exectrace"], ready=lambda: os.path.exists("/run/sandbox/exec.sock"))
+        )
+    if os.path.exists(SYSTEM_BUS_CONF) and not os.path.exists("/run/systemd/system"):  # no real one around
         try:
             os.unlink(SYSTEM_BUS_SOCKET)
         except OSError:
             pass
-        services.append(Service("system-bus", ["dbus-daemon", f"--config-file={SYSTEM_BUS_CONF}", "--nofork",
-                                               "--nopidfile", f"--address=unix:path={SYSTEM_BUS_SOCKET}"],
-                                ready=lambda: os.path.exists(SYSTEM_BUS_SOCKET)))
+        services.append(
+            Service(
+                "system-bus",
+                [
+                    "dbus-daemon",
+                    f"--config-file={SYSTEM_BUS_CONF}",
+                    "--nofork",
+                    "--nopidfile",
+                    f"--address=unix:path={SYSTEM_BUS_SOCKET}",
+                ],
+                ready=lambda: os.path.exists(SYSTEM_BUS_SOCKET),
+            )
+        )
     else:
         os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
         SESSION_ENV.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
         write_env_file()
-    services.append(Service("dbus", ["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={BUS}"],
-                            ready=sock("bus"), vital=True, after_start=apply_settings))
+    services.append(
+        Service(
+            "dbus",
+            ["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={BUS}"],
+            ready=sock("bus"),
+            vital=True,
+            after_start=apply_settings,
+        )
+    )
     if not DESKTOP:
         services.append(Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock"))))
     else:
         services += [
             Service("pipewire", ["pipewire"], ready=sock("pipewire-0")),
             Service("wireplumber", ["wireplumber", "-p", "sandbox"]),
-            Service("gnome-shell", ["gnome-shell", "--headless", "--wayland", "--virtual-monitor", RESOLUTION],
-                    ready=lambda: os.path.exists(os.path.join(RUNTIME, "wayland-0"))
-                    and bus_has("org.gnome.Mutter.RemoteDesktop") and bus_has("org.gnome.Mutter.ScreenCast"),
-                    ready_timeout=120, on_line=x_display, after_start=x_authority),
-            Service("pcctld", [PCCTL, "daemon"], ready=sock(os.path.join("pcctl", "daemon.sock")),
-                    after_start=settle_desktop),
+            Service(
+                "gnome-shell",
+                ["gnome-shell", "--headless", "--wayland", "--virtual-monitor", RESOLUTION],
+                ready=lambda: (
+                    os.path.exists(os.path.join(RUNTIME, "wayland-0"))
+                    and bus_has("org.gnome.Mutter.RemoteDesktop")
+                    and bus_has("org.gnome.Mutter.ScreenCast")
+                ),
+                ready_timeout=120,
+                on_line=x_display,
+                after_start=x_authority,
+            ),
+            Service(
+                "pcctld",
+                [PCCTL, "daemon"],
+                ready=sock(os.path.join("pcctl", "daemon.sock")),
+                after_start=settle_desktop,
+            ),
         ]
     if DESKTOP and shutil.which("sandbox-recorder"):
         services.append(Service("recorder", ["sandbox-recorder"]))
@@ -430,8 +536,11 @@ def main():
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
-    say(f"starting the desktop session: monitor {RESOLUTION}, runtime {RUNTIME}" if DESKTOP else
-        f"starting the session without a desktop (headless image): runtime {RUNTIME}")
+    say(
+        f"starting the desktop session: monitor {RESOLUTION}, runtime {RUNTIME}"
+        if DESKTOP
+        else f"starting the session without a desktop (headless image): runtime {RUNTIME}"
+    )
     for s in services:
         if stopping.is_set():
             break

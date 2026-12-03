@@ -80,10 +80,10 @@ KEEP = float(os.environ.get("SANDBOX_MONITOR_KEEP_GB") or 50) * 1e9
 VIDEO_EXT = (".mp4", ".webm", ".mkv", ".cast")
 HEADLESS = (os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() in ("0", "false", "no", "off")
 PLAYER = "https://cdn.jsdelivr.net/npm/asciinema-player@3.8.0/dist/bundle/asciinema-player"
-SILENT_AFTER = 45            # seconds without a new frame on disk before the recording counts as stopped
-STABLE_AFTER = 90            # seconds without change before a video counts as complete
+SILENT_AFTER = 45  # seconds without a new frame on disk before the recording counts as stopped
+STABLE_AFTER = 90  # seconds without change before a video counts as complete
 
-SOURCES = {                  # name -> file in the sandbox's home
+SOURCES = {  # name -> file in the sandbox's home
     "journal": ".local/state/pcctl/activity.jsonl",
     "exec": ".local/state/sandbox/exec.jsonl",
     "usage": ".local/state/sandbox/usage.jsonl",
@@ -94,17 +94,30 @@ SESSIONS_SRC = ".local/state/pcctl/sessions"
 WORKERS_SRC = os.environ.get("SANDBOX_MONITOR_WORKERS") or "/workers"
 WORKERS_STORE = os.path.join(STORE, "workers")
 TASK_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
-MACHINE_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-NOT_DESKTOP = {"task", "log", "agents", "files"}     # tools that do not use the sandbox's own screen
-BUSY_MAX = 3 * 3600                  # a call "in progress" for longer than this is taken as lost (gateway died)
-SESSION_QUIET = int(os.environ.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)   # then its extras are made
-USAGE_SILENT_AFTER = 90      # seconds without a usage sample before sampling counts as stopped
+MACHINE_ID = __import__("re").compile(
+    r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
+NOT_DESKTOP = {"task", "log", "agents", "files"}  # tools that do not use the sandbox's own screen
+BUSY_MAX = 3 * 3600  # a call "in progress" for longer than this is taken as lost (gateway died)
+SESSION_QUIET = int(os.environ.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)  # then its extras are made
+USAGE_SILENT_AFTER = 90  # seconds without a usage sample before sampling counts as stopped
 PRICES = os.environ.get("SANDBOX_PRICES") or "/usr/local/share/sandbox/prices.json"
 state_lock = threading.Lock()
-status = {"started": time.time(), "sources": {}, "videos": 0,
-          "recording": ({"alive": None, "last_frame": None, "headless": True, "note": "no desktop: no screen to "
-                         "record; tasks are recorded as terminal sessions"} if HEADLESS else
-                        {"alive": None, "last_frame": None})}
+status = {
+    "started": time.time(),
+    "sources": {},
+    "videos": 0,
+    "recording": (
+        {
+            "alive": None,
+            "last_frame": None,
+            "headless": True,
+            "note": "no desktop: no screen to record; tasks are recorded as terminal sessions",
+        }
+        if HEADLESS
+        else {"alive": None, "last_frame": None}
+    ),
+}
 
 
 def say(msg):
@@ -173,7 +186,7 @@ class Tail:
                 size = os.fstat(self.f.fileno()).st_size
             except OSError:
                 size = self.pos
-            if size < self.pos:                      # same file, shorter than what was already copied
+            if size < self.pos:  # same file, shorter than what was already copied
                 event("source_truncated", source=self.name, copied_bytes=self.pos, size_now=size)
                 self.f.seek(0)
                 self.pos, self.partial = 0, b""
@@ -183,13 +196,13 @@ class Tail:
             st = None
         if st is None:
             if self.f is not None and self.pos > 0 and not os.path.exists(self.path + ".1"):
-                event("source_removed", source=self.name, copied_bytes=self.pos)   # not a rotation: it is gone
+                event("source_removed", source=self.name, copied_bytes=self.pos)  # not a rotation: it is gone
             if self.f is not None:
                 self.f.close()
                 self.f = self.ino = None
                 self.pos = 0
             return
-        if self.f is None or st.st_ino != self.ino:   # first time, or rotated / replaced: take the new file
+        if self.f is None or st.st_ino != self.ino:  # first time, or rotated / replaced: take the new file
             if self.f is not None:
                 self.f.close()
             try:
@@ -209,9 +222,9 @@ class Videos:
         self.src = os.path.join(home or SRC, "Videos", "pcctl")
         self.dst = os.path.join(store or STORE, "videos")
         os.makedirs(self.dst, exist_ok=True)
-        self.seen = {}                               # relative path -> (size, mtime_ns, copied at, final)
+        self.seen = {}  # relative path -> (size, mtime_ns, copied at, final)
         self.alive = None
-        self.main = main                             # the sandbox's own screen (a task's container: False)
+        self.main = main  # the sandbox's own screen (a task's container: False)
 
     def scan(self):
         found = {}
@@ -229,7 +242,9 @@ class Videos:
     def poll(self):
         now = time.time()
         found = self.scan()
-        newest_watch = max((m / 1e9 for rel, (_s, m) in found.items() if rel.startswith("watch" + os.sep)), default=None)
+        newest_watch = max(
+            (m / 1e9 for rel, (_s, m) in found.items() if rel.startswith("watch" + os.sep)), default=None
+        )
         for rel, (size, mtime) in found.items():
             old = self.seen.get(rel)
             if old and old[0] == size and old[1] == mtime:
@@ -237,9 +252,9 @@ class Videos:
                     self.seen[rel] = (size, mtime, old[2], True)
                 continue
             if old and now - old[2] < 10 and now - mtime / 1e9 < 10:
-                continue                             # still growing: not more often than every 10 seconds
+                continue  # still growing: not more often than every 10 seconds
             target = os.path.join(self.dst, rel)
-            if old and old[3]:                       # complete, and now different: keep what we had
+            if old and old[3]:  # complete, and now different: keep what we had
                 base, ext = os.path.splitext(target)
                 kept = f"{base}.before-{time.strftime('%Y%m%d-%H%M%S')}{ext}"
                 try:
@@ -256,7 +271,7 @@ class Videos:
                 say(f"cannot copy {rel}: {e}")
         for rel in [r for r in self.seen if r not in found]:
             old = self.seen.pop(rel)
-            if not old[3]:                           # removed while it was being written
+            if not old[3]:  # removed while it was being written
                 event("video_removed_while_recording", file=rel)
         alive = newest_watch is not None and now - newest_watch < SILENT_AFTER
         if not self.main or HEADLESS:
@@ -265,8 +280,10 @@ class Videos:
                     status["videos"] = len(found)
             return
         if self.alive is not None and alive != self.alive:
-            event("screen_recording_resumed" if alive else "screen_recording_silent",
-                  last_frame=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(newest_watch)) if newest_watch else None)
+            event(
+                "screen_recording_resumed" if alive else "screen_recording_silent",
+                last_frame=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(newest_watch)) if newest_watch else None,
+            )
         self.alive = alive
         with state_lock:
             status["recording"] = {"alive": alive, "last_frame": newest_watch}
@@ -333,6 +350,7 @@ class AgentUsage:
     def when(stamp, default):
         try:
             from datetime import datetime
+
             return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
         except (ValueError, TypeError):
             return default
@@ -343,7 +361,7 @@ class AgentUsage:
             return None
         mid = msg.get("id") or e.get("requestId")
         seen = st.setdefault("seen", [])
-        if mid and mid in seen:                      # one line per content block, same usage on each
+        if mid and mid in seen:  # one line per content block, same usage on each
             return None
         if mid:
             seen.append(mid)
@@ -354,11 +372,18 @@ class AgentUsage:
         wtot = int(u.get("cache_creation_input_tokens") or 0)
         if msg.get("model") == "<synthetic>":
             return None
-        return {"t": round(self.when(e.get("timestamp"), time.time()), 3), "agent": "claude",
-                "session": e.get("sessionId") or e.get("session_id"), "model": msg.get("model"),
-                "input": int(u.get("input_tokens") or 0), "cache_read": int(u.get("cache_read_input_tokens") or 0),
-                "cache_write_5m": max(wtot - w1h, 0), "cache_write_1h": w1h,
-                "output": int(u.get("output_tokens") or 0), "file": rel}
+        return {
+            "t": round(self.when(e.get("timestamp"), time.time()), 3),
+            "agent": "claude",
+            "session": e.get("sessionId") or e.get("session_id"),
+            "model": msg.get("model"),
+            "input": int(u.get("input_tokens") or 0),
+            "cache_read": int(u.get("cache_read_input_tokens") or 0),
+            "cache_write_5m": max(wtot - w1h, 0),
+            "cache_write_1h": w1h,
+            "output": int(u.get("output_tokens") or 0),
+            "file": rel,
+        }
 
     def codex_line(self, e, st, rel):
         p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
@@ -374,18 +399,41 @@ class AgentUsage:
         tot = p["info"].get("total_token_usage") or {}
         last = st.get("total") or {}
         if int(tot.get("total_tokens") or 0) <= int(last.get("total_tokens") or 0):
-            return None                              # the same count repeated
-        d = {k: int(tot.get(k) or 0) - int(last.get(k) or 0) for k in
-             ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")}
+            return None  # the same count repeated
+        d = {
+            k: int(tot.get(k) or 0) - int(last.get(k) or 0)
+            for k in (
+                "input_tokens",
+                "cached_input_tokens",
+                "cache_write_input_tokens",
+                "output_tokens",
+                "reasoning_output_tokens",
+            )
+        }
         st["total"] = {k: tot.get(k) for k in tot}
-        rec = {"t": round(self.when(e.get("timestamp"), time.time()), 3), "agent": "codex",
-               "session": st.get("session"), "model": st.get("model"),
-               "input": max(d["input_tokens"] - d["cached_input_tokens"], 0), "cache_read": d["cached_input_tokens"],
-               "cache_write_5m": d["cache_write_input_tokens"], "cache_write_1h": 0,
-               "output": d["output_tokens"], "reasoning": d["reasoning_output_tokens"], "file": rel}
+        rec = {
+            "t": round(self.when(e.get("timestamp"), time.time()), 3),
+            "agent": "codex",
+            "session": st.get("session"),
+            "model": st.get("model"),
+            "input": max(d["input_tokens"] - d["cached_input_tokens"], 0),
+            "cache_read": d["cached_input_tokens"],
+            "cache_write_5m": d["cache_write_input_tokens"],
+            "cache_write_1h": 0,
+            "output": d["output_tokens"],
+            "reasoning": d["reasoning_output_tokens"],
+            "file": rel,
+        }
         rl = p.get("rate_limits") if isinstance(p.get("rate_limits"), dict) else {}
-        limits = {k: {"used_pct": v.get("used_percent"), "window_min": v.get("window_minutes"), "resets_at": v.get("resets_at")}
-                  for k, v in rl.items() if isinstance(v, dict) and v.get("used_percent") is not None}
+        limits = {
+            k: {
+                "used_pct": v.get("used_percent"),
+                "window_min": v.get("window_minutes"),
+                "resets_at": v.get("resets_at"),
+            }
+            for k, v in rl.items()
+            if isinstance(v, dict) and v.get("used_percent") is not None
+        }
         if limits:
             rec["limits"] = limits
         return rec
@@ -415,7 +463,7 @@ class AgentUsage:
                             data = f.read()
                     except OSError:
                         continue
-                    end = data.rfind(b"\n") + 1          # whole lines only; the rest next time
+                    end = data.rfind(b"\n") + 1  # whole lines only; the rest next time
                     st["pos"] += end
                     for line in data[:end].splitlines():
                         try:
@@ -481,7 +529,7 @@ class Workers:
                     self.machines[tid] = Machine(tid)
         for tid, m in list(self.machines.items()):
             if m.quiet_since and time.time() - m.quiet_since > 600:
-                continue                                 # removed long ago: everything was copied
+                continue  # removed long ago: everything was copied
             try:
                 m.poll(n)
             except Exception as e:
@@ -489,7 +537,7 @@ class Workers:
             if n % 30 == 0:
                 removed = worker_state(tid).get("removed")
                 m.quiet_since = removed if removed and time.time() - removed > 120 else None
-                if m.quiet_since:                        # one last full pass before leaving it alone
+                if m.quiet_since:  # one last full pass before leaving it alone
                     m.poll(30)
         if n % 30 == 0:
             active = [t for t, m in self.machines.items() if not m.quiet_since]
@@ -514,7 +562,9 @@ def session_tasks(d):
                         found.append(tid)
     except OSError:
         pass
-    return [t for t in found if os.path.isdir(os.path.join(WORKERS_STORE, t)) or os.path.isdir(os.path.join(WORKERS_SRC, t))]
+    return [
+        t for t in found if os.path.isdir(os.path.join(WORKERS_STORE, t)) or os.path.isdir(os.path.join(WORKERS_SRC, t))
+    ]
 
 
 class Sessions:
@@ -523,7 +573,7 @@ class Sessions:
     def __init__(self):
         self.src = os.path.join(SRC, SESSIONS_SRC)
         os.makedirs(SESSIONS, exist_ok=True)
-        self.seen = {}                               # source path -> (size, mtime_ns)
+        self.seen = {}  # source path -> (size, mtime_ns)
 
     def poll(self):
         if os.path.isdir(self.src):
@@ -559,11 +609,11 @@ class Sessions:
             if not last or time.time() - last < SESSION_QUIET:
                 continue
             if meta.get("busy") and not meta.get("ended") and time.time() - (meta.get("busy_since") or last) < BUSY_MAX:
-                continue                             # a call (a task) still running: the session is not over
+                continue  # a call (a task) still running: the session is not over
             tids = session_tasks(d)
             alive = [t for t in tids if not worker_state(t).get("removed")]
             if alive and time.time() - last < BUSY_MAX:
-                continue                             # a task's container still exists: its screen goes on
+                continue  # a task's container still exists: its screen goes on
             ends = [worker_state(t).get("removed") or last for t in tids]
             last = max([last] + ends)
             try:
@@ -574,7 +624,7 @@ class Sessions:
             if done.get("for_last") == last and done.get("video") in ("done", "none"):
                 continue
             if done.get("for_last") == last and time.time() - done.get("made", 0) < 60:
-                continue                             # video pending: look again once a minute
+                continue  # video pending: look again once a minute
             try:
                 self.complete(d, meta, last, done, tids)
             except Exception as e:
@@ -585,32 +635,46 @@ class Sessions:
         sid = meta.get("id") or os.path.basename(d)
         desktop = bool(set(meta.get("tools") or {}) - NOT_DESKTOP) or not tids
         stores = {t: os.path.join(WORKERS_STORE, t) for t in tids}
-        own = "s-" + sid                         # the session's own container, if it had one
+        own = "s-" + sid  # the session's own container, if it had one
         own_store = os.path.join(WORKERS_STORE, own) if os.path.isdir(os.path.join(WORKERS_STORE, own)) else None
         here = [own_store] if own_store else [STORE]
         fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
         if done.get("for_last") != last:
             key = f"remote-{sid[:8]}"
-            entries = sorted((e for e in stored_lines("journal", start - 60, here)
-                              if (own_store or str(e.get("key", "")).endswith(key)) and start - 5 <= e["t"] <= last + 60),
-                             key=lambda e: e["t"])
-            text = ("\n".join(journal.format_entry(e, date=True) for e in entries) + "\n" if entries else
-                    "No journal entries for this session.\n")
+            entries = sorted(
+                (
+                    e
+                    for e in stored_lines("journal", start - 60, here)
+                    if (own_store or str(e.get("key", "")).endswith(key)) and start - 5 <= e["t"] <= last + 60
+                ),
+                key=lambda e: e["t"],
+            )
+            text = (
+                "\n".join(journal.format_entry(e, date=True) for e in entries) + "\n"
+                if entries
+                else "No journal entries for this session.\n"
+            )
             for t, st in stores.items():
                 es = sorted(stored_lines("journal", start - 60, [st]), key=lambda e: e["t"])
                 text += f"\n# task {t}, in its own container\n" + (
-                    "\n".join(journal.format_entry(e, date=True) for e in es) + "\n" if es else "(nothing recorded)\n")
+                    "\n".join(journal.format_entry(e, date=True) for e in es) + "\n" if es else "(nothing recorded)\n"
+                )
             os.makedirs(os.path.join(d, "log"), exist_ok=True)
             with open(os.path.join(d, "log", "journal.log"), "w", encoding="utf-8") as f:
                 f.write(text)
-            line = lambda e: (f"{fmt(e['t'])}  pid {e.get('pid')} (parent {e.get('ppid')})  {e.get('cwd')}  "
-                              f"$ {e.get('cmd')}\n")
+            line = lambda e: (
+                f"{fmt(e['t'])}  pid {e.get('pid')} (parent {e.get('ppid')})  {e.get('cwd')}  $ {e.get('cmd')}\n"
+            )
             ex = [e for e in stored_lines("exec", start - 60, here) if start - 2 <= e["t"] <= last + 2]
-            text = ("# every program started in the session's own container\n" if own_store else
-                    "# every program started in the sandbox while the session ran (by anyone)\n") + "".join(map(line, ex))
+            text = (
+                "# every program started in the session's own container\n"
+                if own_store
+                else "# every program started in the sandbox while the session ran (by anyone)\n"
+            ) + "".join(map(line, ex))
             for t, st in stores.items():
                 text += f"\n# task {t}: every program started in its own container\n" + "".join(
-                    map(line, sorted(stored_lines("exec", start - 60, [st]), key=lambda e: e["t"])))
+                    map(line, sorted(stored_lines("exec", start - 60, [st]), key=lambda e: e["t"]))
+                )
             with open(os.path.join(d, "log", "exec.log"), "w", encoding="utf-8") as f:
                 f.write(text)
             parts = []
@@ -623,8 +687,10 @@ class Sessions:
                 u["limits"] = limits_summary(t0, t1, [STORE, st], only_tasks={t})
                 rows, lim = agent_summary(t0, t1, by="model", stores=[st])
                 u["agents"] = {"by_model": rows, "limits": lim}
-                parts.append(f"=== Task {t}: its own container {ws.get('container') or ''}, "
-                             f"{fmt(t0)} -> {fmt(t1)} ===\n" + usage_text(u, t0, t1))
+                parts.append(
+                    f"=== Task {t}: its own container {ws.get('container') or ''}, "
+                    f"{fmt(t0)} -> {fmt(t1)} ===\n" + usage_text(u, t0, t1)
+                )
             if desktop:
                 u = usage_summary(start - 5, last + 5, 60, here)
                 # the windows' readings come one per task start and end, the agents' requests one per call: take
@@ -632,26 +698,39 @@ class Sessions:
                 u["limits"] = limits_summary(start, last, here)
                 rows, lim = agent_summary(start, last, by="model", stores=here)
                 u["agents"] = {"by_model": rows, "limits": lim}
-                title = ("=== The session's own container (desktop, shell, files) ===\n" if own_store else
-                         "=== The sandbox's own container (gateway and desktop tools) ===\n")
+                title = (
+                    "=== The session's own container (desktop, shell, files) ===\n"
+                    if own_store
+                    else "=== The sandbox's own container (gateway and desktop tools) ===\n"
+                )
                 parts.append((title if stores or own_store else "") + usage_text(u, start, last))
             with open(os.path.join(d, "log", "usage.txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(parts))
         results = []
         if desktop:
-            results.append(self.video(d, start - 2, last + 2, own_store, os.path.join(WORKERS_SRC, own) if own_store else None))
+            results.append(
+                self.video(d, start - 2, last + 2, own_store, os.path.join(WORKERS_SRC, own) if own_store else None)
+            )
         for t, st in stores.items():
             ws = worker_state(t)
-            results.append(self.video(d, min(ws.get("starts") or [start]) - 2, (ws.get("removed") or last) + 2,
-                                      st, os.path.join(WORKERS_SRC, t), f"screen-{t}.mp4"))
+            results.append(
+                self.video(
+                    d,
+                    min(ws.get("starts") or [start]) - 2,
+                    (ws.get("removed") or last) + 2,
+                    st,
+                    os.path.join(WORKERS_SRC, t),
+                    f"screen-{t}.mp4",
+                )
+            )
         for t, st in stores.items():
             try:
                 self.terminal(d, st, t)
             except OSError as e:
                 say(f"sessions: {sid}: terminal recordings of {t}: {e}")
-        video = ("pending" if "pending" in results else "done" if "done" in results else "none")
+        video = "pending" if "pending" in results else "done" if "done" in results else "none"
         attempts = (done.get("attempts", 0) + 1) if done.get("for_last") == last else 1
-        if video == "pending" and attempts > 60:     # about an hour: give up on a video that cannot be read
+        if video == "pending" and attempts > 60:  # about an hour: give up on a video that cannot be read
             video = "none"
         doc = {"for_last": last, "video": video, "made": time.time(), "attempts": attempts, "tasks": list(stores)}
         tmp = os.path.join(d, "monitor.json.tmp")
@@ -667,8 +746,10 @@ class Sessions:
         plain text (<task>.txt) and as a page that plays it in a browser (<task>.html)."""
         folder = os.path.join(store, "videos", "terminal")
         try:
-            names = sorted((n for n in os.listdir(folder) if n.startswith(tid + "-turn") and n.endswith(".cast")),
-                           key=lambda n: int(__import__("re").sub(r"\D", "", n[len(tid) + 5:]) or 0))
+            names = sorted(
+                (n for n in os.listdir(folder) if n.startswith(tid + "-turn") and n.endswith(".cast")),
+                key=lambda n: int(__import__("re").sub(r"\D", "", n[len(tid) + 5 :]) or 0),
+            )
         except OSError:
             return
         if not names:
@@ -694,8 +775,7 @@ class Sessions:
             text.append(ansi.sub("", "".join(body)).replace("\r\n", "\n"))
         with open(os.path.join(out, f"{tid}.txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(text))
-        players = "".join(
-            f'<h2>{n[:-5]}</h2><div class="p" data-i="{i}"></div>\n' for i, (n, _r) in enumerate(casts))
+        players = "".join(f'<h2>{n[:-5]}</h2><div class="p" data-i="{i}"></div>\n' for i, (n, _r) in enumerate(casts))
         data = json.dumps([r for _n, r in casts]).replace("</", "<\\/")
         page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Task {tid}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -738,10 +818,10 @@ document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: cas
             if newest:
                 src = os.path.join(home or SRC, "Videos", "pcctl", "watch", os.path.basename(path))
                 if os.path.exists(src) and time.time() - os.path.getmtime(src) < 30:
-                    return "pending"                 # still being recorded
+                    return "pending"  # still being recorded
             dur = probe_duration(path)
             if dur is None:
-                return "pending"                     # not copied completely yet: try again later
+                return "pending"  # not copied completely yet: try again later
             use.append((t0, path, dur))
         if not use:
             return "none"
@@ -755,8 +835,28 @@ document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: cas
                     f.write(f"outpoint {max(end - t0, 0.5):.2f}\n")
         os.makedirs(os.path.join(d, "video"), exist_ok=True)
         out = os.path.join(d, "video", name)
-        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy",
-                            "-movflags", "+faststart", out + ".part.mp4"], capture_output=True, text=True, timeout=600)
+        r = subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                lst,
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                out + ".part.mp4",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
         os.unlink(lst)
         if r.returncode != 0:
             say(f"sessions: ffmpeg: {r.stderr.strip()[-300:]}")
@@ -767,8 +867,12 @@ document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: cas
 
 def probe_duration(path):
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         return float(r.stdout.strip())
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -810,7 +914,7 @@ def limits_summary(since=None, until=None, stores=None, only_tasks=None):
             continue
         for name, v in windows.items():
             cur = res.setdefault(agent, {}).setdefault(name, {"start": None, "start_resets": None})
-            if since and t <= since:                     # the last reading before the period: its baseline
+            if since and t <= since:  # the last reading before the period: its baseline
                 cur["start"], cur["start_resets"] = v["used_pct"], v.get("resets_at")
             elif cur["start"] is None and since is None:
                 cur["start"], cur["start_resets"] = v["used_pct"], v.get("resets_at")
@@ -822,9 +926,13 @@ def limits_summary(since=None, until=None, stores=None, only_tasks=None):
             base = cur["start"] if cur["start"] is not None else cur.get("first_in_period")
             if "used_pct" not in cur or base is None:
                 cur["period_used"] = None
-            elif cur.get("start_resets") and cur.get("resets_at") and cur["start_resets"] != cur["resets_at"] \
-                    and cur["start"] is not None:
-                cur["period_used"] = cur["used_pct"]     # the window was reset meanwhile
+            elif (
+                cur.get("start_resets")
+                and cur.get("resets_at")
+                and cur["start_resets"] != cur["resets_at"]
+                and cur["start"] is not None
+            ):
+                cur["period_used"] = cur["used_pct"]  # the window was reset meanwhile
             else:
                 cur["period_used"] = round(cur["used_pct"] - base, 1)
     return res
@@ -837,6 +945,7 @@ def limits_text(lim, since=None):
         ts = float(ts)
         same_day = time.strftime("%Y%m%d", time.localtime(ts)) == time.strftime("%Y%m%d")
         return time.strftime("%H:%M" if same_day else "%a %d %b %H:%M", time.localtime(ts))
+
     lines = ["SUBSCRIPTION LIMITS (5-hour and weekly windows; latest reading, and what this period took)"]
     if not lim:
         lines.append("  no reading yet: Claude reports them when it answers a task or shows its status line,")
@@ -850,8 +959,10 @@ def limits_text(lim, since=None):
                 continue
             took = "" if c.get("period_used") is None else f"   this period: {c['period_used']:+.0f}%"
             bar = "#" * int(round(c["used_pct"] / 5)) + "." * (20 - int(round(c["used_pct"] / 5)))
-            lines.append(f"  {agent if first else '':7} {WINDOW_LABEL.get(name, name):8} [{bar}] {c['used_pct']:5.1f}% used,"
-                         f" resets {when(c.get('resets_at'))}   (read {when(c.get('at'))}){took}")
+            lines.append(
+                f"  {agent if first else '':7} {WINDOW_LABEL.get(name, name):8} [{bar}] {c['used_pct']:5.1f}% used,"
+                f" resets {when(c.get('resets_at'))}   (read {when(c.get('at'))}){took}"
+            )
             first = False
     return lines
 
@@ -877,9 +988,13 @@ def cost(r, prices):
         return None
     w1h = p.get("cache_write_1h", p.get("input", 0) * 2)
     w5m = p.get("cache_write_5m", p.get("input", 0) * 1.25)
-    return (r.get("input", 0) * p.get("input", 0) + r.get("output", 0) * p.get("output", 0)
-            + r.get("cache_read", 0) * p.get("cache_read", p.get("input", 0) * 0.1)
-            + r.get("cache_write_5m", 0) * w5m + r.get("cache_write_1h", 0) * w1h) / 1e6
+    return (
+        r.get("input", 0) * p.get("input", 0)
+        + r.get("output", 0) * p.get("output", 0)
+        + r.get("cache_read", 0) * p.get("cache_read", p.get("input", 0) * 0.1)
+        + r.get("cache_write_5m", 0) * w5m
+        + r.get("cache_write_1h", 0) * w1h
+    ) / 1e6
 
 
 def agent_summary(since, until, by="session", stores=None):
@@ -889,9 +1004,23 @@ def agent_summary(since, until, by="session", stores=None):
         if (since and r["t"] < since) or (until and r["t"] > until):
             continue
         key = (r.get("agent"), r.get("session") if by == "session" else None, r.get("model"))
-        g = groups.setdefault(key, {"agent": key[0], "session": key[1], "model": key[2], "requests": 0,
-                                    "input": 0, "cache_read": 0, "cache_write": 0, "output": 0,
-                                    "cost_usd": 0.0, "priced": True, "first": r["t"], "last": r["t"]})
+        g = groups.setdefault(
+            key,
+            {
+                "agent": key[0],
+                "session": key[1],
+                "model": key[2],
+                "requests": 0,
+                "input": 0,
+                "cache_read": 0,
+                "cache_write": 0,
+                "output": 0,
+                "cost_usd": 0.0,
+                "priced": True,
+                "first": r["t"],
+                "last": r["t"],
+            },
+        )
         g["requests"] += 1
         for k in ("input", "cache_read", "output"):
             g[k] += r.get(k, 0)
@@ -922,56 +1051,84 @@ def tok(n):
 def usage_summary(since, until, step=60, stores=None):
     """Usage of the sandbox (stores=None: of the sandbox's own container only; the tasks' containers are
     measured each on its own) and what the agents consumed in the period."""
-    samples = [s for s in stored_lines("usage", since, [STORE] if stores is None else stores)
-               if (since is None or s["t"] >= since) and (until is None or s["t"] <= until)]
+    samples = [
+        s
+        for s in stored_lines("usage", since, [STORE] if stores is None else stores)
+        if (since is None or s["t"] >= since) and (until is None or s["t"] <= until)
+    ]
     out = {"samples": len(samples)}
     if samples:
         cpu = [s.get("cpu_pct", 0) for s in samples]
         mem = [s.get("mem", 0) for s in samples]
-        out.update({
-            "from": samples[0]["t"] - samples[0].get("dt", 0), "to": samples[-1]["t"],
-            "interval_s": round(sum(s.get("dt", 0) for s in samples) / len(samples), 1),
-            "cpus": samples[-1].get("cpus"),
-            "cpu_pct": {"avg": round(sum(cpu) / len(cpu), 1), "max": max(cpu)},
-            "cpu_cores_avg": round(sum(s.get("cpu_cores", 0) for s in samples) / len(samples), 2),
-            "mem": {"avg": int(sum(mem) / len(mem)), "max": max(mem), "limit": samples[-1].get("mem_limit")},
-            "io": {"read": sum(s.get("io_r", 0) for s in samples), "written": sum(s.get("io_w", 0) for s in samples)},
-            "net": {"received": sum(s.get("net_rx", 0) for s in samples), "sent": sum(s.get("net_tx", 0) for s in samples)},
-            "pids_max": max(s.get("pids", 0) for s in samples),
-        })
+        out.update(
+            {
+                "from": samples[0]["t"] - samples[0].get("dt", 0),
+                "to": samples[-1]["t"],
+                "interval_s": round(sum(s.get("dt", 0) for s in samples) / len(samples), 1),
+                "cpus": samples[-1].get("cpus"),
+                "cpu_pct": {"avg": round(sum(cpu) / len(cpu), 1), "max": max(cpu)},
+                "cpu_cores_avg": round(sum(s.get("cpu_cores", 0) for s in samples) / len(samples), 2),
+                "mem": {"avg": int(sum(mem) / len(mem)), "max": max(mem), "limit": samples[-1].get("mem_limit")},
+                "io": {
+                    "read": sum(s.get("io_r", 0) for s in samples),
+                    "written": sum(s.get("io_w", 0) for s in samples),
+                },
+                "net": {
+                    "received": sum(s.get("net_rx", 0) for s in samples),
+                    "sent": sum(s.get("net_tx", 0) for s in samples),
+                },
+                "pids_max": max(s.get("pids", 0) for s in samples),
+            }
+        )
         homes = [s for s in samples if "home" in s]
         if homes:
             out["home"] = {"bytes": homes[-1]["home"], "free": homes[-1].get("home_free")}
         gs = [s["gpu"] for s in samples if s.get("gpu")]
         if gs:
-            out["gpu"] = [{"name": gs[-1][i]["name"],
-                           "util": {"avg": round(sum(g[i].get("util") or 0 for g in gs if len(g) > i) / len(gs), 1),
-                                    "max": max(g[i].get("util") or 0 for g in gs if len(g) > i)},
-                           "mem_max": max(g[i].get("mem") or 0 for g in gs if len(g) > i),
-                           "mem_total": gs[-1][i].get("mem_total"),
-                           "power_max_w": max(g[i].get("power_w") or 0 for g in gs if len(g) > i)}
-                          for i in range(len(gs[-1]))]
+            out["gpu"] = [
+                {
+                    "name": gs[-1][i]["name"],
+                    "util": {
+                        "avg": round(sum(g[i].get("util") or 0 for g in gs if len(g) > i) / len(gs), 1),
+                        "max": max(g[i].get("util") or 0 for g in gs if len(g) > i),
+                    },
+                    "mem_max": max(g[i].get("mem") or 0 for g in gs if len(g) > i),
+                    "mem_total": gs[-1][i].get("mem_total"),
+                    "power_max_w": max(g[i].get("power_w") or 0 for g in gs if len(g) > i),
+                }
+                for i in range(len(gs[-1]))
+            ]
         progs = {}
         for s in samples:
             for p in s.get("top", []):
                 g = progs.setdefault(p["name"], {"name": p["name"], "cpu_s": 0.0, "rss_max": 0, "cmd": p.get("cmd")})
                 g["cpu_s"] += p.get("cpu", 0) / 100 * s.get("dt", 0)
                 g["rss_max"] = max(g["rss_max"], p.get("rss", 0))
-        out["programs"] = sorted(({**g, "cpu_s": round(g["cpu_s"], 1)} for g in progs.values()),
-                                 key=lambda g: g["cpu_s"], reverse=True)[:10]
+        out["programs"] = sorted(
+            ({**g, "cpu_s": round(g["cpu_s"], 1)} for g in progs.values()), key=lambda g: g["cpu_s"], reverse=True
+        )[:10]
         series, bucket = [], []
         for s in samples:
             bucket.append(s)
             if s["t"] - bucket[0]["t"] >= step or s is samples[-1]:
                 dt = sum(b.get("dt", 0) for b in bucket) or 1
-                series.append({"t": round(s["t"], 1),
-                               "cpu_pct": round(sum(b.get("cpu_pct", 0) for b in bucket) / len(bucket), 1),
-                               "mem": max(b.get("mem", 0) for b in bucket),
-                               "net_rx_bps": int(sum(b.get("net_rx", 0) for b in bucket) / dt),
-                               "net_tx_bps": int(sum(b.get("net_tx", 0) for b in bucket) / dt),
-                               **({"gpu_util": max((b["gpu"][0].get("util") or 0) for b in bucket if b.get("gpu")),
-                                   "gpu_mem": max((b["gpu"][0].get("mem") or 0) for b in bucket if b.get("gpu"))}
-                                  if any(b.get("gpu") for b in bucket) else {})})
+                series.append(
+                    {
+                        "t": round(s["t"], 1),
+                        "cpu_pct": round(sum(b.get("cpu_pct", 0) for b in bucket) / len(bucket), 1),
+                        "mem": max(b.get("mem", 0) for b in bucket),
+                        "net_rx_bps": int(sum(b.get("net_rx", 0) for b in bucket) / dt),
+                        "net_tx_bps": int(sum(b.get("net_tx", 0) for b in bucket) / dt),
+                        **(
+                            {
+                                "gpu_util": max((b["gpu"][0].get("util") or 0) for b in bucket if b.get("gpu")),
+                                "gpu_mem": max((b["gpu"][0].get("mem") or 0) for b in bucket if b.get("gpu")),
+                            }
+                            if any(b.get("gpu") for b in bucket)
+                            else {}
+                        ),
+                    }
+                )
                 bucket = []
         out["series"] = series
     rows, limits = agent_summary(since, until, by="model", stores=stores)
@@ -987,27 +1144,41 @@ def usage_text(u, since, until):
         lines.append("No usage samples in this period (is sandbox-usage running in the sandbox?).")
     else:
         mins = (u["to"] - u["from"]) / 60
-        lines.append(f"Sandbox usage {fmt(u['from'])} -> {fmt(u['to'])}  ({mins:.0f} min, {u['samples']} samples "
-                     f"every {u['interval_s']:g} s)")
-        lines.append(f"  CPU        avg {u['cpu_pct']['avg']}%  max {u['cpu_pct']['max']}%  of {u['cpus']} CPUs "
-                     f"(avg {u['cpu_cores_avg']} cores busy)")
+        lines.append(
+            f"Sandbox usage {fmt(u['from'])} -> {fmt(u['to'])}  ({mins:.0f} min, {u['samples']} samples "
+            f"every {u['interval_s']:g} s)"
+        )
+        lines.append(
+            f"  CPU        avg {u['cpu_pct']['avg']}%  max {u['cpu_pct']['max']}%  of {u['cpus']} CPUs "
+            f"(avg {u['cpu_cores_avg']} cores busy)"
+        )
         lim = u["mem"]["limit"]
-        lines.append(f"  Memory     avg {gb(u['mem']['avg'])}  max {gb(u['mem']['max'])}" + (f"  (limit {gb(lim)})" if lim else ""))
+        lines.append(
+            f"  Memory     avg {gb(u['mem']['avg'])}  max {gb(u['mem']['max'])}"
+            + (f"  (limit {gb(lim)})" if lim else "")
+        )
         for g in u.get("gpu", []):
-            lines.append(f"  GPU        {g['name']}: util avg {g['util']['avg']}%  max {g['util']['max']}%,  VRAM max "
-                         f"{gb(g['mem_max'])} / {gb(g['mem_total'] or 0)},  power max {g['power_max_w']:.0f} W  "
-                         "(whole card, shared with the host)")
+            lines.append(
+                f"  GPU        {g['name']}: util avg {g['util']['avg']}%  max {g['util']['max']}%,  VRAM max "
+                f"{gb(g['mem_max'])} / {gb(g['mem_total'] or 0)},  power max {g['power_max_w']:.0f} W  "
+                "(whole card, shared with the host)"
+            )
         if not u.get("gpu"):
             lines.append("  GPU        none (graphics and rendering on the CPU)")
         lines.append(f"  Disk I/O   read {gb(u['io']['read'])}, written {gb(u['io']['written'])}")
         lines.append(f"  Network    received {gb(u['net']['received'])}, sent {gb(u['net']['sent'])}")
         if u.get("home"):
-            lines.append(f"  Home       {gb(u['home']['bytes'])} used" + (f", {gb(u['home']['free'])} free" if u['home'].get('free') else ""))
+            lines.append(
+                f"  Home       {gb(u['home']['bytes'])} used"
+                + (f", {gb(u['home']['free'])} free" if u["home"].get("free") else "")
+            )
         lines.append(f"  Processes  up to {u['pids_max']}")
         if u.get("programs"):
             lines.append("  Heaviest programs (CPU time in the period, largest memory):")
             for p in u["programs"][:8]:
-                lines.append(f"    {p['name'][:22]:22} {p['cpu_s']:8.1f} s CPU   {gb(p['rss_max']):>8}   {(p.get('cmd') or '')[:70]}")
+                lines.append(
+                    f"    {p['name'][:22]:22} {p['cpu_s']:8.1f} s CPU   {gb(p['rss_max']):>8}   {(p.get('cmd') or '')[:70]}"
+                )
     rows, limits = u["agents"]["by_model"], u["agents"]["limits"]
     lines.append("")
     lines.extend(agents_text(rows, limits, by="model"))
@@ -1019,26 +1190,37 @@ def agents_text(rows, limits, by="session"):
     if not rows:
         return ["Agents: no model requests recorded in this period."]
     out = ["Agents (tokens; cost estimated at API prices, see prices.json):"]
-    head = f"  {'agent':7} {'model':24} " + (f"{'session':14} " if by == "session" else "") + \
-        f"{'from':11} {'to':11} {'req':>5} {'input':>8} {'cache rd':>9} {'cache wr':>9} {'output':>8} {'est. $':>9}"
+    head = (
+        f"  {'agent':7} {'model':24} "
+        + (f"{'session':14} " if by == "session" else "")
+        + f"{'from':11} {'to':11} {'req':>5} {'input':>8} {'cache rd':>9} {'cache wr':>9} {'output':>8} {'est. $':>9}"
+    )
     out.append(head)
     tot = {"requests": 0, "tokens": 0, "cost": 0.0, "unpriced": False}
     for g in rows:
         c = f"{g['cost_usd']:.2f}" if g["cost_usd"] is not None else "n/a"
-        out.append(f"  {g['agent']:7} {str(g['model'])[:24]:24} " + (f"{str(g['session'])[:14]:14} " if by == "session" else "") +
-                   f"{fmt(g['first']):11} {fmt(g['last']):11} {g['requests']:5} {tok(g['input']):>8} {tok(g['cache_read']):>9} "
-                   f"{tok(g['cache_write']):>9} {tok(g['output']):>8} {c:>9}")
+        out.append(
+            f"  {g['agent']:7} {str(g['model'])[:24]:24} "
+            + (f"{str(g['session'])[:14]:14} " if by == "session" else "")
+            + f"{fmt(g['first']):11} {fmt(g['last']):11} {g['requests']:5} {tok(g['input']):>8} {tok(g['cache_read']):>9} "
+            f"{tok(g['cache_write']):>9} {tok(g['output']):>8} {c:>9}"
+        )
         tot["requests"] += g["requests"]
         tot["tokens"] += g["tokens"]
         if g["cost_usd"] is None:
             tot["unpriced"] = True
         else:
             tot["cost"] += g["cost_usd"]
-    out.append(f"  total: {tot['requests']} requests, {tok(tot['tokens'])} tokens, about ${tot['cost']:.2f}"
-               + ("  (models without a price in prices.json are not counted)" if tot["unpriced"] else ""))
+    out.append(
+        f"  total: {tot['requests']} requests, {tok(tot['tokens'])} tokens, about ${tot['cost']:.2f}"
+        + ("  (models without a price in prices.json are not counted)" if tot["unpriced"] else "")
+    )
     for agent, lim in limits.items():
-        parts = [f"{k}: {v.get('used_pct')}% used of the {round((v.get('window_min') or 0) / 60)}h window"
-                 for k, v in lim.items() if isinstance(v, dict)]
+        parts = [
+            f"{k}: {v.get('used_pct')}% used of the {round((v.get('window_min') or 0) / 60)}h window"
+            for k, v in lim.items()
+            if isinstance(v, dict)
+        ]
         if parts:
             out.append(f"  {agent} plan limits at {fmt(lim['at'])}: " + "; ".join(parts))
     return out
@@ -1162,27 +1344,46 @@ def make_handler(gw):
                 doc["now"] = time.time()
                 return self.answer(200, doc)
             if path == "/monitor/log":
-                keep = journal.make_filter(agent=q.get("agent"), ops=q.get("ops"), acts=q.get("changes") == "1",
-                                           errors=q.get("errors") == "1", grep=q.get("grep"), since=since,
-                                           until=until, kinds=q.get("kinds"))
+                keep = journal.make_filter(
+                    agent=q.get("agent"),
+                    ops=q.get("ops"),
+                    acts=q.get("changes") == "1",
+                    errors=q.get("errors") == "1",
+                    grep=q.get("grep"),
+                    since=since,
+                    until=until,
+                    kinds=q.get("kinds"),
+                )
                 # by the time each operation began: a long command is written down when it ends
-                entries = sorted((e for e in stored_lines("journal", since) if e.get("op") and keep(e)),
-                                 key=lambda e: e["t"])[-limit:]
+                entries = sorted(
+                    (e for e in stored_lines("journal", since) if e.get("op") and keep(e)), key=lambda e: e["t"]
+                )[-limit:]
                 if as_json:
                     return self.answer(200, entries)
-                return self.text("\n".join(journal.format_entry(e, date=True) for e in entries) + "\n"
-                                 if entries else "No operations recorded match these filters.\n")
+                return self.text(
+                    "\n".join(journal.format_entry(e, date=True) for e in entries) + "\n"
+                    if entries
+                    else "No operations recorded match these filters.\n"
+                )
             if path == "/monitor/exec":
                 grep = (q.get("grep") or "").lower()
-                entries = [e for e in stored_lines("exec", since)
-                           if (since is None or e["t"] >= since) and (until is None or e["t"] <= until)
-                           and (not grep or grep in str(e.get("cmd", "")).lower())][-limit:]
+                entries = [
+                    e
+                    for e in stored_lines("exec", since)
+                    if (since is None or e["t"] >= since)
+                    and (until is None or e["t"] <= until)
+                    and (not grep or grep in str(e.get("cmd", "")).lower())
+                ][-limit:]
                 if as_json:
                     return self.answer(200, entries)
-                return self.text("".join(
-                    f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['t']))}  pid {e.get('pid')} "
-                    f"(parent {e.get('ppid')}, uid {e.get('uid')})  {e.get('cwd')}  $ {e.get('cmd')}\n"
-                    for e in entries) or "No program starts recorded match these filters.\n")
+                return self.text(
+                    "".join(
+                        f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['t']))}  pid {e.get('pid')} "
+                        f"(parent {e.get('ppid')}, uid {e.get('uid')})  {e.get('cwd')}  $ {e.get('cmd')}\n"
+                        for e in entries
+                    )
+                    or "No program starts recorded match these filters.\n"
+                )
             if path == "/monitor/events":
                 try:
                     with open(os.path.join(STORE, "events.jsonl"), encoding="utf-8") as f:
@@ -1202,9 +1403,17 @@ def make_handler(gw):
             if path.rstrip("/") == "/monitor/limits":
                 lim = limits_summary(since, until)
                 if as_json:
-                    return self.answer(200, {"summary": lim, "readings": [
-                        {"t": t, "agent": a, **w} for t, a, w in limit_readings(since)
-                        if (since is None or t >= since) and (until is None or t <= until)]})
+                    return self.answer(
+                        200,
+                        {
+                            "summary": lim,
+                            "readings": [
+                                {"t": t, "agent": a, **w}
+                                for t, a, w in limit_readings(since)
+                                if (since is None or t >= since) and (until is None or t <= until)
+                            ],
+                        },
+                    )
                 return self.text("\n".join(limits_text(lim)) + "\n")
             if path.rstrip("/") == "/monitor/usage/agents":
                 by = "model" if q.get("by") == "model" else "session"
@@ -1220,12 +1429,20 @@ def make_handler(gw):
                             m = json.load(f)
                     except (OSError, ValueError):
                         continue
-                    items.append({"id": sid, "client": (m.get("client") or {}).get("name"), "key": m.get("key"),
-                                  "started": m.get("started_at"), "last": m.get("last_at"), "calls": m.get("calls"),
-                                  "video": os.path.exists(os.path.join(SESSIONS, sid, "video", "screen.mp4"))})
+                    items.append(
+                        {
+                            "id": sid,
+                            "client": (m.get("client") or {}).get("name"),
+                            "key": m.get("key"),
+                            "started": m.get("started_at"),
+                            "last": m.get("last_at"),
+                            "calls": m.get("calls"),
+                            "video": os.path.exists(os.path.join(SESSIONS, sid, "video", "screen.mp4")),
+                        }
+                    )
                 return self.answer(200, sorted(items, key=lambda i: i["started"] or "", reverse=True))
             if path.startswith("/monitor/sessions/"):
-                target = os.path.normpath(os.path.join(SESSIONS, path[len("/monitor/sessions/"):]))
+                target = os.path.normpath(os.path.join(SESSIONS, path[len("/monitor/sessions/") :]))
                 if not (target == SESSIONS or target.startswith(SESSIONS + os.sep)) or not os.path.exists(target):
                     return self.refuse(404, "no such session or file")
                 return self.send_file(target)
@@ -1237,17 +1454,25 @@ def make_handler(gw):
                             continue
                         p = os.path.join(folder, n)
                         st = os.stat(p)
-                        items.append({"path": os.path.relpath(p, root), "bytes": st.st_size,
-                                      "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))})
+                        items.append(
+                            {
+                                "path": os.path.relpath(p, root),
+                                "bytes": st.st_size,
+                                "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+                            }
+                        )
                 return self.answer(200, sorted(items, key=lambda i: i["modified"]))
             if path.startswith("/monitor/recordings/"):
                 root = os.path.join(STORE, "videos")
-                target = os.path.normpath(os.path.join(root, path[len("/monitor/recordings/"):]))
+                target = os.path.normpath(os.path.join(root, path[len("/monitor/recordings/") :]))
                 if not target.startswith(root + os.sep) or not os.path.isfile(target):
                     return self.refuse(404, "no such recording")
                 return self.send_file(target)
-            return self.refuse(404, "not found: /monitor/status, /monitor/log, /monitor/exec, /monitor/events, "
-                                    "/monitor/recordings/, /monitor/usage, /monitor/usage/agents, /monitor/sessions/")
+            return self.refuse(
+                404,
+                "not found: /monitor/status, /monitor/log, /monitor/exec, /monitor/events, "
+                "/monitor/recordings/, /monitor/usage, /monitor/usage/agents, /monitor/sessions/",
+            )
 
         do_HEAD = do_GET
 

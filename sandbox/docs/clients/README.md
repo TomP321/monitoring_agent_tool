@@ -33,20 +33,35 @@ Both APIs call the sandbox from their own cloud: it must be on a public domain w
 (`deploy.sh --domain ...`), not `--local` and not an IP address with a local CA. `KEY` is the sandbox's key.
 
 ```python
-import anthropic                                   # Messages API, MCP connector (beta)
-r = anthropic.Anthropic().beta.messages.create(
-    model="claude-opus-5-5", max_tokens=16000,
-    betas=["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"], fallbacks="default",
-    mcp_servers=[{"type": "url", "name": "sandbox", "url": "https://sandbox.example.org/mcp", "authorization_token": KEY}],
-    tools=[{"type": "mcp_toolset", "mcp_server_name": "sandbox"}],
-    messages=[{"role": "user", "content": "Run `uname -a` in the sandbox."}])
+import anthropic  # Messages API, MCP connector (beta)
 
-from openai import OpenAI                          # Responses API, remote MCP tool
+r = anthropic.Anthropic().beta.messages.create(
+    model="claude-opus-5-5",
+    max_tokens=16000,
+    betas=["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"],
+    fallbacks="default",
+    mcp_servers=[
+        {"type": "url", "name": "sandbox", "url": "https://sandbox.example.org/mcp", "authorization_token": KEY}
+    ],
+    tools=[{"type": "mcp_toolset", "mcp_server_name": "sandbox"}],
+    messages=[{"role": "user", "content": "Run `uname -a` in the sandbox."}],
+)
+
+from openai import OpenAI  # Responses API, remote MCP tool
+
 r = OpenAI().responses.create(
     model="gpt-6.2-sol",
-    tools=[{"type": "mcp", "server_label": "sandbox", "server_url": "https://sandbox.example.org/mcp",
-            "headers": {"Authorization": f"Bearer {KEY}"}, "require_approval": "never"}],
-    input="Run `uname -a` in the sandbox.")
+    tools=[
+        {
+            "type": "mcp",
+            "server_label": "sandbox",
+            "server_url": "https://sandbox.example.org/mcp",
+            "headers": {"Authorization": f"Bearer {KEY}"},
+            "require_approval": "never",
+        }
+    ],
+    input="Run `uname -a` in the sandbox.",
+)
 ```
 
 ## The tools

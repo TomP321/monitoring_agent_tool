@@ -46,17 +46,17 @@ from . import __version__, agent, config, journal, sessionlog, tasks
 from .client import Client, DaemonError, DaemonUnavailable
 from .mcp import HEADLESS, Server, ToolError, _schema
 
-MAX_BODY = 32 * 1024 * 1024                  # one MCP message
+MAX_BODY = 32 * 1024 * 1024  # one MCP message
 MAX_UPLOAD = int(os.environ.get("PCCTL_GATEWAY_MAX_UPLOAD_MB") or 8192) * 1024 * 1024
 SESSION_IDLE_S = 12 * 3600
 MAX_SESSIONS = 64
-OUTPUT_LIMIT = 30_000                        # characters of command output returned to the model
-INLINE_FILE_LIMIT = 256 * 1024               # bytes of a file returned through the `files` tool
+OUTPUT_LIMIT = 30_000  # characters of command output returned to the model
+INLINE_FILE_LIMIT = 256 * 1024  # bytes of a file returned through the `files` tool
 JOBS_DIR = os.path.join(config.STATE_DIR, "jobs")
 SESSION_CONTAINERS = (os.environ.get("PCCTL_SESSION_CONTAINERS") or "").strip().lower() in ("1", "true", "yes", "on")
-LOCAL_TOOLS = {"task"}                       # answered here even when the session has a container of its own
+LOCAL_TOOLS = {"task"}  # answered here even when the session has a container of its own
 PREFIX_RE = re.compile(r"^/s/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-FORWARD_TIMEOUT = 2100                       # a `shell` call may take 1800 s
+FORWARD_TIMEOUT = 2100  # a `shell` call may take 1800 s
 HOME = os.path.expanduser("~")
 
 REMOTE_INSTRUCTIONS = """\
@@ -109,86 +109,133 @@ their work is recorded as it happens (journal, programs started, a terminal reco
 it to delegate whole jobs; use `shell` and `files` to do the work yourself."""
 
 REMOTE_TOOLS = [
-    {"name": "shell",
-     "description": "Run a shell command (bash) on the machine, inside its desktop session, and return its exit "
-                    "code and output (stdout and stderr together; long output keeps its beginning and end). "
-                    "`background:true` starts it detached and returns at once with a job id and a log file: "
-                    "use it for GUI applications and for anything long, then read the log with another command. "
-                    "The working directory and the environment do not carry over between calls.",
-     "inputSchema": _schema({
-         "command": {"type": "string", "description": "The command line, as you would type it in bash."},
-         "cwd": {"type": "string", "description": "Working directory (default: the home directory)."},
-         "timeout_s": {"type": "number", "description": "Kill the command after this many seconds "
-                                                        "(default 120, at most 1800)."},
-         "background": {"type": "boolean", "description": "Start it detached and return immediately."},
-         "stdin": {"type": "string", "description": "Text to feed to the command's standard input."},
-     }, ("command",)),
-     "annotations": {"title": "Run a command"}},
-    {"name": "files",
-     "description": "Files of the machine. action=read returns a text file (or a PNG/JPEG/WebP/GIF picture as an "
-                    "image); write creates or replaces a file (`content`, or `content_base64` for binary data, "
-                    "parent folders are created); list shows a folder; info gives size, date and the `/files/…` "
-                    "path from which the file can be downloaded over HTTP with the same API key (the way to "
-                    "fetch what is too big for a tool result). Paths are absolute or relative to the home "
-                    "directory.",
-     "inputSchema": _schema({
-         "action": {"type": "string", "enum": ["read", "write", "list", "info"]},
-         "path": {"type": "string"},
-         "content": {"type": "string", "description": "write: the text to store."},
-         "content_base64": {"type": "string", "description": "write: binary content, base64 encoded."},
-         "append": {"type": "boolean", "description": "write: add to the end instead of replacing."},
-         "offset": {"type": "integer", "description": "read: first line to return (1 = the first; default 1)."},
-         "limit": {"type": "integer", "description": "read: number of lines (default 2000)."},
-     }, ("action", "path")),
-     "annotations": {"title": "Files"}},
-    {"name": "task",
-     "description": "Give a job to an agent that runs on this machine (Claude Code or Codex, on the machine's own "
-                    "account) and get back its answer and the files it made. action=start sends a message with "
-                    "optional files (they land in the task's in/ folder) and waits up to `wait_s` seconds; "
-                    "action=reply sends a further message (and files) in the same conversation; action=result "
-                    "waits for and returns the answer of the last message, with the files of out/ (small ones "
-                    "inside the result, pictures also as images, larger ones as download links); action=list "
-                    "shows the tasks. A job still running after `wait_s` keeps running: ask again with "
-                    "action=result.",
-     "inputSchema": _schema({
-         "action": {"type": "string", "enum": ["start", "reply", "result", "list"]},
-         "message": {"type": "string", "description": "start / reply: what the agent should do."},
-         "files": {"type": "array", "description": "start / reply: files for the agent, each {name, content} for "
-                   "text or {name, content_base64} for binary data; names may contain folders.",
-                   "items": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"},
-                                                              "content_base64": {"type": "string"}},
-                             "required": ["name"]}},
-         "agent": {"type": "string", "enum": ["claude", "codex"], "description": "start: which agent (default claude)."},
-         "model": {"type": "string", "description": "start: the agent's model, if not its default."},
-         "id": {"type": "string", "description": "reply / result: the task id that start returned."},
-         "wait_s": {"type": "number", "description": "Seconds to wait for the answer before returning (default 90, "
-                                                     "at most 1500; 0 = return at once)."},
-         "files_inline": {"type": "boolean", "description": "result: put small files inside the result (default "
-                                                           "true); false = links only."},
-     }, ("action",)),
-     "annotations": {"title": "Delegate a task to the machine's agent"}},
-    {"name": "log",
-     "description": "The activity journal of the machine: every shell command, file change, prompt and end of "
-                    "turn of the agents working on it, and every screenshot, click, key press and window action. "
-                    "Filter by time (`since`: 30m, 2h, today, 16:30, 2026-11-28), by agent, by kind (desktop, "
-                    "shell, file, look, agent, other) or by text; `summary` gives one block per agent session.",
-     "inputSchema": _schema({
-         "since": {"type": "string"}, "until": {"type": "string"},
-         "agent": {"type": "string", "description": "claude, codex, other, manual, or one session key."},
-         "kinds": {"type": "string", "description": "Comma separated: desktop, shell, file, look, agent, other."},
-         "grep": {"type": "string", "description": "Only entries containing this text."},
-         "errors": {"type": "boolean", "description": "Only failed operations."},
-         "changes": {"type": "boolean", "description": "Only what changed something (no screenshots, reads, "
-                                                       "searches, prompts)."},
-         "limit": {"type": "integer", "description": "Newest N entries (default 60, at most 500)."},
-         "summary": {"type": "boolean"},
-     }),
-     "annotations": {"title": "Activity journal", "readOnlyHint": True}},
-    {"name": "agents",
-     "description": "The AI agents running on the machine right now (Claude Code, Codex): working, waiting for "
-                    "a person or idle, on what, and what each is doing at this moment.",
-     "inputSchema": _schema({}),
-     "annotations": {"title": "Agents", "readOnlyHint": True}},
+    {
+        "name": "shell",
+        "description": "Run a shell command (bash) on the machine, inside its desktop session, and return its exit "
+        "code and output (stdout and stderr together; long output keeps its beginning and end). "
+        "`background:true` starts it detached and returns at once with a job id and a log file: "
+        "use it for GUI applications and for anything long, then read the log with another command. "
+        "The working directory and the environment do not carry over between calls.",
+        "inputSchema": _schema(
+            {
+                "command": {"type": "string", "description": "The command line, as you would type it in bash."},
+                "cwd": {"type": "string", "description": "Working directory (default: the home directory)."},
+                "timeout_s": {
+                    "type": "number",
+                    "description": "Kill the command after this many seconds (default 120, at most 1800).",
+                },
+                "background": {"type": "boolean", "description": "Start it detached and return immediately."},
+                "stdin": {"type": "string", "description": "Text to feed to the command's standard input."},
+            },
+            ("command",),
+        ),
+        "annotations": {"title": "Run a command"},
+    },
+    {
+        "name": "files",
+        "description": "Files of the machine. action=read returns a text file (or a PNG/JPEG/WebP/GIF picture as an "
+        "image); write creates or replaces a file (`content`, or `content_base64` for binary data, "
+        "parent folders are created); list shows a folder; info gives size, date and the `/files/…` "
+        "path from which the file can be downloaded over HTTP with the same API key (the way to "
+        "fetch what is too big for a tool result). Paths are absolute or relative to the home "
+        "directory.",
+        "inputSchema": _schema(
+            {
+                "action": {"type": "string", "enum": ["read", "write", "list", "info"]},
+                "path": {"type": "string"},
+                "content": {"type": "string", "description": "write: the text to store."},
+                "content_base64": {"type": "string", "description": "write: binary content, base64 encoded."},
+                "append": {"type": "boolean", "description": "write: add to the end instead of replacing."},
+                "offset": {"type": "integer", "description": "read: first line to return (1 = the first; default 1)."},
+                "limit": {"type": "integer", "description": "read: number of lines (default 2000)."},
+            },
+            ("action", "path"),
+        ),
+        "annotations": {"title": "Files"},
+    },
+    {
+        "name": "task",
+        "description": "Give a job to an agent that runs on this machine (Claude Code or Codex, on the machine's own "
+        "account) and get back its answer and the files it made. action=start sends a message with "
+        "optional files (they land in the task's in/ folder) and waits up to `wait_s` seconds; "
+        "action=reply sends a further message (and files) in the same conversation; action=result "
+        "waits for and returns the answer of the last message, with the files of out/ (small ones "
+        "inside the result, pictures also as images, larger ones as download links); action=list "
+        "shows the tasks. A job still running after `wait_s` keeps running: ask again with "
+        "action=result.",
+        "inputSchema": _schema(
+            {
+                "action": {"type": "string", "enum": ["start", "reply", "result", "list"]},
+                "message": {"type": "string", "description": "start / reply: what the agent should do."},
+                "files": {
+                    "type": "array",
+                    "description": "start / reply: files for the agent, each {name, content} for "
+                    "text or {name, content_base64} for binary data; names may contain folders.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "content": {"type": "string"},
+                            "content_base64": {"type": "string"},
+                        },
+                        "required": ["name"],
+                    },
+                },
+                "agent": {
+                    "type": "string",
+                    "enum": ["claude", "codex"],
+                    "description": "start: which agent (default claude).",
+                },
+                "model": {"type": "string", "description": "start: the agent's model, if not its default."},
+                "id": {"type": "string", "description": "reply / result: the task id that start returned."},
+                "wait_s": {
+                    "type": "number",
+                    "description": "Seconds to wait for the answer before returning (default 90, "
+                    "at most 1500; 0 = return at once).",
+                },
+                "files_inline": {
+                    "type": "boolean",
+                    "description": "result: put small files inside the result (default true); false = links only.",
+                },
+            },
+            ("action",),
+        ),
+        "annotations": {"title": "Delegate a task to the machine's agent"},
+    },
+    {
+        "name": "log",
+        "description": "The activity journal of the machine: every shell command, file change, prompt and end of "
+        "turn of the agents working on it, and every screenshot, click, key press and window action. "
+        "Filter by time (`since`: 30m, 2h, today, 16:30, 2026-11-28), by agent, by kind (desktop, "
+        "shell, file, look, agent, other) or by text; `summary` gives one block per agent session.",
+        "inputSchema": _schema(
+            {
+                "since": {"type": "string"},
+                "until": {"type": "string"},
+                "agent": {"type": "string", "description": "claude, codex, other, manual, or one session key."},
+                "kinds": {
+                    "type": "string",
+                    "description": "Comma separated: desktop, shell, file, look, agent, other.",
+                },
+                "grep": {"type": "string", "description": "Only entries containing this text."},
+                "errors": {"type": "boolean", "description": "Only failed operations."},
+                "changes": {
+                    "type": "boolean",
+                    "description": "Only what changed something (no screenshots, reads, searches, prompts).",
+                },
+                "limit": {"type": "integer", "description": "Newest N entries (default 60, at most 500)."},
+                "summary": {"type": "boolean"},
+            }
+        ),
+        "annotations": {"title": "Activity journal", "readOnlyHint": True},
+    },
+    {
+        "name": "agents",
+        "description": "The AI agents running on the machine right now (Claude Code, Codex): working, waiting for "
+        "a person or idle, on what, and what each is doing at this moment.",
+        "inputSchema": _schema({}),
+        "annotations": {"title": "Agents", "readOnlyHint": True},
+    },
 ]
 REMOTE_NAMES = {t["name"] for t in REMOTE_TOOLS}
 
@@ -214,7 +261,7 @@ def load_keys(environ=None):
                 name, sep, key = line.partition(":")
                 if not sep:
                     name, key = f"key{n}", line
-                if key.startswith("sha256:"):        # only the digest is stored: the file does not give keys away
+                if key.startswith("sha256:"):  # only the digest is stored: the file does not give keys away
                     digest = key[7:].strip().lower()
                     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
                         raise ValueError(f"{path}:{n}: sha256: must be followed by 64 hexadecimal digits")
@@ -260,8 +307,9 @@ def clip_output(text, limit=OUTPUT_LIMIT):
 def url_path(path):
     """Where the gateway serves a file: /files/home/... below the home directory, /files/root/... elsewhere."""
     from urllib.parse import quote
+
     if path == HOME or path.startswith(HOME + "/"):
-        return "/files/home" + quote(path[len(HOME):])
+        return "/files/home" + quote(path[len(HOME) :])
     return "/files/root" + quote(path)
 
 
@@ -310,8 +358,13 @@ class Remote:
         self.lock = threading.Lock()
 
     def headers(self, fwd):
-        h = {"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
-             "Accept": "application/json", "MCP-Protocol-Version": "2025-06-18", "X-Forwarded-Prefix": self.prefix}
+        h = {
+            "Authorization": "Bearer " + self.key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "MCP-Protocol-Version": "2025-06-18",
+            "X-Forwarded-Prefix": self.prefix,
+        }
         if fwd and fwd[1]:
             h["X-Forwarded-Proto"], h["X-Forwarded-Host"] = fwd[0] or "http", fwd[1]
         if self.msid:
@@ -325,7 +378,7 @@ class Remote:
                 self.msid = r.headers.get("Mcp-Session-Id") or self.msid
                 body = r.read()
         except urllib.error.HTTPError as e:
-            if e.code == 404:                    # its gateway restarted and forgot the session
+            if e.code == 404:  # its gateway restarted and forgot the session
                 self.msid = None
             raise RemoteGone(f"HTTP {e.code}") from None
         except (OSError, ValueError) as e:
@@ -336,23 +389,40 @@ class Remote:
         with self.lock:
             self.n += 1
             if self.msid is None:
-                self.post({"jsonrpc": "2.0", "id": f"init-{self.n}", "method": "initialize",
-                           "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                                      "clientInfo": client_info or {"name": "pcctl-gateway"}}}, fwd, timeout=60)
+                self.post(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": f"init-{self.n}",
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-06-18",
+                            "capabilities": {},
+                            "clientInfo": client_info or {"name": "pcctl-gateway"},
+                        },
+                    },
+                    fwd,
+                    timeout=60,
+                )
                 self.post({"jsonrpc": "2.0", "method": "notifications/initialized"}, fwd, timeout=60)
             n = self.n
-        reply = self.post({"jsonrpc": "2.0", "id": n, "method": "tools/call",
-                           "params": {"name": name, "arguments": args}}, fwd)
+        reply = self.post(
+            {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": args}}, fwd
+        )
         if not isinstance(reply, dict) or "result" not in reply:
             err = (reply or {}).get("error") if isinstance(reply, dict) else None
-            return {"content": [{"type": "text", "text": f"Error: {(err or {}).get('message') or 'no answer'}"}],
-                    "isError": True}
+            return {
+                "content": [{"type": "text", "text": f"Error: {(err or {}).get('message') or 'no answer'}"}],
+                "isError": True,
+            }
         return reply["result"]
 
     def fetch(self, path):
         """A file of the container, as bytes (for the session's record of a video it made)."""
         from urllib.parse import quote
-        req = urllib.request.Request(self.url + "/files/root" + quote(path), headers={"Authorization": "Bearer " + self.key})
+
+        req = urllib.request.Request(
+            self.url + "/files/root" + quote(path), headers={"Authorization": "Bearer " + self.key}
+        )
         with urllib.request.urlopen(req, timeout=600) as r:
             return r.read()
 
@@ -369,14 +439,14 @@ class RemoteServer(Server):
         self.daemon.agent = self.who
         self.client_label = f"remote:{key_name}@{peer}"
         self.daemon.name = self.client_label
-        self.lock = threading.Lock()         # the views of the desktop tools
+        self.lock = threading.Lock()  # the views of the desktop tools
         self.used = time.monotonic()
         self.reply = None
-        self.base_url = ""                   # https://host:port as the client reached us (set per request)
-        self.fwd = None                      # (proto, host) as the client reached us
+        self.base_url = ""  # https://host:port as the client reached us (set per request)
+        self.fwd = None  # (proto, host) as the client reached us
         self.client_info = {}
-        self.remote = None                   # the session's own container, once it has one
-        self.containers = False              # whether the session works in a container of its own (Gateway)
+        self.remote = None  # the session's own container, once it has one
+        self.containers = False  # whether the session works in a container of its own (Gateway)
         self.remote_lock = threading.Lock()
 
     def send(self, msg):
@@ -389,8 +459,11 @@ class RemoteServer(Server):
             return None
         method, params = msg["method"], msg.get("params") or {}
         if method == "tools/call" and params.get("name") in REMOTE_NAMES:
-            return {"jsonrpc": "2.0", "id": msg["id"],       # may run for long: not under the views lock
-                    "result": self.call_tool(params.get("name"), params.get("arguments") or {})}
+            return {
+                "jsonrpc": "2.0",
+                "id": msg["id"],  # may run for long: not under the views lock
+                "result": self.call_tool(params.get("name"), params.get("arguments") or {}),
+            }
         with self.lock:
             self.reply = None
             self.dispatch(msg)
@@ -441,21 +514,29 @@ class RemoteServer(Server):
                 remote = self.container()
                 return remote.call(name, args, self.client_info, self.fwd)
             except tasks.TaskError as e:
-                return {"content": [{"type": "text", "text": f"Error: no machine for this session: {e}"}],
-                        "isError": True}
+                return {
+                    "content": [{"type": "text", "text": f"Error: no machine for this session: {e}"}],
+                    "isError": True,
+                }
             except RemoteGone as e:
                 with self.remote_lock:
-                    self.remote = None           # removed while idle, or restarting: the launcher brings it back
+                    self.remote = None  # removed while idle, or restarting: the launcher brings it back
                 if attempt == 2:
-                    return {"content": [{"type": "text", "text": f"Error: this session's machine does not answer "
-                                                                 f"({e}); try again"}], "isError": True}
+                    return {
+                        "content": [
+                            {"type": "text", "text": f"Error: this session's machine does not answer ({e}); try again"}
+                        ],
+                        "isError": True,
+                    }
         return None
 
     def end(self):
         """The client closed the session: its container can go."""
         if self.remote is not None:
-            threading.Thread(target=lambda: _quiet(tasks.launcher, "POST", "/session/end",
-                                                   {"session": self.log.id}, timeout=30), daemon=True).start()
+            threading.Thread(
+                target=lambda: _quiet(tasks.launcher, "POST", "/session/end", {"session": self.log.id}, timeout=30),
+                daemon=True,
+            ).start()
 
     # ------------------------------------------------------------------ journal
     def report(self, op, detail, ms=None, err=None, cwd=None):
@@ -468,8 +549,9 @@ class RemoteServer(Server):
         try:
             # "remote" is not one of the hook events that hand out the performance note: it stays for the
             # tool result (see Server.call_tool)
-            self.daemon.call("hook", event="remote", client=self.client_label, session=self.sid[:12],
-                             cwd=cwd, ops=[entry])
+            self.daemon.call(
+                "hook", event="remote", client=self.client_label, session=self.sid[:12], cwd=cwd, ops=[entry]
+            )
         except (DaemonError, DaemonUnavailable, OSError):
             pass
 
@@ -482,6 +564,7 @@ class RemoteServer(Server):
         if not os.path.isdir(cwd):
             raise ToolError(f"no such directory: {cwd}")
         from .activity import clip, redact
+
         detail = {"chars": len(command), "cmd": clip(redact(command))}
         argv = ["bash", "-c", command]
         if a.get("background"):
@@ -489,25 +572,41 @@ class RemoteServer(Server):
             job = time.strftime("%H%M%S") + "-" + secrets.token_hex(2)
             log_path = os.path.join(JOBS_DIR, job + ".log")
             with open(log_path, "ab") as logf:
-                proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
-                                        start_new_session=True, env=session_env())
-            threading.Thread(target=proc.wait, daemon=True).start()      # do not leave a zombie behind
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=cwd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=logf,
+                    start_new_session=True,
+                    env=session_env(),
+                )
+            threading.Thread(target=proc.wait, daemon=True).start()  # do not leave a zombie behind
             self.report("shell", {**detail, "bg": True}, cwd=cwd)
             time.sleep(0.4)
             early = proc.poll()
-            text = (f"Started in the background: job {job}, pid {proc.pid}, output -> {log_path}\n"
-                    + (f"It has already ended with exit code {early}." if early is not None else
-                       f"Follow it with `tail -n 40 {log_path}`; stop it with `kill {proc.pid}`."))
+            text = f"Started in the background: job {job}, pid {proc.pid}, output -> {log_path}\n" + (
+                f"It has already ended with exit code {early}."
+                if early is not None
+                else f"Follow it with `tail -n 40 {log_path}`; stop it with `kill {proc.pid}`."
+            )
             return [{"type": "text", "text": text}]
         timeout = max(1.0, min(float(a.get("timeout_s") or 120), 1800.0))
         t0 = time.monotonic()
-        proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE if a.get("stdin") is not None else
-                                subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                start_new_session=True, env=session_env())
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdin=subprocess.PIPE if a.get("stdin") is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=session_env(),
+        )
         timed_out = False
         try:
-            out, _ = proc.communicate((a.get("stdin") or "").encode() if a.get("stdin") is not None else None,
-                                      timeout=timeout)
+            out, _ = proc.communicate(
+                (a.get("stdin") or "").encode() if a.get("stdin") is not None else None, timeout=timeout
+            )
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
@@ -521,11 +620,24 @@ class RemoteServer(Server):
         detail["exit"] = code
         if timed_out:
             detail["interrupted"] = True
-        self.report("shell", detail, ms=ms, cwd=cwd,
-                    err=(f"timed out after {timeout:g} s" if timed_out else
-                         (text.strip().splitlines() or [f"exit {code}"])[-1] if code else None))
-        head = (f"Timed out after {timeout:g} s and was killed (use background:true for long commands)."
-                if timed_out else f"exit code {code}") + f" · {ms / 1000:.1f} s"
+        self.report(
+            "shell",
+            detail,
+            ms=ms,
+            cwd=cwd,
+            err=(
+                f"timed out after {timeout:g} s"
+                if timed_out
+                else (text.strip().splitlines() or [f"exit {code}"])[-1]
+                if code
+                else None
+            ),
+        )
+        head = (
+            f"Timed out after {timeout:g} s and was killed (use background:true for long commands)."
+            if timed_out
+            else f"exit code {code}"
+        ) + f" · {ms / 1000:.1f} s"
         return [{"type": "text", "text": head + ("\n" + text if text else "\n(no output)")}]
 
     def tool_files(self, a):
@@ -545,8 +657,9 @@ class RemoteServer(Server):
                     lines.append(f"?           {name}")
                     continue
                 kind = "/" if os.path.isdir(os.path.join(path, name)) else ""
-                lines.append(f"{st.st_size:>11}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}  "
-                             f"{name}{kind}")
+                lines.append(
+                    f"{st.st_size:>11}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}  {name}{kind}"
+                )
             more = f"\n… and {len(names) - 1000} more" if len(names) > 1000 else ""
             return [{"type": "text", "text": f"{path} ({len(names)} entries)\n" + "\n".join(lines) + more}]
         if action == "info":
@@ -555,10 +668,14 @@ class RemoteServer(Server):
             except OSError as e:
                 raise ToolError(f"{path}: {e.strerror}") from None
             kind = "folder" if os.path.isdir(path) else (mimetypes.guess_type(path)[0] or "file")
-            return [{"type": "text", "text":
-                     f"{path}\n{kind}, {st.st_size} bytes, modified "
-                     f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime))}\n"
-                     f"download: GET {self.link(path)} on this server, with the same API key"}]
+            return [
+                {
+                    "type": "text",
+                    "text": f"{path}\n{kind}, {st.st_size} bytes, modified "
+                    f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime))}\n"
+                    f"download: GET {self.link(path)} on this server, with the same API key",
+                }
+            ]
         if action == "write":
             if a.get("content_base64") is not None:
                 try:
@@ -576,8 +693,14 @@ class RemoteServer(Server):
                     f.write(data)
             except OSError as e:
                 raise ToolError(f"cannot write {path}: {e.strerror}") from None
-            self.report("edit", {"path": path, "kind": "append" if a.get("append") else
-                                 ("write" if existed else "create"), "bytes": len(data)})
+            self.report(
+                "edit",
+                {
+                    "path": path,
+                    "kind": "append" if a.get("append") else ("write" if existed else "create"),
+                    "bytes": len(data),
+                },
+            )
             return [{"type": "text", "text": f"Wrote {len(data)} bytes to {path}."}]
         if action == "read":
             try:
@@ -585,13 +708,16 @@ class RemoteServer(Server):
                 mime = mimetypes.guess_type(path)[0] or ""
                 if mime in ("image/png", "image/jpeg", "image/webp", "image/gif"):
                     if size > 4 * 1024 * 1024:
-                        raise ToolError(f"{path} is a {size} byte picture: too big to return, fetch "
-                                        f"{self.link(path)} instead")
+                        raise ToolError(
+                            f"{path} is a {size} byte picture: too big to return, fetch {self.link(path)} instead"
+                        )
                     with open(path, "rb") as f:
                         data = f.read()
                     self.report("read", {"path": path})
-                    return [{"type": "text", "text": f"{path} ({mime}, {size} bytes)"},
-                            {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}]
+                    return [
+                        {"type": "text", "text": f"{path} ({mime}, {size} bytes)"},
+                        {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime},
+                    ]
                 first = max(1, int(a.get("offset") or 1))
                 count = max(1, min(int(a.get("limit") or 2000), 20000))
                 lines, total, used = [], 0, 0
@@ -599,8 +725,11 @@ class RemoteServer(Server):
                     if b"\0" in f.read(4096):
                         self.report("read", {"path": path})
                         blocks = tasks.file_blocks([(os.path.basename(path), path, size)], self.link)
-                        how = ("inside this result" if blocks and blocks[0]["type"] == "resource" else
-                               f"too big to return here: download {self.link(path)} with the same API key")
+                        how = (
+                            "inside this result"
+                            if blocks and blocks[0]["type"] == "resource"
+                            else f"too big to return here: download {self.link(path)} with the same API key"
+                        )
                         return [{"type": "text", "text": f"{path} ({mime or 'binary'}, {size} bytes), {how}"}] + blocks
                     f.seek(0)
                     for raw in f:
@@ -629,14 +758,33 @@ class RemoteServer(Server):
             if action == "list":
                 return [{"type": "text", "text": tasks.listing()}]
             if action == "start":
-                d, meta, _proc = tasks.create(a.get("agent") or "claude", a.get("message"), a.get("files"),
-                                              a.get("model"), session_env(), who)
-                self.report("task", {"id": meta["id"], "agent": meta["agent"], "action": "start",
-                                     "files": len(meta["turns"][-1]["files_in"]), "msg": a["message"][:300]}, cwd=d)
+                d, meta, _proc = tasks.create(
+                    a.get("agent") or "claude", a.get("message"), a.get("files"), a.get("model"), session_env(), who
+                )
+                self.report(
+                    "task",
+                    {
+                        "id": meta["id"],
+                        "agent": meta["agent"],
+                        "action": "start",
+                        "files": len(meta["turns"][-1]["files_in"]),
+                        "msg": a["message"][:300],
+                    },
+                    cwd=d,
+                )
             elif action == "reply":
                 d, meta, _proc = tasks.reply(a.get("id"), a.get("message"), a.get("files"), session_env(), who)
-                self.report("task", {"id": meta["id"], "agent": meta["agent"], "action": "reply",
-                                     "files": len(meta["turns"][-1]["files_in"]), "msg": a["message"][:300]}, cwd=d)
+                self.report(
+                    "task",
+                    {
+                        "id": meta["id"],
+                        "agent": meta["agent"],
+                        "action": "reply",
+                        "files": len(meta["turns"][-1]["files_in"]),
+                        "msg": a["message"][:300],
+                    },
+                    cwd=d,
+                )
             elif action == "result":
                 d = tasks.task_dir(a.get("id"))
                 meta = tasks.load(d)
@@ -649,14 +797,23 @@ class RemoteServer(Server):
                     break
                 time.sleep(1.0)
             if st["running"]:
-                return [{"type": "text", "text": tasks.summary(d, meta) + f"\nStill working. Ask again with "
-                         f"task action=result id={meta['id']} (wait_s up to 1500)."}]
+                return [
+                    {
+                        "type": "text",
+                        "text": tasks.summary(d, meta) + f"\nStill working. Ask again with "
+                        f"task action=result id={meta['id']} (wait_s up to 1500).",
+                    }
+                ]
             n = st["turn"]
             done, code, msg, info = tasks.turn_result(d, meta, n)
             files = tasks.out_files(d)
-            head = (f"Task {meta['id']} · {meta['agent']} · message {n} · "
-                    + ("answer" if done and code == 0 else "lost: the agent stopped without answering" if st.get("lost")
-                       else f"exit code {code}"))
+            head = f"Task {meta['id']} · {meta['agent']} · message {n} · " + (
+                "answer"
+                if done and code == 0
+                else "lost: the agent stopped without answering"
+                if st.get("lost")
+                else f"exit code {code}"
+            )
             if info.get("total_cost_usd") is not None:
                 head += f" · ~${info['total_cost_usd']:.2f} at API prices"
             lines = [head, "", msg or "", ""]
@@ -666,8 +823,9 @@ class RemoteServer(Server):
             else:
                 lines.append("No files in out/.")
             lines.append(f"\nContinue with task action=reply id={meta['id']}.")
-            return ([{"type": "text", "text": "\n".join(lines)}]
-                    + tasks.file_blocks(files, self.link, inline=a.get("files_inline") is not False))
+            return [{"type": "text", "text": "\n".join(lines)}] + tasks.file_blocks(
+                files, self.link, inline=a.get("files_inline") is not False
+            )
         except tasks.TaskError as e:
             raise ToolError(str(e)) from None
 
@@ -677,8 +835,15 @@ class RemoteServer(Server):
             until = journal.parse_when(a["until"]) if a.get("until") else None
         except ValueError as e:
             raise ToolError(str(e)) from None
-        keep = journal.make_filter(agent=a.get("agent"), acts=bool(a.get("changes")), errors=bool(a.get("errors")),
-                                   grep=a.get("grep"), since=since, until=until, kinds=a.get("kinds"))
+        keep = journal.make_filter(
+            agent=a.get("agent"),
+            acts=bool(a.get("changes")),
+            errors=bool(a.get("errors")),
+            grep=a.get("grep"),
+            since=since,
+            until=until,
+            kinds=a.get("kinds"),
+        )
         if a.get("summary"):
             entries = journal.collect(keep, limit=0, since=since)
             return [{"type": "text", "text": journal.format_summary(entries) or "Nothing recorded."}]
@@ -690,6 +855,7 @@ class RemoteServer(Server):
 
     def tool_agents(self, _a):
         from . import agents
+
         return [{"type": "text", "text": agents.format_snapshot(self.daemon.call("agents"))}]
 
 
@@ -698,7 +864,7 @@ class Gateway:
         self.keys = keys or {}
         self.containers = SESSION_CONTAINERS if containers is None else containers
         self.no_auth = no_auth
-        self.keys_file = keys_file           # re-read when it changes: keys are added and revoked without a restart
+        self.keys_file = keys_file  # re-read when it changes: keys are added and revoked without a restart
         self.keys_stamp = self._stamp()
         self.sessions = {}
         self.lock = threading.Lock()
@@ -720,7 +886,7 @@ class Gateway:
         try:
             self.keys = load_keys()
             print(f"API keys reloaded: {len(self.keys)}", file=sys.stderr, flush=True)
-        except (ValueError, OSError) as e:       # a broken file locks everybody out rather than letting anybody in
+        except (ValueError, OSError) as e:  # a broken file locks everybody out rather than letting anybody in
             self.keys = {"\0unusable": "none"}
             print(f"API keys file unusable, all requests refused: {e}", file=sys.stderr, flush=True)
 
@@ -733,7 +899,7 @@ class Gateway:
         auth = headers.get("Authorization") or ""
         if not given and auth[:7].lower() == "bearer ":
             given = auth[7:].strip()
-        if not self.keys:                    # nothing configured: the machine itself only
+        if not self.keys:  # nothing configured: the machine itself only
             return "local" if peer in ("127.0.0.1", "::1") else None
         found = None
         digest = "sha256:" + hashlib.sha256(given.encode()).hexdigest()
@@ -752,11 +918,11 @@ class Gateway:
                 if len(self.sessions) >= MAX_SESSIONS:
                     oldest = min(self.sessions, key=lambda k: self.sessions[k].used)
                     self.sessions.pop(oldest).daemon.close()
-                sid = str(uuid.uuid4())          # also the name of the session's folder (sessionlog)
+                sid = str(uuid.uuid4())  # also the name of the session's folder (sessionlog)
                 self.sessions[sid] = RemoteServer(sid, key_name, peer)
                 self.sessions[sid].containers = self.containers
                 return self.sessions[sid]
-            if sid is None:                  # a client that keeps no session: one shared by key and address
+            if sid is None:  # a client that keeps no session: one shared by key and address
                 sid = f"anon-{key_name}-{peer}"
                 if sid not in self.sessions:
                     self.sessions[sid] = RemoteServer(sid, key_name, peer)
@@ -786,7 +952,7 @@ def make_handler(gw):
         server_version = "pcctl-gateway"
         sys_version = ""
 
-        def log_message(self, fmt, *args):       # one line per request on stderr, without keys or bodies
+        def log_message(self, fmt, *args):  # one line per request on stderr, without keys or bodies
             sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.peer()} {fmt % args}\n")
 
         def peer(self):
@@ -795,8 +961,11 @@ def make_handler(gw):
 
         # -------------------------------------------------------------- plumbing
         def answer(self, status, body=None, headers=None, ctype="application/json"):
-            data = b"" if body is None else (body if isinstance(body, bytes) else
-                                             json.dumps(body, ensure_ascii=False).encode())
+            data = (
+                b""
+                if body is None
+                else (body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode())
+            )
             self.send_response(status)
             if data:
                 self.send_header("Content-Type", ctype)
@@ -809,15 +978,18 @@ def make_handler(gw):
                 self.wfile.write(data)
 
         def refuse(self, status, message, headers=None):
-            self.close_connection = True         # the request body may not have been read
+            self.close_connection = True  # the request body may not have been read
             self.answer(status, {"error": message}, headers)
 
         def allowed(self):
             name = gw.authenticate(self.headers, self.client_address[0])
             if name is None:
-                time.sleep(0.3)                  # slow down guessing
-                self.refuse(401, "missing or wrong API key: send `Authorization: Bearer <key>` or "
-                                 "`X-API-Key: <key>`", {"WWW-Authenticate": 'Bearer realm="pcctl"'})
+                time.sleep(0.3)  # slow down guessing
+                self.refuse(
+                    401,
+                    "missing or wrong API key: send `Authorization: Bearer <key>` or `X-API-Key: <key>`",
+                    {"WWW-Authenticate": 'Bearer realm="pcctl"'},
+                )
             return name
 
         def route(self):
@@ -827,7 +999,7 @@ def make_handler(gw):
         def do_GET(self):
             path = self.route()
             if path == "/healthz":
-                try:                             # alive means: the daemon behind the tools answers
+                try:  # alive means: the daemon behind the tools answers
                     c = Client("healthz", autostart=False, timeout=3)
                     c.call("ping")
                     c.close()
@@ -838,16 +1010,20 @@ def make_handler(gw):
             if name is None:
                 return None
             if path == "/mcp":
-                return self.answer(405, {"error": "this server answers POST requests only (no event stream)"},
-                                   {"Allow": "POST, DELETE"})
+                return self.answer(
+                    405,
+                    {"error": "this server answers POST requests only (no event stream)"},
+                    {"Allow": "POST, DELETE"},
+                )
             if path.startswith("/s/"):
                 return self.relay()
             if path.startswith("/files/"):
-                target = from_url(path[len("/files/"):])
+                target = from_url(path[len("/files/") :])
                 if target is not None:
                     return self.send_file(target)
-            return self.refuse(404, "not found: the endpoints are /mcp, /files/home/<path>, /files/root/<path> "
-                                    "and /healthz")
+            return self.refuse(
+                404, "not found: the endpoints are /mcp, /files/home/<path>, /files/root/<path> and /healthz"
+            )
 
         do_HEAD = do_GET
 
@@ -866,7 +1042,7 @@ def make_handler(gw):
             path = self.route()
             if path.startswith("/s/"):
                 return self.relay()
-            target = from_url(path[len("/files/"):]) if path.startswith("/files/") else None
+            target = from_url(path[len("/files/") :]) if path.startswith("/files/") else None
             if target is None or path.endswith("/"):
                 return self.refuse(404, "upload with PUT /files/home/<path> or /files/root/<absolute path>")
             return self.receive_file(target, name)
@@ -888,15 +1064,22 @@ def make_handler(gw):
             try:
                 msg = json.loads(self.rfile.read(length))
             except ValueError:
-                return self.answer(400, {"jsonrpc": "2.0", "id": None,
-                                         "error": {"code": -32700, "message": "parse error"}})
+                return self.answer(
+                    400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+                )
             batch = msg if isinstance(msg, list) else [msg]
             first = any(isinstance(m, dict) and m.get("method") == "initialize" for m in batch)
             sid = self.headers.get("Mcp-Session-Id")
             sess = gw.session(sid, name, self.peer(), create=first)
-            if sess is None:                     # expired or unknown: the client starts a new session
-                return self.answer(404, {"jsonrpc": "2.0", "id": None,
-                                         "error": {"code": -32001, "message": "unknown session: initialize again"}})
+            if sess is None:  # expired or unknown: the client starts a new session
+                return self.answer(
+                    404,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32001, "message": "unknown session: initialize again"},
+                    },
+                )
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
             if host:
                 proto = self.headers.get("X-Forwarded-Proto") or "http"
@@ -913,8 +1096,9 @@ def make_handler(gw):
         def relay(self):
             """/s/<session>/files/...: a file of that session's container (same key as for this server)."""
             import http.client
+
             raw = urlsplit(self.path)
-            parts = raw.path.split("/", 3)            # "", "s", sid, rest
+            parts = raw.path.split("/", 3)  # "", "s", sid, rest
             sess = gw.by_log_id(parts[2]) if len(parts) == 4 else None
             if sess is None or sess.remote is None or not parts[3].startswith("files/"):
                 return self.refuse(404, "no such session machine, or not a file path")
@@ -925,8 +1109,9 @@ def make_handler(gw):
                 if self.headers.get(h):
                     headers[h] = self.headers[h]
             try:
-                conn.putrequest(self.command, "/" + parts[3] + (("?" + raw.query) if raw.query else ""),
-                                skip_accept_encoding=True)
+                conn.putrequest(
+                    self.command, "/" + parts[3] + (("?" + raw.query) if raw.query else ""), skip_accept_encoding=True
+                )
                 for k, v in headers.items():
                     conn.putheader(k, v)
                 conn.endheaders()
@@ -959,10 +1144,16 @@ def make_handler(gw):
         def send_file(self, path):
             if os.path.isdir(path):
                 try:
-                    items = [{"name": n, "dir": os.path.isdir(os.path.join(path, n)),
-                              "size": os.path.getsize(os.path.join(path, n))
-                              if os.path.isfile(os.path.join(path, n)) else None}
-                             for n in sorted(os.listdir(path))]
+                    items = [
+                        {
+                            "name": n,
+                            "dir": os.path.isdir(os.path.join(path, n)),
+                            "size": os.path.getsize(os.path.join(path, n))
+                            if os.path.isfile(os.path.join(path, n))
+                            else None,
+                        }
+                        for n in sorted(os.listdir(path))
+                    ]
                 except OSError as e:
                     return self.refuse(403, f"cannot list: {e.strerror}")
                 return self.answer(200, {"path": path, "entries": items})
@@ -974,7 +1165,7 @@ def make_handler(gw):
                 size = os.fstat(f.fileno()).st_size
                 start, end, status = 0, size - 1, 200
                 rng = self.headers.get("Range") or ""
-                if rng.startswith("bytes=") and "," not in rng:     # one range: what video players ask for
+                if rng.startswith("bytes=") and "," not in rng:  # one range: what video players ask for
                     a, _, b = rng[6:].partition("-")
                     try:
                         if a == "":
@@ -1034,11 +1225,17 @@ def make_handler(gw):
                 except OSError:
                     pass
                 return self.refuse(500 if isinstance(e, ConnectionError) else 403, f"cannot store {path}: {e}")
-            try:                                 # uploads are changes to the machine: they belong in the journal
+            try:  # uploads are changes to the machine: they belong in the journal
                 c = Client(f"remote:{key_name}@{self.peer()}", autostart=False, timeout=3)
                 c.agent = {"kind": "other", "key": "other:remote-upload"}
-                c.call("hook", event="remote", client=c.name, ops=[
-                    {"op": "edit", "d": {"path": path, "kind": "upload" if existed else "create", "bytes": length}}])
+                c.call(
+                    "hook",
+                    event="remote",
+                    client=c.name,
+                    ops=[
+                        {"op": "edit", "d": {"path": path, "kind": "upload" if existed else "create", "bytes": length}}
+                    ],
+                )
                 c.close()
             except Exception:
                 pass
@@ -1070,14 +1267,20 @@ def main(listen="127.0.0.1:8765", no_auth=False):
 
     if ":" in host:
         import socket
+
         HTTPServer.address_family = socket.AF_INET6
     try:
         httpd = HTTPServer((host, port), make_handler(gw))
     except OSError as e:
         print(f"pcctl: cannot listen on {listen}: {e}", file=sys.stderr)
         return 1
-    who = ("without authentication (--no-auth)" if no_auth else
-           f"{len(keys)} API key(s)" if keys else "no API key configured: loopback clients only")
+    who = (
+        "without authentication (--no-auth)"
+        if no_auth
+        else f"{len(keys)} API key(s)"
+        if keys
+        else "no API key configured: loopback clients only"
+    )
     print(f"pcctl {__version__} MCP gateway on http://{host}:{port}/mcp, {who}", file=sys.stderr, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     try:

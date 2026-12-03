@@ -1,4 +1,5 @@
 """pcctl uninstall: takes out what ensure registered and leaves everything else, in a throw-away HOME."""
+
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-SCRIPT = r'''
+SCRIPT = r"""
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 from pcctl import ensure
@@ -51,7 +52,7 @@ print(json.dumps({
     "claude_md": open(ensure.CLAUDE_MD).read(), "toml": open(ensure.CODEX_TOML).read(),
     "codex_hooks": json.load(open(ensure.CODEX_HOOKS)), "codex_md": open(ensure.CODEX_MD).read(),
     "left": [p for p in (ensure.LAUNCHER, ensure.EXT_DIR, link) if os.path.lexists(p)]}))
-'''
+"""
 
 
 class TestUninstall(unittest.TestCase):
@@ -64,9 +65,15 @@ class TestUninstall(unittest.TestCase):
             got = json.loads(r.stdout.strip().splitlines()[-1])
         mine = {"type": "command", "command": "/usr/bin/my-own-hook"}
         self.assertEqual(got["problems"], [])
-        self.assertEqual(got["second_run"], [])                               # nothing left to remove
-        self.assertEqual(got["settings"], {"permissions": {"allow": ["Bash(ls:*)"], "deny": ["Read(./secret)"]},
-                                           "hooks": {"Stop": [{"hooks": [mine]}]}, "model": "opus"})
+        self.assertEqual(got["second_run"], [])  # nothing left to remove
+        self.assertEqual(
+            got["settings"],
+            {
+                "permissions": {"allow": ["Bash(ls:*)"], "deny": ["Read(./secret)"]},
+                "hooks": {"Stop": [{"hooks": [mine]}]},
+                "model": "opus",
+            },
+        )
         self.assertEqual(got["claude_json"], {"mcpServers": {"other": {"command": "x"}}, "userID": "u"})
         self.assertEqual(got["claude_md"].strip(), "# My notes\n\nkeep this")
         self.assertNotIn("pcctl", got["toml"])

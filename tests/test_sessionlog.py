@@ -16,14 +16,40 @@ class SessionLogTest(unittest.TestCase):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         log = sessionlog.SessionLog(None, "admin", "1.2.3.4", root=root)
-        log.call("task", {"action": "start", "message": "Risolvi x^3 - 3x + 1 = 0", "model": "opus",
-                          "files": [{"name": "dati/valori.csv", "content": "x\n1\n"}]},
-                 {"content": [{"type": "text", "text": "Task t-20261130-170000-abcd · claude · message 1 · answer\n\n"
-                                                       "Le radici sono ..."},
-                              {"type": "resource", "resource": {"uri": "https://h/files/home/work/tasks/t/out/grafico.png",
-                                                                "mimeType": "image/png", "blob": "iVBORw0KGgo="}},
-                              {"type": "resource", "resource": {"uri": "https://h/files/home/work/tasks/t/out/esempi/../facile.txt",
-                                                                "mimeType": "text/plain", "text": "1 2 3"}}]}, 1500)
+        log.call(
+            "task",
+            {
+                "action": "start",
+                "message": "Risolvi x^3 - 3x + 1 = 0",
+                "model": "opus",
+                "files": [{"name": "dati/valori.csv", "content": "x\n1\n"}],
+            },
+            {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Task t-20261130-170000-abcd · claude · message 1 · answer\n\nLe radici sono ...",
+                    },
+                    {
+                        "type": "resource",
+                        "resource": {
+                            "uri": "https://h/files/home/work/tasks/t/out/grafico.png",
+                            "mimeType": "image/png",
+                            "blob": "iVBORw0KGgo=",
+                        },
+                    },
+                    {
+                        "type": "resource",
+                        "resource": {
+                            "uri": "https://h/files/home/work/tasks/t/out/esempi/../facile.txt",
+                            "mimeType": "text/plain",
+                            "text": "1 2 3",
+                        },
+                    },
+                ]
+            },
+            1500,
+        )
         d = log.dir
         self.assertEqual(sorted(os.listdir(os.path.join(d, "input"))), ["0001-task", "0001-task.md"])
         md = open(os.path.join(d, "input", "0001-task.md")).read()
@@ -52,7 +78,7 @@ class SessionLogTest(unittest.TestCase):
         self.assertIsNone(meta()["busy_since"])
         self.assertEqual(meta()["calls"], 1)
         log.begin("shell")
-        log.finish()                                       # a call that raised: not recorded, not busy either
+        log.finish()  # a call that raised: not recorded, not busy either
         self.assertEqual((meta()["busy"], meta()["calls"]), (0, 1))
 
 

@@ -40,9 +40,10 @@ CODEX_TOML = os.path.join(CODEX_DIR, "config.toml")
 CODEX_BIN = "/opt/codex/codex" if os.path.exists("/opt/codex/codex") else "codex"
 WORK = os.path.join(HOME, "work")
 NOTES = os.environ.get("SANDBOX_NOTES") or (
-    "/usr/local/share/sandbox/AGENT_NOTES-headless.md"          # an image without a desktop
+    "/usr/local/share/sandbox/AGENT_NOTES-headless.md"  # an image without a desktop
     if (os.environ.get("SANDBOX_DESKTOP") or "1").strip().lower() in ("0", "false", "no", "off")
-    else "/usr/local/share/sandbox/AGENT_NOTES.md")
+    else "/usr/local/share/sandbox/AGENT_NOTES.md"
+)
 BEGIN, END = "<!-- sandbox:begin -->", "<!-- sandbox:end -->"
 
 
@@ -101,10 +102,10 @@ def claude(env):
     doc = load_json(CLAUDE_JSON)
     if doc is not None:
         before = json.dumps(doc, sort_keys=True)
-        doc["hasCompletedOnboarding"] = True                # nobody is there to pick a theme
+        doc["hasCompletedOnboarding"] = True  # nobody is there to pick a theme
         doc.setdefault("projects", {}).setdefault(WORK, {})["hasTrustDialogAccepted"] = True
         doc["projects"].setdefault(HOME, {})["hasTrustDialogAccepted"] = True
-        if key and not token:                               # an interactive session asks whether to use the key
+        if key and not token:  # an interactive session asks whether to use the key
             approved = doc.setdefault("customApiKeyResponses", {}).setdefault("approved", [])
             if key[-20:] not in approved:
                 approved.append(key[-20:])
@@ -128,7 +129,7 @@ def claude(env):
         if CLAUDE_EFFORT:
             settings["effortLevel"] = CLAUDE_EFFORT
         else:
-            settings.pop("effortLevel", None)           # the model's default effort
+            settings.pop("effortLevel", None)  # the model's default effort
         if json.dumps(settings, sort_keys=True) != before:
             save_json(CLAUDE_SETTINGS, settings, 0o644)
     if token:
@@ -140,8 +141,10 @@ def claude(env):
     elif os.path.exists(os.path.join(CLAUDE_DIR, ".credentials.json")):
         say("Claude Code: using the login stored in the home volume")
     else:
-        say("Claude Code: no account attached (give CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY, or run "
-            "`claude` in the container and type /login)")
+        say(
+            "Claude Code: no account attached (give CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY, or run "
+            "`claude` in the container and type /login)"
+        )
 
 
 # ------------------------------------------------------------------------------------------------- Codex
@@ -151,7 +154,7 @@ def _set_top_level(text, key, value):
     head, sep, tail = text, "", ""
     m = re.search(r"^\[", text, re.M)
     if m:
-        head, tail = text[:m.start()], text[m.start():]
+        head, tail = text[: m.start()], text[m.start() :]
     pat = re.compile(rf"^{re.escape(key)}\s*=.*$", re.M)
     if pat.search(head):
         head = pat.sub(line, head, count=1)
@@ -162,7 +165,7 @@ def _set_top_level(text, key, value):
 
 def _drop_top_level(text, key):
     m = re.search(r"^\[", text, re.M)
-    head, tail = (text[:m.start()], text[m.start():]) if m else (text, "")
+    head, tail = (text[: m.start()], text[m.start() :]) if m else (text, "")
     return re.sub(rf"^{re.escape(key)}\s*=.*\n?", "", head, flags=re.M) + tail
 
 
@@ -193,10 +196,14 @@ def codex(env):
         current = load_json(CODEX_AUTH) or {}
         if current.get("OPENAI_API_KEY") != key and not current.get("tokens"):
             try:
-                r = subprocess.run([CODEX_BIN, "login", "--with-api-key"], input=key + "\n", text=True,
-                                   capture_output=True, timeout=60)
-                say("Codex: API key attached" if r.returncode == 0 else
-                    f"Codex: could not store the API key ({(r.stderr or r.stdout).strip()[-200:]})")
+                r = subprocess.run(
+                    [CODEX_BIN, "login", "--with-api-key"], input=key + "\n", text=True, capture_output=True, timeout=60
+                )
+                say(
+                    "Codex: API key attached"
+                    if r.returncode == 0
+                    else f"Codex: could not store the API key ({(r.stderr or r.stdout).strip()[-200:]})"
+                )
             except (OSError, subprocess.SubprocessError) as e:
                 say(f"Codex: could not store the API key ({e})")
         else:
@@ -204,8 +211,10 @@ def codex(env):
     elif os.path.exists(CODEX_AUTH):
         say("Codex: using the login stored in the home volume")
     else:
-        say("Codex: no account attached (give OPENAI_API_KEY or CODEX_AUTH_JSON, or run "
-            "`codex login --device-auth` in the container)")
+        say(
+            "Codex: no account attached (give OPENAI_API_KEY or CODEX_AUTH_JSON, or run "
+            "`codex login --device-auth` in the container)"
+        )
     try:
         with open(CODEX_TOML, encoding="utf-8") as f:
             text = f.read()
@@ -223,12 +232,13 @@ def codex(env):
     if CODEX_EFFORT:
         new = _set_top_level(new, "model_reasoning_effort", json.dumps(CODEX_EFFORT))
     else:
-        new = _drop_top_level(new, "model_reasoning_effort")   # the model's default effort
+        new = _drop_top_level(new, "model_reasoning_effort")  # the model's default effort
     if autonomous() and "# sandbox: autonomous" not in new:
         new = "# sandbox: autonomous\n" + new
     if new != text:
         try:
             import tomllib
+
             tomllib.loads(new)
         except Exception as e:
             say(f"Codex: config.toml not changed ({e})")
@@ -267,14 +277,25 @@ def notes():
 def status():
     def has(path):
         return os.path.exists(path)
-    print("Claude Code:", "token in the environment" if secret("CLAUDE_CODE_OAUTH_TOKEN") else
-          "API key in the environment" if secret("ANTHROPIC_API_KEY") else
-          "login stored in the home" if has(os.path.join(CLAUDE_DIR, ".credentials.json")) else "no account")
+
+    print(
+        "Claude Code:",
+        "token in the environment"
+        if secret("CLAUDE_CODE_OAUTH_TOKEN")
+        else "API key in the environment"
+        if secret("ANTHROPIC_API_KEY")
+        else "login stored in the home"
+        if has(os.path.join(CLAUDE_DIR, ".credentials.json"))
+        else "no account",
+    )
     r = subprocess.run([CODEX_BIN, "login", "status"], capture_output=True, text=True, timeout=30)
     print("Codex:", (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else "unknown")
     print("Unattended (no permission prompts):", "yes" if autonomous() else "no")
-    print("Models:", f"Claude Code {CLAUDE_MODEL or 'its own choice'} ({CLAUDE_EFFORT or 'default effort'}),",
-          f"Codex {CODEX_MODEL or 'its own choice'} ({CODEX_EFFORT or 'default effort'})")
+    print(
+        "Models:",
+        f"Claude Code {CLAUDE_MODEL or 'its own choice'} ({CLAUDE_EFFORT or 'default effort'}),",
+        f"Codex {CODEX_MODEL or 'its own choice'} ({CODEX_EFFORT or 'default effort'})",
+    )
     return 0
 
 
@@ -286,7 +307,7 @@ def main(argv):
     for step in (claude, codex, notes):
         try:
             step(env) if step is not notes else step()
-        except Exception as e:      # a problem with one account must not keep the desktop from starting
+        except Exception as e:  # a problem with one account must not keep the desktop from starting
             say(f"{step.__name__}: {type(e).__name__}: {e}")
     if autonomous():
         env["IS_SANDBOX"] = "1"

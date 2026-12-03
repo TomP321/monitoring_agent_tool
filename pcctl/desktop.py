@@ -27,6 +27,7 @@ def gsettings(schema):
         return None
     return Gio.Settings.new(schema)
 
+
 RD = "org.gnome.Mutter.RemoteDesktop"
 RD_PATH = "/org/gnome/Mutter/RemoteDesktop"
 RS = RD + ".Session"
@@ -58,13 +59,22 @@ class Monitor:
         self.seq = 0
         self.t = 0.0
         self.px_w, self.px_h = 0, 0
-        self.cache = (None, None)     # (seq, pixbuf)
+        self.cache = (None, None)  # (seq, pixbuf)
 
     def info(self):
-        return {"index": self.index, "connector": self.connector, "name": self.name,
-                "x": self.x, "y": self.y, "width": self.px_w or round(self.w * self.scale),
-                "height": self.px_h or round(self.h * self.scale),
-                "logical_width": self.w, "logical_height": self.h, "scale": self.scale, "primary": self.primary}
+        return {
+            "index": self.index,
+            "connector": self.connector,
+            "name": self.name,
+            "x": self.x,
+            "y": self.y,
+            "width": self.px_w or round(self.w * self.scale),
+            "height": self.px_h or round(self.h * self.scale),
+            "logical_width": self.w,
+            "logical_height": self.h,
+            "scale": self.scale,
+            "primary": self.primary,
+        }
 
 
 class Desktop:
@@ -77,8 +87,8 @@ class Desktop:
         self.sess = None
         self.gen = 0
         self.last_used = 0.0
-        self.pointer = None                   # (monitor index, x, y) last position we set
-        self.last_press = None                # (time, monitor, x, y, button) of the last button press
+        self.pointer = None  # (monitor index, x, y) last position we set
+        self.last_press = None  # (time, monitor, x, y, button) of the last button press
         try:
             ms = gsettings("org.gnome.desktop.peripherals.mouse").get_int("double-click")
         except Exception:
@@ -86,21 +96,37 @@ class Desktop:
         self.dclick_s = (ms + 60) / 1000
         self.held_keys, self.held_buttons = [], []
         self.sel_mimes, self.sel_owner_is_us = [], False
-        self.own_clip = None                  # (data bytes, mimes) while we own the selection
+        self.own_clip = None  # (data bytes, mimes) while we own the selection
         self.own_clip_since = 0.0
         self.transfer_evt = threading.Event()
         self.sel_evt = threading.Event()
-        self.keymap_fn = None                 # set by the daemon: (keysym) -> set of layout groups, or None
-        self.group_fn = None                  # set by the daemon: () -> current layout group index or None
-        self.group_count_fn = None            # set by the daemon: () -> number of configured layouts
-        self.bus.signal_subscribe(DC, DC, "MonitorsChanged", DC_PATH, None, Gio.DBusSignalFlags.NONE,
-                                  lambda *a: self.close("monitor layout changed"))
+        self.keymap_fn = None  # set by the daemon: (keysym) -> set of layout groups, or None
+        self.group_fn = None  # set by the daemon: () -> current layout group index or None
+        self.group_count_fn = None  # set by the daemon: () -> number of configured layouts
+        self.bus.signal_subscribe(
+            DC,
+            DC,
+            "MonitorsChanged",
+            DC_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            lambda *a: self.close("monitor layout changed"),
+        )
 
     # ------------------------------------------------------------------ D-Bus helpers
     def _call(self, dest, path, iface, method, args=None, timeout=5000, fds=False):
-        res, fdl = self.bus.call_with_unix_fd_list_sync(dest, path, iface, method, args, None,
-                                                        Gio.DBusCallFlags.NONE, timeout,
-                                                        Gio.UnixFDList.new() if fds else None, None)
+        res, fdl = self.bus.call_with_unix_fd_list_sync(
+            dest,
+            path,
+            iface,
+            method,
+            args,
+            None,
+            Gio.DBusCallFlags.NONE,
+            timeout,
+            Gio.UnixFDList.new() if fds else None,
+            None,
+        )
         if fds:
             return res, (fdl.steal_fds() if fdl is not None else [])
         return res
@@ -131,7 +157,7 @@ class Desktop:
         out = []
         for i, (_np, x, y, conn, scale, primary, transform) in enumerate(mons):
             pw, ph = sizes.get(conn, (0, 0))
-            if transform in (1, 3, 5, 7):          # rotated by 90/270 degrees
+            if transform in (1, 3, 5, 7):  # rotated by 90/270 degrees
                 pw, ph = ph, pw
             m = Monitor(i, conn, names.get(conn, conn), x, y, round(pw / scale), round(ph / scale), scale, primary)
             out.append(m)
@@ -160,8 +186,10 @@ class Desktop:
         sess = {"rd": rd, "mons": mons, "subs": subs, "gen": gen}
         try:
             sid = self._call(RD, rd, PROPS, "Get", GLib.Variant("(ss)", (RS, "SessionId"))).unpack()[0]
-            opts = {"remote-desktop-session-id": GLib.Variant("s", sid),
-                    "disable-animations": GLib.Variant("b", bool(self.cfg.get("disable_animations")))}
+            opts = {
+                "remote-desktop-session-id": GLib.Variant("s", sid),
+                "disable-animations": GLib.Variant("b", bool(self.cfg.get("disable_animations"))),
+            }
             sc = self._call(SC, SC_PATH, SC, "CreateSession", GLib.Variant("(a{sv})", (opts,))).unpack()[0]
             sess["sc"] = sc
             pending = threading.Event()
@@ -173,26 +201,43 @@ class Desktop:
                     pending.set()
 
             for m in mons:
-                m.stream = self._call(SC, sc, SC + ".Session", "RecordMonitor",
-                                      GLib.Variant("(sa{sv})", (m.connector, {"cursor-mode": GLib.Variant("u", 1)}))
-                                      ).unpack()[0]
-                subs.append(self.bus.signal_subscribe(SC, SC + ".Stream", "PipeWireStreamAdded", m.stream, None,
-                                                      Gio.DBusSignalFlags.NONE, on_node))
+                m.stream = self._call(
+                    SC,
+                    sc,
+                    SC + ".Session",
+                    "RecordMonitor",
+                    GLib.Variant("(sa{sv})", (m.connector, {"cursor-mode": GLib.Variant("u", 1)})),
+                ).unpack()[0]
+                subs.append(
+                    self.bus.signal_subscribe(
+                        SC, SC + ".Stream", "PipeWireStreamAdded", m.stream, None, Gio.DBusSignalFlags.NONE, on_node
+                    )
+                )
                 try:
-                    params = self._call(SC, m.stream, PROPS, "Get",
-                                        GLib.Variant("(ss)", (SC + ".Stream", "Parameters"))).unpack()[0]
+                    params = self._call(
+                        SC, m.stream, PROPS, "Get", GLib.Variant("(ss)", (SC + ".Stream", "Parameters"))
+                    ).unpack()[0]
                     if "size" in params:
                         m.w, m.h = params["size"]
                     if "position" in params:
                         m.x, m.y = params["position"]
                 except GLib.Error:
                     pass
-            subs.append(self.bus.signal_subscribe(RD, RS, "Closed", rd, None, Gio.DBusSignalFlags.NONE,
-                                                  lambda *a: self._on_closed(gen)))
-            subs.append(self.bus.signal_subscribe(RD, RS, "SelectionOwnerChanged", rd, None,
-                                                  Gio.DBusSignalFlags.NONE, self._on_selection_owner))
-            subs.append(self.bus.signal_subscribe(RD, RS, "SelectionTransfer", rd, None,
-                                                  Gio.DBusSignalFlags.NONE, self._on_selection_transfer))
+            subs.append(
+                self.bus.signal_subscribe(
+                    RD, RS, "Closed", rd, None, Gio.DBusSignalFlags.NONE, lambda *a: self._on_closed(gen)
+                )
+            )
+            subs.append(
+                self.bus.signal_subscribe(
+                    RD, RS, "SelectionOwnerChanged", rd, None, Gio.DBusSignalFlags.NONE, self._on_selection_owner
+                )
+            )
+            subs.append(
+                self.bus.signal_subscribe(
+                    RD, RS, "SelectionTransfer", rd, None, Gio.DBusSignalFlags.NONE, self._on_selection_transfer
+                )
+            )
             self.sel_mimes, self.sel_owner_is_us = [], False
             self.sel_evt.clear()
             try:
@@ -238,13 +283,16 @@ class Desktop:
             time.sleep(0.12)
         except GLib.Error:
             pass
-        self.log(f"session opened in {int((time.monotonic() - t0) * 1000)} ms: "
-                 + ", ".join(f"{m.connector} {m.px_w}x{m.px_h}@{m.x},{m.y}" for m in mons))
+        self.log(
+            f"session opened in {int((time.monotonic() - t0) * 1000)} ms: "
+            + ", ".join(f"{m.connector} {m.px_w}x{m.px_h}@{m.x},{m.y}" for m in mons)
+        )
 
     def _start_capture(self, m):
         pipe = Gst.parse_launch(
             f"pipewiresrc path={m.node} do-timestamp=true ! video/x-raw ! "
-            "appsink name=sink max-buffers=1 drop=true sync=false emit-signals=true")
+            "appsink name=sink max-buffers=1 drop=true sync=false emit-signals=true"
+        )
         sink = pipe.get_by_name("sink")
 
         def on_sample(s):
@@ -262,8 +310,10 @@ class Desktop:
             return Gst.FlowReturn.OK
 
         sink.connect("new-sample", on_sample)
-        conv = Gst.parse_launch("appsrc name=src format=time ! videoconvert ! video/x-raw,format=RGB ! "
-                                "appsink name=out max-buffers=1 drop=true sync=false")
+        conv = Gst.parse_launch(
+            "appsrc name=src format=time ! videoconvert ! video/x-raw,format=RGB ! "
+            "appsink name=out max-buffers=1 drop=true sync=false"
+        )
         m.pipeline, m.converter = pipe, conv
         conv.set_state(Gst.State.PLAYING)
         pipe.set_state(Gst.State.PLAYING)
@@ -273,19 +323,30 @@ class Desktop:
         sc = self._call(SC, SC_PATH, SC, "CreateSession", GLib.Variant("(a{sv})", ({},))).unpack()[0]
         pipe = sub = None
         try:
-            stream = self._call(SC, sc, SC + ".Session", "RecordArea",
-                                GLib.Variant("(iiiia{sv})", (m.x, m.y, m.w, m.h,
-                                                             {"cursor-mode": GLib.Variant("u", 1)}))).unpack()[0]
+            stream = self._call(
+                SC,
+                sc,
+                SC + ".Session",
+                "RecordArea",
+                GLib.Variant("(iiiia{sv})", (m.x, m.y, m.w, m.h, {"cursor-mode": GLib.Variant("u", 1)})),
+            ).unpack()[0]
             got, box = threading.Event(), []
-            sub = self.bus.signal_subscribe(SC, SC + ".Stream", "PipeWireStreamAdded", stream, None,
-                                            Gio.DBusSignalFlags.NONE,
-                                            lambda _c, _s, _p, _i, _sig, params: (box.append(params.unpack()[0]),
-                                                                                  got.set()))
+            sub = self.bus.signal_subscribe(
+                SC,
+                SC + ".Stream",
+                "PipeWireStreamAdded",
+                stream,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                lambda _c, _s, _p, _i, _sig, params: (box.append(params.unpack()[0]), got.set()),
+            )
             self._call(SC, sc, SC + ".Session", "Start")
             if not got.wait(3):
                 raise DesktopError(f"no stream for monitor {m.connector}")
-            pipe = Gst.parse_launch(f"pipewiresrc path={box[0]} do-timestamp=true ! video/x-raw ! "
-                                    "appsink name=sink max-buffers=1 drop=true sync=false")
+            pipe = Gst.parse_launch(
+                f"pipewiresrc path={box[0]} do-timestamp=true ! video/x-raw ! "
+                "appsink name=sink max-buffers=1 drop=true sync=false"
+            )
             pipe.set_state(Gst.State.PLAYING)
             sample = pipe.get_by_name("sink").emit("try-pull-sample", 3 * Gst.SECOND)
             if sample is None:
@@ -391,8 +452,9 @@ class Desktop:
             for m in mons:
                 if sel.lower() in (m.connector.lower(), m.name.lower()):
                     return m
-            raise DesktopError(f"unknown monitor {sel!r}; available: "
-                               + ", ".join(f"{m.index}={m.connector}" for m in mons))
+            raise DesktopError(
+                f"unknown monitor {sel!r}; available: " + ", ".join(f"{m.index}={m.connector}" for m in mons)
+            )
         idx = int(sel)
         if not 0 <= idx < len(mons):
             raise DesktopError(f"monitor index {idx} out of range (0..{len(mons) - 1})")
@@ -407,8 +469,10 @@ class Desktop:
                 best = m
                 break
         if best is None:
-            best = min(s["mons"], key=lambda m: (max(m.x - gx, 0, gx - (m.x + m.w - 1)) ** 2
-                                                 + max(m.y - gy, 0, gy - (m.y + m.h - 1)) ** 2))
+            best = min(
+                s["mons"],
+                key=lambda m: max(m.x - gx, 0, gx - (m.x + m.w - 1)) ** 2 + max(m.y - gy, 0, gy - (m.y + m.h - 1)) ** 2,
+            )
         return best, (gx - best.x) * best.scale, (gy - best.y) * best.scale
 
     # ------------------------------------------------------------------ capture
@@ -457,19 +521,17 @@ class Desktop:
             finally:
                 buf.unmap(mi)
             stride = len(data) // h
-            pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8,
-                                                 w, h, stride)
+            pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, w, h, stride)
             m.cache = (seq, pb)
             return pb, seq, time.monotonic() - t
 
-    def screenshot(self, monitor=None, region=None, max_side=None, max_pixels=None, fmt="auto", scale=None,
-                   wait=None):
+    def screenshot(self, monitor=None, region=None, max_side=None, max_pixels=None, fmt="auto", scale=None, wait=None):
         """Capture a monitor (or a pixel region of it), downscale to the model-friendly limits and encode.
 
         Returns a dict with the encoded bytes and the exact mapping between image pixels and monitor pixels.
         """
         m = self.monitor(monitor)
-        if wait is not None:          # {} means "wait with the default timings"
+        if wait is not None:  # {} means "wait with the default timings"
             self.wait_stable(m, wait.get("settle_ms"), wait.get("quiet_ms"), wait.get("max_ms"))
         self.last_used = time.monotonic()
         pb, seq, age = self.grab(m)
@@ -497,9 +559,20 @@ class Desktop:
             interp = GdkPixbuf.InterpType.BILINEAR if f < 1 else GdkPixbuf.InterpType.NEAREST
             pb = pb.scale_simple(ow, oh, interp)
         data, mime = self.encode(pb, fmt)
-        return {"data": data, "mime": mime, "width": ow, "height": oh, "monitor": m.index,
-                "connector": m.connector, "region": [rx, ry, rw, rh], "sx": rw / ow, "sy": rh / oh,
-                "monitor_size": [W, H], "seq": seq, "age_ms": int(age * 1000)}
+        return {
+            "data": data,
+            "mime": mime,
+            "width": ow,
+            "height": oh,
+            "monitor": m.index,
+            "connector": m.connector,
+            "region": [rx, ry, rw, rh],
+            "sx": rw / ow,
+            "sy": rh / oh,
+            "monitor_size": [W, H],
+            "seq": seq,
+            "age_ms": int(age * 1000),
+        }
 
     def encode(self, pb, fmt="auto"):
         fmt = (fmt or "auto").lower()
@@ -540,13 +613,14 @@ class Desktop:
         line, eased at both ends, about 120 positions a second, so that a person can follow it; the path may
         cross from one monitor to the next. `start` = (monitor index, x, y): where the pointer is now, when it
         is known better than from our own last move (the user may have moved the mouse)."""
+
         def go():
             m = self.monitor(monitor)
             origin = start or self.pointer
             if smooth and duration_ms and duration_ms > 0 and origin:
                 mons = self.sess["mons"]
                 m0 = next((mm for mm in mons if mm.index == origin[0]), m)
-                gx0, gy0 = m0.x + origin[1] / m0.scale, m0.y + origin[2] / m0.scale     # desktop coordinates
+                gx0, gy0 = m0.x + origin[1] / m0.scale, m0.y + origin[2] / m0.scale  # desktop coordinates
                 gx1, gy1 = m.x + x / m.scale, m.y + y / m.scale
                 steps = max(2, min(3000, int(duration_ms / 8)))
                 t0 = time.monotonic()
@@ -559,6 +633,7 @@ class Desktop:
                     if wait > 0:
                         time.sleep(wait)
             self._abs(m, x, y)
+
         self._retry(go)
 
     def _press_gap(self, m, x, y, code):
@@ -592,14 +667,26 @@ class Desktop:
         """Never leave a key or button logically pressed (a stuck Ctrl would wreck the user's session)."""
         for code in list(self.held_buttons):
             try:
-                self._call(RD, (sess or self.sess)["rd"], RS, "NotifyPointerButton",
-                           GLib.Variant("(ib)", (code, False)), timeout=1000)
+                self._call(
+                    RD,
+                    (sess or self.sess)["rd"],
+                    RS,
+                    "NotifyPointerButton",
+                    GLib.Variant("(ib)", (code, False)),
+                    timeout=1000,
+                )
             except Exception:
                 pass
         for ks in reversed(list(self.held_keys)):
             try:
-                self._call(RD, (sess or self.sess)["rd"], RS, "NotifyKeyboardKeysym",
-                           GLib.Variant("(ub)", (ks, False)), timeout=1000)
+                self._call(
+                    RD,
+                    (sess or self.sess)["rd"],
+                    RS,
+                    "NotifyKeyboardKeysym",
+                    GLib.Variant("(ub)", (ks, False)),
+                    timeout=1000,
+                )
             except Exception:
                 pass
         self.held_buttons, self.held_keys = [], []
@@ -642,6 +729,7 @@ class Desktop:
             finally:
                 for ks in reversed(modsyms):
                     self._keysym(ks, False)
+
         self._guarded(go)
 
     def _button_code(self, button):
@@ -690,6 +778,7 @@ class Desktop:
                 self._button(code, False)
                 for ks in reversed(modsyms):
                     self._keysym(ks, False)
+
         self._guarded(go)
 
     def scroll(self, monitor=None, x=None, y=None, dx=0, dy=0, mods=None):
@@ -711,6 +800,7 @@ class Desktop:
             finally:
                 for ks in reversed(modsyms):
                     self._keysym(ks, False)
+
         self._guarded(go)
 
     def button(self, button, state):
@@ -749,6 +839,7 @@ class Desktop:
                         for _mn, mks in reversed(mods):
                             self._keysym(mks, False)
                     time.sleep(delay * 2)
+
         self._guarded(go)
 
     # ------------------------------------------------------------------ text
@@ -799,6 +890,7 @@ class Desktop:
                 else:
                     self._paste(val, paste_keys)
                     stats["pasted"] += len(val)
+
         self._guarded(go)
         return stats
 
@@ -850,7 +942,7 @@ class Desktop:
                     if clip is not None:
                         view = memoryview(clip[0])
                         while view:
-                            view = view[os.write(fd, view[:65536]):]
+                            view = view[os.write(fd, view[:65536]) :]
                         ok = True
                 finally:
                     os.close(fd)
@@ -886,7 +978,7 @@ class Desktop:
         if not self.sess.get("clipboard"):
             raise DesktopError("clipboard integration is unavailable")
         if fresh:
-            self.sel_evt.wait(0.4)       # the current owner is announced right after the session starts
+            self.sel_evt.wait(0.4)  # the current owner is announced right after the session starts
         if self.sel_owner_is_us and self.own_clip is not None:
             return {"text": self.own_clip[0].decode("utf-8", "replace"), "mimes": self.own_clip[1]}
         mimes = list(self.sel_mimes)

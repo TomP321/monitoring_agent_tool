@@ -41,14 +41,17 @@ def main(monitor=None):
     c = Client("selftest")
     mons = c.call("monitors")
     if monitor is None:
-        monitor = len(mons) - 1          # prefer a secondary monitor: less in the user's way
+        monitor = len(mons) - 1  # prefer a secondary monitor: less in the user's way
     mon = mons[monitor]
     scale = mon["scale"]
     tmp = tempfile.mkdtemp(prefix="pcctl-selftest-")
     log_path = os.path.join(tmp, "events.jsonl")
     open(log_path, "w").close()
-    proc = subprocess.Popen([sys.executable, "-m", "pcctl.testwin", log_path, str(mon["x"]), str(mon["y"]), "90"],
-                            cwd=config.ROOT, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pcctl.testwin", log_path, str(mon["x"]), str(mon["y"]), "90"],
+        cwd=config.ROOT,
+        stderr=subprocess.DEVNULL,
+    )
     log = Log(log_path)
     results = []
 
@@ -57,8 +60,10 @@ def main(monitor=None):
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f" — {detail}" if detail else ""))
 
     def act(*steps):
-        return c.call("actions", steps=[dict(s, monitor=monitor) if s["op"] in ("click", "move", "drag", "scroll")
-                                        else s for s in steps])
+        return c.call(
+            "actions",
+            steps=[dict(s, monitor=monitor) if s["op"] in ("click", "move", "drag", "scroll") else s for s in steps],
+        )
 
     try:
         ev = log.wait(lambda e: any(x["ev"] == "ready" for x in e), 8)
@@ -68,20 +73,25 @@ def main(monitor=None):
             return 2
         print(f"pcctl selftest on monitor {monitor} ({mon['connector']} {mon['width']}x{mon['height']}, scale {scale})")
         full = abs(ready["width"] * scale - mon["width"]) <= 2
-        check("test window covers the monitor", full and ready["found_monitor"],
-              f"window {ready['width']}x{ready['height']} logical")
-        to_px = lambda v: v * scale   # noqa: E731  window (logical) coordinate -> monitor pixel
+        check(
+            "test window covers the monitor",
+            full and ready["found_monitor"],
+            f"window {ready['width']}x{ready['height']} logical",
+        )
+        to_px = lambda v: v * scale  # noqa: E731  window (logical) coordinate -> monitor pixel
 
         # --- screenshot: colour marks must be exactly where the window drew them
         import gi
+
         gi.require_version("GdkPixbuf", "2.0")
         from gi.repository import GdkPixbuf, Gio, GLib
+
         t0 = time.monotonic()
-        shot = c.call("screenshot", monitor=monitor, max_side=0, max_pixels=0, format="png",
-                      wait={"settle_ms": 300})
+        shot = c.call("screenshot", monitor=monitor, max_side=0, max_pixels=0, format="png", wait={"settle_ms": 300})
         dt = time.monotonic() - t0
         pb = GdkPixbuf.Pixbuf.new_from_stream(
-            Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(base64.b64decode(shot["data"]))), None)
+            Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(base64.b64decode(shot["data"]))), None
+        )
         px, n, stride = pb.get_pixels(), pb.get_n_channels(), pb.get_rowstride()
         ok, seen = True, []
         for mx, my, rgb in testwin.MARKS:
@@ -91,12 +101,17 @@ def main(monitor=None):
             want = tuple(int(v * 255) for v in rgb)
             seen.append(got)
             ok = ok and all(abs(a - b) <= 40 for a, b in zip(got, want))
-        check("screenshot shows the right pixels at the right place", ok and (shot["width"], shot["height"])
-              == (mon["width"], mon["height"]), f"{shot['width']}x{shot['height']} in {dt * 1000:.0f} ms, marks {seen}")
+        check(
+            "screenshot shows the right pixels at the right place",
+            ok and (shot["width"], shot["height"]) == (mon["width"], mon["height"]),
+            f"{shot['width']}x{shot['height']} in {dt * 1000:.0f} ms, marks {seen}",
+        )
         small = c.call("screenshot", monitor=monitor)
-        check("downscaled screenshot fits model limits",
-              max(small["width"], small["height"]) <= 1568 and small["width"] * small["height"] <= 1_160_000,
-              f"{small['width']}x{small['height']}, {small['bytes'] // 1024} KiB {small['mime']}")
+        check(
+            "downscaled screenshot fits model limits",
+            max(small["width"], small["height"]) <= 1568 and small["width"] * small["height"] <= 1_160_000,
+            f"{small['width']}x{small['height']}, {small['bytes'] // 1024} KiB {small['mime']}",
+        )
 
         # --- pointer
         log.read()
@@ -113,11 +128,16 @@ def main(monitor=None):
 
         act({"op": "click", "x": to_px(300), "y": to_px(400), "count": 2})
         ev = log.wait(lambda e: sum(v["ev"] == "release" for v in e) >= 2)
-        check("double click", any(v["ev"] == "press" and v.get("n") == 2 for v in ev),
-              str([(v["ev"], v.get("n")) for v in ev if v["ev"] in ("press", "release")]))
+        check(
+            "double click",
+            any(v["ev"] == "press" and v.get("n") == 2 for v in ev),
+            str([(v["ev"], v.get("n")) for v in ev if v["ev"] in ("press", "release")]),
+        )
 
-        act({"op": "click", "x": to_px(310), "y": to_px(410), "button": "right"},
-            {"op": "click", "x": to_px(320), "y": to_px(420), "button": "middle"})
+        act(
+            {"op": "click", "x": to_px(310), "y": to_px(410), "button": "right"},
+            {"op": "click", "x": to_px(320), "y": to_px(420), "button": "middle"},
+        )
         ev = log.wait(lambda e: sum(v["ev"] == "release" for v in e) >= 2)
         check("right and middle buttons", [v["button"] for v in ev if v["ev"] == "press"] == [3, 2])
 
@@ -132,16 +152,28 @@ def main(monitor=None):
         pr = next((v for v in ev if v["ev"] == "press"), None)
         rl = next((v for v in ev if v["ev"] == "release"), None)
         moves = [v for v in ev if v["ev"] == "motion"]
-        check("drag (press, intermediate motion, release)",
-              bool(pr and rl) and abs(pr["x"] - 200) <= 1 and abs(rl["x"] - 520) <= 1 and abs(rl["y"] - 700) <= 1
-              and len(moves) >= 5, f"{len(moves)} motion events")
+        check(
+            "drag (press, intermediate motion, release)",
+            bool(pr and rl)
+            and abs(pr["x"] - 200) <= 1
+            and abs(rl["x"] - 520) <= 1
+            and abs(rl["y"] - 700) <= 1
+            and len(moves) >= 5,
+            f"{len(moves)} motion events",
+        )
 
-        act({"op": "scroll", "x": to_px(400), "y": to_px(450), "dy": 3},
-            {"op": "scroll", "dy": -2}, {"op": "scroll", "dx": 2})
+        act(
+            {"op": "scroll", "x": to_px(400), "y": to_px(450), "dy": 3},
+            {"op": "scroll", "dy": -2},
+            {"op": "scroll", "dx": 2},
+        )
         ev = log.wait(lambda e: sum(v["ev"] == "scroll" for v in e) >= 7)
         sc = [(v["dx"], v["dy"]) for v in ev if v["ev"] == "scroll"]
-        check("scroll wheel (down 3, up 2, right 2)",
-              sum(dy for _dx, dy in sc) == 1 and sum(dx for dx, _dy in sc) == 2 and len(sc) == 7, str(sc))
+        check(
+            "scroll wheel (down 3, up 2, right 2)",
+            sum(dy for _dx, dy in sc) == 1 and sum(dx for dx, _dy in sc) == 2 and len(sc) == 7,
+            str(sc),
+        )
 
         # --- keyboard
         def text_after(steps, expect, timeout=3.0):
@@ -168,8 +200,11 @@ def main(monitor=None):
         r = act({"op": "type", "text": uni})
         ev = log.wait(lambda e: any(v["ev"] == "text" and v["text"] == uni for v in e), 4)
         got = ([v["text"] for v in ev if v["ev"] == "text"] or [None])[-1]
-        check("characters outside the layout go through the clipboard", got == uni,
-              f"{got!r}, pasted={r['results'][0].get('pasted')}")
+        check(
+            "characters outside the layout go through the clipboard",
+            got == uni,
+            f"{got!r}, pasted={r['results'][0].get('pasted')}",
+        )
 
         # --- clipboard
         token = f"pcctl-clip-{os.getpid()}"
@@ -196,8 +231,11 @@ def main(monitor=None):
 
         try:
             p = c.call("perf", kind="snapshot")
-            check("performance snapshot", bool(p["snapshot"].get("cpu")) and bool(p["snapshot"].get("mem")),
-                  p["text"].splitlines()[0])
+            check(
+                "performance snapshot",
+                bool(p["snapshot"].get("cpu")) and bool(p["snapshot"].get("mem")),
+                p["text"].splitlines()[0],
+            )
         except Exception as e:
             check("performance snapshot", False, str(e))
     finally:

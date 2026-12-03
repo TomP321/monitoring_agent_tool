@@ -11,6 +11,7 @@ copies the file out of the agents' reach, like the journal (see sandbox-monitor:
     SANDBOX_USAGE_INTERVAL_S 5    seconds between samples
     SANDBOX_USAGE_TOP        5    heaviest programs kept per sample
 """
+
 import json
 import os
 import shutil
@@ -22,8 +23,8 @@ HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, ".local", "state", "sandbox", "usage.jsonl")
 INTERVAL = max(1.0, float(os.environ.get("SANDBOX_USAGE_INTERVAL_S") or 5))
 TOP = int(os.environ.get("SANDBOX_USAGE_TOP") or 5)
-HOME_EVERY = 300                 # seconds between measurements of the home directory
-ROTATE_AT = 20 * 1024 * 1024     # bytes: then usage.jsonl becomes usage.jsonl.1
+HOME_EVERY = 300  # seconds between measurements of the home directory
+ROTATE_AT = 20 * 1024 * 1024  # bytes: then usage.jsonl becomes usage.jsonl.1
 CG = "/sys/fs/cgroup"
 TICK = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
@@ -65,11 +66,11 @@ def memory():
     cur = read(os.path.join(CG, "memory.current")).strip()
     mx = read(os.path.join(CG, "memory.max")).strip()
     st = kv(os.path.join(CG, "memory.stat"))
-    if not cur.isdigit():                              # no cgroup v2: the whole machine
+    if not cur.isdigit():  # no cgroup v2: the whole machine
         mi = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in read("/proc/meminfo").splitlines() if l.split()[1:2]}
         return {"mem": mi.get("MemTotal", 0) - mi.get("MemAvailable", 0), "mem_limit": mi.get("MemTotal")}
     total = int(read("/proc/meminfo").split()[1]) * 1024
-    used = int(cur) - st.get("inactive_file", 0)       # what `docker stats` shows: without reclaimable cache
+    used = int(cur) - st.get("inactive_file", 0)  # what `docker stats` shows: without reclaimable cache
     return {"mem": max(used, 0), "mem_cache": st.get("file", 0), "mem_limit": int(mx) if mx.isdigit() else total}
 
 
@@ -107,8 +108,8 @@ def processes():
         stat = read(f"/proc/{pid}/stat")
         if ")" not in stat:
             continue
-        name = stat[stat.find("(") + 1:stat.rfind(")")]
-        f = stat[stat.rfind(")") + 2:].split()
+        name = stat[stat.find("(") + 1 : stat.rfind(")")]
+        f = stat[stat.rfind(")") + 2 :].split()
         try:
             ticks = int(f[11]) + int(f[12])
             rss = int(f[21]) * PAGE
@@ -128,8 +129,16 @@ def gpus():
     if not exe:
         return None
     try:
-        r = subprocess.run([exe, "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(
+            [
+                exe,
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -145,8 +154,17 @@ def gpus():
                 return float(x)
             except ValueError:
                 return None
-        out.append({"name": f[0], "util": num(f[1]), "mem": int(num(f[2]) or 0) * 1024 * 1024,
-                    "mem_total": int(num(f[3]) or 0) * 1024 * 1024, "power_w": num(f[4]), "temp": num(f[5])})
+
+        out.append(
+            {
+                "name": f[0],
+                "util": num(f[1]),
+                "mem": int(num(f[2]) or 0) * 1024 * 1024,
+                "mem_total": int(num(f[3]) or 0) * 1024 * 1024,
+                "power_w": num(f[4]),
+                "temp": num(f[5]),
+            }
+        )
     return out or None
 
 
@@ -199,13 +217,15 @@ def main():
             for pid, (name, ticks, rss) in now["procs"].items():
                 old = prev["procs"].get(pid)
                 if old and old[0] == name:
-                    pct = 100 * (ticks - old[1]) / TICK / dt      # of one CPU, like top
+                    pct = 100 * (ticks - old[1]) / TICK / dt  # of one CPU, like top
                     heavy.append((pct, rss, pid, name))
             heavy.sort(reverse=True)
             by_rss = sorted(heavy, key=lambda h: h[1], reverse=True)[:2]
             keep = {h[2]: h for h in heavy[:TOP] + by_rss}
-            rec["top"] = [{"pid": pid, "name": name, "cpu": round(pct, 1), "rss": rss, "cmd": cmdline(pid)}
-                          for pct, rss, pid, name in sorted(keep.values(), reverse=True)]
+            rec["top"] = [
+                {"pid": pid, "name": name, "cpu": round(pct, 1), "rss": rss, "cmd": cmdline(pid)}
+                for pct, rss, pid, name in sorted(keep.values(), reverse=True)
+            ]
             g = gpus()
             if g:
                 rec["gpu"] = g

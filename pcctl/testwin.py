@@ -17,7 +17,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 TEXT_H = 200
-MARKS = [(100, 300, (1.0, 0.0, 0.0)), (400, 500, (0.0, 1.0, 0.0)), (700, 350, (0.0, 0.0, 1.0))]   # x, y, rgb; 60x60
+MARKS = [(100, 300, (1.0, 0.0, 0.0)), (400, 500, (0.0, 1.0, 0.0)), (700, 350, (0.0, 0.0, 1.0))]  # x, y, rgb; 60x60
 MARK = 60
 
 
@@ -44,11 +44,16 @@ def main(argv):
         box.append(sw)
         # Colour marks as plain CSS-coloured widgets (no pycairo dependency).
         css = Gtk.CssProvider()
-        css.load_from_string(".pcctl-canvas { background: rgb(38,38,38); } "
-                             + " ".join(f".pcctl-mark{i} {{ background: rgb({int(r * 255)},{int(g * 255)},{int(b * 255)}); }}"
-                                        for i, (_x, _y, (r, g, b)) in enumerate(MARKS)))
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
-                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        css.load_from_string(
+            ".pcctl-canvas { background: rgb(38,38,38); } "
+            + " ".join(
+                f".pcctl-mark{i} {{ background: rgb({int(r * 255)},{int(g * 255)},{int(b * 255)}); }}"
+                for i, (_x, _y, (r, g, b)) in enumerate(MARKS)
+            )
+        )
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
         area = Gtk.Fixed()
         area.set_vexpand(True)
         area.add_css_class("pcctl-canvas")
@@ -57,7 +62,7 @@ def main(argv):
             mark.set_size_request(MARK, MARK)
             mark.add_css_class(f"pcctl-mark{i}")
             area.put(mark, x, y - TEXT_H)
-        if os.environ.get("PCCTL_TESTWIN_SPIN"):     # keep the monitor producing frames (debug aid)
+        if os.environ.get("PCCTL_TESTWIN_SPIN"):  # keep the monitor producing frames (debug aid)
             spin = Gtk.Spinner()
             spin.set_size_request(40, 40)
             spin.start()
@@ -67,22 +72,35 @@ def main(argv):
 
         kc = Gtk.EventControllerKey()
         kc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        kc.connect("key-pressed", lambda c, kv, code, st: (log(ev="key", name=Gdk.keyval_name(kv), state=int(st)),
-                                                          False)[1])
+        kc.connect(
+            "key-pressed", lambda c, kv, code, st: (log(ev="key", name=Gdk.keyval_name(kv), state=int(st)), False)[1]
+        )
         win.add_controller(kc)
         gc = Gtk.GestureClick()
         gc.set_button(0)
         gc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        gc.connect("pressed", lambda g, n, x, y: log(ev="press", button=g.get_current_button(), n=n,
-                                                     x=round(x, 2), y=round(y, 2),
-                                                     state=int(g.get_current_event_state())))
-        gc.connect("released", lambda g, n, x, y: log(ev="release", button=g.get_current_button(),
-                                                      x=round(x, 2), y=round(y, 2)))
+        gc.connect(
+            "pressed",
+            lambda g, n, x, y: log(
+                ev="press",
+                button=g.get_current_button(),
+                n=n,
+                x=round(x, 2),
+                y=round(y, 2),
+                state=int(g.get_current_event_state()),
+            ),
+        )
+        gc.connect(
+            "released",
+            lambda g, n, x, y: log(ev="release", button=g.get_current_button(), x=round(x, 2), y=round(y, 2)),
+        )
         win.add_controller(gc)
         sc = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
         sc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        sc.connect("scroll", lambda c, dx, dy: (log(ev="scroll", dx=dx, dy=dy,
-                                                    state=int(c.get_current_event_state())), False)[1])
+        sc.connect(
+            "scroll",
+            lambda c, dx, dy: (log(ev="scroll", dx=dx, dy=dy, state=int(c.get_current_event_state())), False)[1],
+        )
         win.add_controller(sc)
         mc = Gtk.EventControllerMotion()
         mc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -106,8 +124,14 @@ def main(argv):
         tv.grab_focus()
 
         def ready():
-            log(ev="ready", width=win.get_width(), height=win.get_height(), scale=win.get_scale_factor(),
-                text_h=TEXT_H, found_monitor=target is not None)
+            log(
+                ev="ready",
+                width=win.get_width(),
+                height=win.get_height(),
+                scale=win.get_scale_factor(),
+                text_h=TEXT_H,
+                found_monitor=target is not None,
+            )
             return False
 
         GLib.timeout_add(400, ready)

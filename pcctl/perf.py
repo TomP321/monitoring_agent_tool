@@ -33,13 +33,18 @@ DEFAULT_THRESHOLDS = {
     "nvme_temp_c": (70,),
 }
 
-_MIB = 1024 ** 2
+_MIB = 1024**2
 _SMOOTH_SECONDS = 10
 _EVENT_DELTA_SECONDS = 60
 _TOP_KEYS = ("top_cpu", "top_mem", "top_vram")
 _HISTORY_KEYS = (
-    "ts", "cpu_pct", "mem_used_mb", "gpu_util_pct",
-    "vram_used_mb", "cpu_temp_c", "gpu_temp_c",
+    "ts",
+    "cpu_pct",
+    "mem_used_mb",
+    "gpu_util_pct",
+    "vram_used_mb",
+    "cpu_temp_c",
+    "gpu_temp_c",
 )
 _NVME_SENSOR = re.compile(r"nvme\d+(?:_.*)?")
 _INTERPRETER = re.compile(rb"(?:python|pypy)[\d.]*|node(?:js)?|java")
@@ -119,7 +124,9 @@ def _memory():
     used = _difference(total, avail)
     swap_total = values.get(b"SwapTotal:")
     return {
-        "total_mb": _rounded(total), "used_mb": _rounded(used), "avail_mb": _rounded(avail),
+        "total_mb": _rounded(total),
+        "used_mb": _rounded(used),
+        "avail_mb": _rounded(avail),
         "pct": _percentage(used, total),
         "swap_used_mb": _rounded(_difference(swap_total, values.get(b"SwapFree:"))),
         "swap_total_mb": _rounded(swap_total),
@@ -132,8 +139,7 @@ def _temperature_paths():
         driver = _read(chip / "name").decode(errors="replace").strip()
         device = None
         if driver == "nvme":
-            device = next((part for part in reversed(chip.resolve().parts)
-                           if re.fullmatch(r"nvme\d+", part)), None)
+            device = next((part for part in reversed(chip.resolve().parts) if re.fullmatch(r"nvme\d+", part)), None)
         for path in sorted(chip.glob("temp*_input")):
             channel = path.name.removeprefix("temp").removesuffix("_input")
             label = _read(chip / f"temp{channel}_label").decode(errors="replace").strip().lower()
@@ -168,8 +174,9 @@ def _cpu_frequency(paths):
             count += weight
     if count:
         return round(total / count / 1000, 1)
-    mhz = [_number(line.partition(b":")[2]) for line in _read("/proc/cpuinfo").splitlines()
-           if line.startswith(b"cpu MHz")]
+    mhz = [
+        _number(line.partition(b":")[2]) for line in _read("/proc/cpuinfo").splitlines() if line.startswith(b"cpu MHz")
+    ]
     available = [value for value in mhz if value is not None and value > 0]
     return round(sum(available) / len(available), 1) if available else None
 
@@ -177,20 +184,35 @@ def _cpu_frequency(paths):
 def _process_stat(path):
     stat = _read(path, 4096)
     end = stat.rfind(b")")
-    fields = stat[end + 2:].split(None, 22)
+    fields = stat[end + 2 :].split(None, 22)
     if end == -1 or len(fields) <= 21:
         return None
     # After comm, fields start at state (field 3).
-    return (stat[stat.index(b"(") + 1:end], int(fields[11]) + int(fields[12]),
-            int(fields[19]), max(0, int(fields[21])))
+    return (
+        stat[stat.index(b"(") + 1 : end],
+        int(fields[11]) + int(fields[12]),
+        int(fields[19]),
+        max(0, int(fields[21])),
+    )
 
 
 def _interpreter_target(exe, args):
     if exe == b"java":
         target = {b"-jar", b"-m", b"--module"}
-        skip = {b"-cp", b"-classpath", b"--class-path", b"-p", b"--module-path",
-                b"--add-modules", b"--add-opens", b"--add-exports", b"--add-reads",
-                b"--limit-modules", b"--patch-module", b"--source"}
+        skip = {
+            b"-cp",
+            b"-classpath",
+            b"--class-path",
+            b"-p",
+            b"--module-path",
+            b"--add-modules",
+            b"--add-opens",
+            b"--add-exports",
+            b"--add-reads",
+            b"--limit-modules",
+            b"--patch-module",
+            b"--source",
+        }
         inline = set()
     elif exe.startswith(b"node"):
         target = set()
@@ -243,16 +265,22 @@ class _ProcessInfoV1(ct.Structure):
 
 class _ProcessInfo(ct.Structure):
     _fields_ = _ProcessInfoV1._fields_ + [
-        ("gpu_instance_id", ct.c_uint), ("compute_instance_id", ct.c_uint),
+        ("gpu_instance_id", ct.c_uint),
+        ("compute_instance_id", ct.c_uint),
     ]
 
 
 def _gpu(index, name, util, used, total, temp, power, fan):
     return {
-        "index": index, "name": name, "util_pct": _rounded(util),
-        "vram_used_mb": _rounded(used), "vram_total_mb": _rounded(total),
-        "vram_pct": _percentage(used, total), "temp_c": _rounded(temp),
-        "power_w": _rounded(power), "fan_pct": _rounded(fan),
+        "index": index,
+        "name": name,
+        "util_pct": _rounded(util),
+        "vram_used_mb": _rounded(used),
+        "vram_total_mb": _rounded(total),
+        "vram_pct": _percentage(used, total),
+        "temp_c": _rounded(temp),
+        "power_w": _rounded(power),
+        "fan_pct": _rounded(fan),
     }
 
 
@@ -275,8 +303,7 @@ class _NVML:
         init = bind("Init_v2 Init")
         shutdown = bind("Shutdown")
         count = bind("DeviceGetCount_v2 DeviceGetCount", ct.POINTER(ct.c_uint))
-        handle = bind("DeviceGetHandleByIndex_v2 DeviceGetHandleByIndex",
-                      ct.c_uint, ct.POINTER(ct.c_void_p))
+        handle = bind("DeviceGetHandleByIndex_v2 DeviceGetHandleByIndex", ct.c_uint, ct.POINTER(ct.c_void_p))
         if not all((init, shutdown, count, handle)) or init() != 0:
             raise OSError("NVML initialization failed")
         close = weakref.finalize(self, shutdown)
@@ -296,8 +323,7 @@ class _NVML:
         self._process_queries = []
         for kind in ("Compute", "Graphics"):
             symbol = f"DeviceGet{kind}RunningProcesses"
-            for names, info_type in ((f"{symbol}_v3 {symbol}_v2", _ProcessInfo),
-                                     (symbol, _ProcessInfoV1)):
+            for names, info_type in ((f"{symbol}_v3 {symbol}_v2", _ProcessInfo), (symbol, _ProcessInfoV1)):
                 query = bind(names, device_type, ct.POINTER(ct.c_uint), ct.POINTER(info_type))
                 if query is not None:
                     self._process_queries.append((query, info_type))
@@ -310,9 +336,9 @@ class _NVML:
                 self._devices.append((index, None, None))
                 continue
             label = ct.create_string_buffer(96)
-            device_name = label.value.decode(errors="replace") if (
-                name and name(device, label, len(label)) == 0
-            ) else None
+            device_name = (
+                label.value.decode(errors="replace") if (name and name(device, label, len(label)) == 0) else None
+            )
             self._devices.append((index, device, device_name))
             # The driver initializes utilization and power telemetry on first use.
             self._query(self._util, device, _Utilization())
@@ -333,7 +359,7 @@ class _NVML:
                 rows = (info_type * count.value)()
                 status = query(device, ct.byref(count), rows)
                 if status == 0:
-                    for row in rows[:count.value]:
+                    for row in rows[: count.value]:
                         used = row.used_gpu_memory
                         if used != self._UNKNOWN_MEMORY:
                             # Compute and graphics may describe the same allocation.
@@ -355,14 +381,18 @@ class _NVML:
             temp = self._query(self._temp, device, ct.c_uint(), 0)
             power = self._query(self._power, device, ct.c_uint())
             fan = self._query(self._fan, device, ct.c_uint())
-            gpus.append(_gpu(
-                index, name, util.gpu if util is not None else None,
-                memory.used / _MIB if memory is not None else None,
-                memory.total / _MIB if memory is not None else None,
-                temp.value if temp is not None else None,
-                power.value / 1000 if power is not None else None,
-                fan.value if fan is not None else None,
-            ))
+            gpus.append(
+                _gpu(
+                    index,
+                    name,
+                    util.gpu if util is not None else None,
+                    memory.used / _MIB if memory is not None else None,
+                    memory.total / _MIB if memory is not None else None,
+                    temp.value if temp is not None else None,
+                    power.value / 1000 if power is not None else None,
+                    fan.value if fan is not None else None,
+                )
+            )
             memory_by_gpu[index] = self._process_memory(device)
         return gpus, memory_by_gpu
 
@@ -376,10 +406,15 @@ class _NvidiaSMI:
             return [], {}
         try:
             result = subprocess.run(
-                [self._command,
-                 "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed",
-                 "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, errors="replace", timeout=1,
+                [
+                    self._command,
+                    "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1,
             )
         except (OSError, subprocess.TimeoutExpired):
             return [], {}
@@ -443,8 +478,11 @@ class _LinuxReader:
                 "freq_mhz": _cpu_frequency(self._frequencies),
                 "temp_c": temps.get("cpu"),
             },
-            "mem": _memory(), "gpus": gpus, "temps": temps,
-            "top_cpu": self._top_cpu, "top_mem": self._top_mem,
+            "mem": _memory(),
+            "gpus": gpus,
+            "temps": temps,
+            "top_cpu": self._top_cpu,
+            "top_mem": self._top_mem,
             "top_vram": self._vram_processes(gpu_memory),
         }
 
@@ -477,16 +515,18 @@ class _LinuxReader:
                     else:
                         name = _process_name(pid, comm)
                     names[pid] = started, comm, name
-                    rows.append({"pid": pid, "name": name, "cpu_pct": _rounded(cpu),
-                                 "rss_mb": round(rss * self._page_mib, 1)})
+                    rows.append(
+                        {"pid": pid, "name": name, "cpu_pct": _rounded(cpu), "rss_mb": round(rss * self._page_mib, 1)}
+                    )
         except OSError:
             pass
 
         self._proc_time = now
         self._proc_ticks = stats
         self._proc_names = names
-        self._top_cpu = sorted((row for row in rows if row["cpu_pct"] is not None),
-                               key=lambda row: row["cpu_pct"], reverse=True)
+        self._top_cpu = sorted(
+            (row for row in rows if row["cpu_pct"] is not None), key=lambda row: row["cpu_pct"], reverse=True
+        )
         self._top_mem = sorted(rows, key=lambda row: row["rss_mb"], reverse=True)
 
     def _vram_processes(self, gpu_memory):
@@ -532,8 +572,14 @@ def _metric_rules(snap, thresholds):
     add("cpu_pct", cpu.get("pct"), "%", "cpu_delta_pct", "cpu_pct", leader="top_cpu")
     add("cpu_temp_c", cpu.get("temp_c"), "°C", "temp_delta_c", "temp_c")
     add("mem_used_mb", mem.get("used_mb"), "MB", "ram_delta_mb", leader="top_mem")
-    add("mem_pct", mem.get("pct"), "%", crossing="ram_pct",
-        hysteresis=thresholds["ram_hysteresis_pct"], leader="top_mem")
+    add(
+        "mem_pct",
+        mem.get("pct"),
+        "%",
+        crossing="ram_pct",
+        hysteresis=thresholds["ram_hysteresis_pct"],
+        leader="top_mem",
+    )
     add("swap_used_mb", mem.get("swap_used_mb"), "MB", "swap_delta_mb")
 
     for gpu in snap["gpus"]:
@@ -611,8 +657,16 @@ def _items(crossings, deltas, rules, snap, vram_leaders):
             process = None
         if process is not None:
             details.append(f"top: {_format_process(process, label)}")
-        result.append({"metric": metric, "from": _rounded(old), "to": _rounded(new),
-                       "unit": unit, "kind": kind, "detail": ", ".join(details)})
+        result.append(
+            {
+                "metric": metric,
+                "from": _rounded(old),
+                "to": _rounded(new),
+                "unit": unit,
+                "kind": kind,
+                "detail": ", ".join(details),
+            }
+        )
     return result
 
 
@@ -624,8 +678,16 @@ class PerfSampler:
     overrides use the keys in DEFAULT_THRESHOLDS. Use None to disable a delta or crossing.
     """
 
-    def __init__(self, interval: float = 2.0, history_seconds: int = 1800, proc_interval: float = 4.0,
-                 thresholds: dict | None = None, *, reader=None, clock=None):
+    def __init__(
+        self,
+        interval: float = 2.0,
+        history_seconds: int = 1800,
+        proc_interval: float = 4.0,
+        thresholds: dict | None = None,
+        *,
+        reader=None,
+        clock=None,
+    ):
         if interval <= 0 or history_seconds < 0 or proc_interval < 0:
             raise ValueError("interval must be positive and retention and process interval nonnegative")
         self._interval = float(interval)
@@ -689,8 +751,7 @@ class PerfSampler:
             if value is None:
                 smoothed[metric] = None
                 continue
-            readings = [sample[metric] for _, sample in self._smooth_window
-                        if sample.get(metric) is not None]
+            readings = [sample[metric] for _, sample in self._smooth_window if sample.get(metric) is not None]
             smoothed[metric] = sum(readings) / len(readings)
 
         snap["cpu"]["pct_avg"] = _rounded(smoothed["cpu_pct"])
@@ -704,9 +765,15 @@ class PerfSampler:
 
     def _record_history(self, now, snap):
         gpu = next((gpu for gpu in snap["gpus"] if gpu["index"] == 0), {})
-        row = (snap["ts"], snap["cpu"].get("pct"), snap["mem"].get("used_mb"),
-               gpu.get("util_pct"), gpu.get("vram_used_mb"),
-               snap["cpu"].get("temp_c"), gpu.get("temp_c"))
+        row = (
+            snap["ts"],
+            snap["cpu"].get("pct"),
+            snap["mem"].get("used_mb"),
+            gpu.get("util_pct"),
+            gpu.get("vram_used_mb"),
+            snap["cpu"].get("temp_c"),
+            gpu.get("temp_c"),
+        )
         self._history.append((now, row))
         while self._history[0][0] < now - self._history_seconds:
             self._history.popleft()
@@ -724,20 +791,24 @@ class PerfSampler:
         deltas = []
         if old_time <= cutoff:
             deltas, self._active_deltas = _deltas(
-                smoothed, previous, self._rules, self._active_deltas,
+                smoothed,
+                previous,
+                self._rules,
+                self._active_deltas,
             )
         items = _items(crossings, deltas, self._rules, snap, self._vram_leaders)
         if items:
             self._event_id += 1
-            self._events.append({"id": self._event_id, "ts": snap["ts"],
-                                 "text": " | ".join(map(_format_item, items)), "items": items})
+            self._events.append(
+                {"id": self._event_id, "ts": snap["ts"], "text": " | ".join(map(_format_item, items)), "items": items}
+            )
 
     def _snapshot(self, top):
         if self._latest is None:
             self._sample()
         snap = dict(self._latest)
         for key in _TOP_KEYS:
-            snap[key] = snap[key][:max(0, top)]
+            snap[key] = snap[key][: max(0, top)]
         return deepcopy(snap)
 
     def sample_now(self) -> dict:
@@ -797,8 +868,11 @@ class PerfSampler:
             if not crossings and not deltas and not force:
                 if not peek:
                     # A sensor that appears after baseline creation needs a first reading.
-                    new = {key: value for key, value in self._current.items()
-                           if value is not None and previous.get(key) is None}
+                    new = {
+                        key: value
+                        for key, value in self._current.items()
+                        if value is not None and previous.get(key) is None
+                    }
                     if new:
                         new_sides = {key: value for key, value in next_sides.items() if key[0] in new}
                         self._set_baseline(client, then, {**previous, **new}, {**sides, **new_sides})
@@ -806,14 +880,13 @@ class PerfSampler:
 
             items = _items(crossings, deltas, self._rules, self._latest, self._vram_leaders)
             if not peek:
-                values = {**previous, **{key: value for key, value in self._current.items()
-                                         if value is not None}}
+                values = {**previous, **{key: value for key, value in self._current.items() if value is not None}}
                 self._set_baseline(client, now, values, {**sides, **next_sides})
             return {"since_s": round(now - then, 1), "items": items, "snapshot": self._snapshot(3)}
 
     def events(self, since_id: int = 0, limit: int = 50) -> list[dict]:
         with self._lock:
-            return deepcopy([event for event in self._events if event["id"] > since_id][:max(0, limit)])
+            return deepcopy([event for event in self._events if event["id"] > since_id][: max(0, limit)])
 
 
 def _value(value, unit="", digits=0):
@@ -845,8 +918,7 @@ def _format_process(process, label):
 
 def format_snapshot(snap: dict, top: int = 3) -> str:
     cpu, mem = snap["cpu"], snap["mem"]
-    extras = [f"avg {_value(cpu.get('pct_avg'), '%')}",
-              f"max core {_value(cpu.get('core_max_pct'), '%')}"]
+    extras = [f"avg {_value(cpu.get('pct_avg'), '%')}", f"max core {_value(cpu.get('core_max_pct'), '%')}"]
     if cpu.get("temp_c") is not None:
         extras.append(_value(cpu["temp_c"], "°C"))
     swap = mem.get("swap_used_mb")
@@ -871,7 +943,7 @@ def format_snapshot(snap: dict, top: int = 3) -> str:
 
     groups = []
     for label, key in zip(("cpu", "ram", "vram"), _TOP_KEYS):
-        processes = snap[key][:max(0, top)]
+        processes = snap[key][: max(0, top)]
         if processes:
             groups.append(f"top {label}: " + ", ".join(_format_process(proc, label) for proc in processes))
     if groups:
@@ -880,9 +952,15 @@ def format_snapshot(snap: dict, top: int = 3) -> str:
 
 
 _METRIC_LABELS = {
-    "cpu_pct": "CPU", "cpu_temp_c": "CPU temp", "mem_used_mb": "RAM", "mem_pct": "RAM",
-    "swap_used_mb": "swap", "util_pct": "util", "vram_used_mb": "VRAM",
-    "vram_pct": "VRAM", "temp_c": "temp",
+    "cpu_pct": "CPU",
+    "cpu_temp_c": "CPU temp",
+    "mem_used_mb": "RAM",
+    "mem_pct": "RAM",
+    "swap_used_mb": "swap",
+    "util_pct": "util",
+    "vram_used_mb": "VRAM",
+    "vram_pct": "VRAM",
+    "temp_c": "temp",
 }
 
 

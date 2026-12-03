@@ -21,9 +21,9 @@ from gi.repository import GdkPixbuf, Gio, GLib, Gst  # noqa: E402
 
 from .desktop import SC, SC_PATH, DesktopError  # noqa: E402
 
-MIN_FREE_BYTES = 300_000_000         # stop (or refuse to start) below this much free space
-FORMATS = {"webm": (".webm", ".mkv"), "mp4": (".mp4", ".m4v", ".mov")}     # format -> file extensions
-H264_ENCODERS = ("nvenc", "openh264")                                       # in order of preference
+MIN_FREE_BYTES = 300_000_000  # stop (or refuse to start) below this much free space
+FORMATS = {"webm": (".webm", ".mkv"), "mp4": (".mp4", ".m4v", ".mov")}  # format -> file extensions
+H264_ENCODERS = ("nvenc", "openh264")  # in order of preference
 
 
 def format_of(path):
@@ -36,25 +36,41 @@ def encoder_chains(fmt, fps, threads, quantizer, h264_qp, limit_s, prefer="auto"
     """Candidate GStreamer chains (encoder ... muxer) for a format, best first: [(codec label, chain)].
     The encoder element is named `enc`. `available` tells whether an element exists (injectable for tests)."""
     if available is None:
-        available = lambda name: Gst.ElementFactory.find(name) is not None      # noqa: E731
+        available = lambda name: Gst.ElementFactory.find(name) is not None  # noqa: E731
     if fmt == "webm":
-        return [("vp8", f"vp8enc name=enc cpu-used=16 max-quantizer={quantizer} deadline=1 threads={threads} "
-                        f"static-threshold=1000 buffer-size=20000 keyframe-max-dist={fps * 4} ! queue ! webmmux")]
+        return [
+            (
+                "vp8",
+                f"vp8enc name=enc cpu-used=16 max-quantizer={quantizer} deadline=1 threads={threads} "
+                f"static-threshold=1000 buffer-size=20000 keyframe-max-dist={fps * 4} ! queue ! webmmux",
+            )
+        ]
     # The index of an MP4 file is written when the recording ends: reserving room for it at the start and
     # refreshing it every second keeps the file playable even if the daemon is killed half way through.
-    mux = (f"h264parse ! queue ! mp4mux reserved-max-duration={int((limit_s + 30) * 1e9)} "
-           f"reserved-moov-update-period=1000000000 reserved-bytes-per-sec={max(550, fps * 40)}")
+    mux = (
+        f"h264parse ! queue ! mp4mux reserved-max-duration={int((limit_s + 30) * 1e9)} "
+        f"reserved-moov-update-period=1000000000 reserved-bytes-per-sec={max(550, fps * 40)}"
+    )
     chains = {
-        "nvenc": ("nvh264enc", f"video/x-raw,format=NV12 ! nvh264enc name=enc preset=p4 tune=high-quality "
-                               f"rc-mode=constqp qp-const={h264_qp} gop-size={fps * 4} bframes=0 ! {mux}"),
-        "openh264": ("openh264enc", f"video/x-raw,format=I420 ! openh264enc name=enc usage-type=screen "
-                                    f"rate-control=off qp-min={h264_qp} qp-max={h264_qp} complexity=low "
-                                    f"multi-thread={threads} gop-size={fps * 4} ! {mux}")}
+        "nvenc": (
+            "nvh264enc",
+            f"video/x-raw,format=NV12 ! nvh264enc name=enc preset=p4 tune=high-quality "
+            f"rc-mode=constqp qp-const={h264_qp} gop-size={fps * 4} bframes=0 ! {mux}",
+        ),
+        "openh264": (
+            "openh264enc",
+            f"video/x-raw,format=I420 ! openh264enc name=enc usage-type=screen "
+            f"rate-control=off qp-min={h264_qp} qp-max={h264_qp} complexity=low "
+            f"multi-thread={threads} gop-size={fps * 4} ! {mux}",
+        ),
+    }
     order = [prefer] if prefer in chains else list(H264_ENCODERS)
     out = [(f"h264 ({name})", chains[name][1]) for name in order if available(chains[name][0])]
     if not out:
         raise DesktopError("no H.264 encoder is available here (nvh264enc, openh264enc): record to .webm instead")
     return out
+
+
 MAX_ACTIVE = 4
 FINISHED_KEPT = 30
 
@@ -62,16 +78,16 @@ FINISHED_KEPT = 30
 class Recording:
     def __init__(self, rid, monitor, path, fps, limit_s, size, who, client):
         self.id, self.monitor, self.path, self.fps, self.limit_s = rid, monitor, path, fps, limit_s
-        self.size = size                      # (width, height) of the video
-        self.who, self.client = who, client   # agent {"kind", "key"} (or None) and client name that started it
+        self.size = size  # (width, height) of the video
+        self.who, self.client = who, client  # agent {"kind", "key"} (or None) and client name that started it
         self.format, self.codec = format_of(path) or "webm", None
         self.started = time.time()
         self.t0 = time.monotonic()
         self.first_frame_t = self.last_frame_t = None
         self.frames = 0
-        self.ended = None                     # monotonic time at which it stopped
-        self.stop_reason = None               # set to ask the watcher thread to end the recording
-        self.stopped_by = None                # whoever asked (opaque to this module), None if it ended by itself
+        self.ended = None  # monotonic time at which it stopped
+        self.stop_reason = None  # set to ask the watcher thread to end the recording
+        self.stopped_by = None  # whoever asked (opaque to this module), None if it ended by itself
         self.reason = None
         self.error = None
         self.pipeline = self.sc = self.sub = None
@@ -86,11 +102,23 @@ class Recording:
             size = os.path.getsize(self.path)
         except OSError:
             size = 0
-        out = {"id": self.id, "active": self.ended is None, "monitor": self.monitor.index,
-               "connector": self.monitor.connector, "path": self.path, "format": self.format,
-               "codec": self.codec, "fps": self.fps,
-               "width": self.size[0], "height": self.size[1], "started": round(self.started, 3),
-               "seconds": round(end - self.t0, 2), "limit_s": self.limit_s, "frames": self.frames, "bytes": size}
+        out = {
+            "id": self.id,
+            "active": self.ended is None,
+            "monitor": self.monitor.index,
+            "connector": self.monitor.connector,
+            "path": self.path,
+            "format": self.format,
+            "codec": self.codec,
+            "fps": self.fps,
+            "width": self.size[0],
+            "height": self.size[1],
+            "started": round(self.started, 3),
+            "seconds": round(end - self.t0, 2),
+            "limit_s": self.limit_s,
+            "frames": self.frames,
+            "bytes": size,
+        }
         if self.reason:
             out["reason"] = self.reason
         if self.error:
@@ -140,8 +168,18 @@ class Recorder:
         return path
 
     # ------------------------------------------------------------------ start
-    def start(self, monitor=None, fps=None, seconds=None, max_side=None, path=None, who=None, client=None,
-              format=None, watch=False):
+    def start(
+        self,
+        monitor=None,
+        fps=None,
+        seconds=None,
+        max_side=None,
+        path=None,
+        who=None,
+        client=None,
+        format=None,
+        watch=False,
+    ):
         d = self.desktop
         mons = d.sess["mons"] if d.sess is not None else d.read_layout()
         m = d.choose(mons, monitor) if hasattr(d, "choose") else d.pick(mons, monitor)
@@ -178,7 +216,7 @@ class Recorder:
                 f = max_side / max(w, h)
                 w, h = max(2, round(w * f / 2) * 2), max(2, round(h * f / 2) * 2)
                 scale = f"videoscale ! video/x-raw,width={w},height={h} ! "
-            elif fmt == "mp4" and (w % 2 or h % 2):        # H.264 wants even sides
+            elif fmt == "mp4" and (w % 2 or h % 2):  # H.264 wants even sides
                 w, h = w - w % 2, h - h % 2
                 scale = f"videoscale ! video/x-raw,width={w},height={h} ! "
             self.n += 1
@@ -186,8 +224,13 @@ class Recorder:
             rec.watch = bool(watch)
             try:
                 threads = max(1, min(os.cpu_count() or 1, 8))
-                self._launch(rec, scale, encoder_chains(fmt, fps, threads, rec_q, h264_qp, limit,
-                                                        str(self.cfg.get("record_h264_encoder") or "auto")))
+                self._launch(
+                    rec,
+                    scale,
+                    encoder_chains(
+                        fmt, fps, threads, rec_q, h264_qp, limit, str(self.cfg.get("record_h264_encoder") or "auto")
+                    ),
+                )
             except Exception:
                 self._teardown(rec)
                 try:
@@ -204,26 +247,39 @@ class Recorder:
     def _launch(self, rec, scale, chains):
         d, m = self.desktop, rec.monitor
         rec.sc = d._call(SC, SC_PATH, SC, "CreateSession", GLib.Variant("(a{sv})", ({},))).unpack()[0]
-        stream = d._call(SC, rec.sc, SC + ".Session", "RecordMonitor",
-                         GLib.Variant("(sa{sv})", (m.connector, {"cursor-mode": GLib.Variant("u", 1)}))).unpack()[0]
+        stream = d._call(
+            SC,
+            rec.sc,
+            SC + ".Session",
+            "RecordMonitor",
+            GLib.Variant("(sa{sv})", (m.connector, {"cursor-mode": GLib.Variant("u", 1)})),
+        ).unpack()[0]
         got, box = threading.Event(), []
-        rec.sub = d.bus.signal_subscribe(SC, SC + ".Stream", "PipeWireStreamAdded", stream, None,
-                                         Gio.DBusSignalFlags.NONE,
-                                         lambda _c, _s, _p, _i, _sig, params: (box.append(params.unpack()[0]),
-                                                                               got.set()))
+        rec.sub = d.bus.signal_subscribe(
+            SC,
+            SC + ".Stream",
+            "PipeWireStreamAdded",
+            stream,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            lambda _c, _s, _p, _i, _sig, params: (box.append(params.unpack()[0]), got.set()),
+        )
         d._call(SC, rec.sc, SC + ".Session", "Start")
         if not got.wait(4):
             raise DesktopError(f"Mutter did not provide a stream for monitor {m.connector}")
         threads = max(1, min(os.cpu_count() or 1, 8))
         location = rec.path.replace("\\", "\\\\").replace('"', '\\"')
         failure = None
-        for codec, chain in chains:          # e.g. the graphics card's encoder first, a software one if it fails
+        for codec, chain in chains:  # e.g. the graphics card's encoder first, a software one if it fails
             try:
-                self._play(rec, f"pipewiresrc path={box[0]} do-timestamp=true keepalive-time=1000 resend-last=true ! "
-                                f"video/x-raw,max-framerate={rec.fps}/1 ! "
-                                f"videoconvert chroma-mode=none dither=none matrix-mode=output-only "
-                                f"n-threads={threads} ! {scale}queue max-size-buffers=8 leaky=downstream ! "
-                                f'{chain} ! filesink location="{location}"')
+                self._play(
+                    rec,
+                    f"pipewiresrc path={box[0]} do-timestamp=true keepalive-time=1000 resend-last=true ! "
+                    f"video/x-raw,max-framerate={rec.fps}/1 ! "
+                    f"videoconvert chroma-mode=none dither=none matrix-mode=output-only "
+                    f"n-threads={threads} ! {scale}queue max-size-buffers=8 leaky=downstream ! "
+                    f'{chain} ! filesink location="{location}"',
+                )
                 rec.codec = codec
                 return
             except (DesktopError, GLib.Error) as e:
@@ -253,8 +309,9 @@ class Recorder:
         change, _state, _pending = rec.pipeline.get_state(5 * Gst.SECOND)
         if change == Gst.StateChangeReturn.FAILURE:
             msg = rec.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR)
-            raise DesktopError("the recording pipeline did not start"
-                               + (f": {msg.parse_error()[0].message}" if msg else ""))
+            raise DesktopError(
+                "the recording pipeline did not start" + (f": {msg.parse_error()[0].message}" if msg else "")
+            )
 
     # ------------------------------------------------------------------ running
     def _watch(self, rec):
@@ -306,8 +363,10 @@ class Recorder:
             self.finished.append(rec)
             del self.finished[:-FINISHED_KEPT]
         info = rec.info()
-        self.log(f"recording {rec.id} stopped ({reason}{': ' + error if error else ''}): {info['seconds']} s, "
-                 f"{info['frames']} frames, {info['bytes'] // 1000} kB")
+        self.log(
+            f"recording {rec.id} stopped ({reason}{': ' + error if error else ''}): {info['seconds']} s, "
+            f"{info['frames']} frames, {info['bytes'] // 1000} kB"
+        )
         try:
             self.on_finish(rec)
         except Exception as e:
@@ -383,8 +442,11 @@ class Recorder:
 
     def status(self):
         with self.lock:
-            return {"active": [r.info() for r in self.active.values()],
-                    "finished": [r.info() for r in self.finished[-10:]], "directory": self.directory()}
+            return {
+                "active": [r.info() for r in self.active.values()],
+                "finished": [r.info() for r in self.finished[-10:]],
+                "directory": self.directory(),
+            }
 
 
 # ---------------------------------------------------------------------------------------------- frames
@@ -396,8 +458,10 @@ def frames(path, count=6, max_side=768, quality=80):
     if not os.path.isfile(path):
         raise DesktopError(f"no such file: {path}")
     count = max(1, min(int(count), 24))
-    pipe = Gst.parse_launch("filesrc name=src ! decodebin ! videoconvert ! video/x-raw,format=RGB ! "
-                            "appsink name=out sync=false max-buffers=1")
+    pipe = Gst.parse_launch(
+        "filesrc name=src ! decodebin ! videoconvert ! video/x-raw,format=RGB ! "
+        "appsink name=out sync=false max-buffers=1"
+    )
     pipe.get_by_name("src").set_property("location", path)
     sink = pipe.get_by_name("out")
     try:
@@ -412,7 +476,7 @@ def frames(path, count=6, max_side=768, quality=80):
         for i in range(count):
             t = int(duration * (i + 0.5) / count) if duration else 0
             if i and not duration:
-                break                       # an unfinished file has no duration: only its first frame
+                break  # an unfinished file has no duration: only its first frame
             if not pipe.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE, t):
                 continue
             pipe.get_state(10 * Gst.SECOND)
@@ -429,8 +493,9 @@ def frames(path, count=6, max_side=768, quality=80):
                 data = bytes(mi.data)
             finally:
                 buf.unmap(mi)
-            pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, w, h,
-                                                 len(data) // h)
+            pb = GdkPixbuf.Pixbuf.new_from_bytes(
+                GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, w, h, len(data) // h
+            )
             if max_side and max(w, h) > max_side:
                 f = max_side / max(w, h)
                 pb = pb.scale_simple(max(1, round(w * f)), max(1, round(h * f)), GdkPixbuf.InterpType.BILINEAR)
