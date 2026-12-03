@@ -12,7 +12,7 @@ public issue for it. You get an answer within a week.
 | The host's files | no host folder is mounted in the containers agents work in | `COMPOSE` in [`sandboxctl`](sandbox/sandboxctl) |
 | One session or task from another | each has its own container, home and network; no traffic between them | [`sandbox-launcher`](sandbox/image/lib/sandboxd/launcher/containers.py) |
 | The record of what agents did | a separate container copies it out through read-only mounts; its copy only grows | [`sandbox-monitor`](sandbox/image/lib/sandboxd/monitor/service.py) |
-| The keys that open the sandbox | checked by the proxy and again by the gateway against SHA-256 digests; agents never see them | [`gateway.py`](pcctl/gateway.py) |
+| The keys that open the sandbox | checked by the proxy and again by the gateway against SHA-256 digests; agents never see them | [`gateway/`](pcctl/gateway/README.md) |
 | Docker | only the `launcher` holds the Docker socket, on a network agents cannot reach | [`sandbox-launcher`](sandbox/image/lib/sandboxd/launcher/docker.py) |
 | The image | built from a list, audited for credentials and identities before every push; releases carry a build attestation | [docs/build](sandbox/docs/build/README.md) |
 

@@ -83,7 +83,7 @@ task action=list
 ```
 
 The agent finds the files in `in/` and leaves its own in `out/`: they come back in the answer (up to 8 MB each,
-24 MB in all; larger ones as links). Source: [`tasks.py`](../../../pcctl/tasks.py), [`gateway.py`](../../../pcctl/gateway.py).
+24 MB in all; larger ones as links). Source: [`tasks/`](../../../pcctl/tasks/README.md), [`gateway/`](../../../pcctl/gateway/README.md).
 
 ## One container per session and per task
 

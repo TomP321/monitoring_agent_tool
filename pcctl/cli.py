@@ -7,7 +7,8 @@ import os
 import sys
 import time
 
-from . import __version__, config
+from . import __version__
+from . import configuration as config
 from .client import Client, DaemonError, DaemonUnavailable
 
 EPILOG = """\

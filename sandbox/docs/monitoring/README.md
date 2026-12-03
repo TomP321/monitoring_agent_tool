@@ -52,4 +52,4 @@ The monitor completes a folder two minutes after the session goes quiet.
 
 Source: [`sandbox-monitor`](../../image/bin/sandbox-monitor), [`sandbox-exectrace`](../../image/bin/sandbox-exectrace),
 [`sandbox-recorder`](../../image/bin/sandbox-recorder), [`sandbox-usage`](../../image/bin/sandbox-usage),
-[`sessionlog.py`](../../../pcctl/sessionlog.py).
+[`sessionlog/`](../../../pcctl/sessionlog/README.md).

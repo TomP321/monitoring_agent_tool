@@ -26,7 +26,7 @@ def main(argv=None) -> int      # runs the Adw.Application, returns its exit sta
 ## Data sources (already implemented, use them, do not reimplement)
 
 ```python
-from pcctl import journal, config
+from pcctl import journal, configuration as config
 from pcctl.client import Client, DaemonError, DaemonUnavailable
 
 c = Client("panel", autostart=True, timeout=3.0)

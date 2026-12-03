@@ -54,12 +54,12 @@ bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org    
 | The agents' monitor | [docs](docs/README.md#the-agents-monitor) |
 | The "agent at work" band | [docs](docs/README.md#the-band), [`pcctl/overlay.py`](pcctl/overlay.py), [extension](docs/specs/extension.md) |
 | Screen recording | [docs](docs/README.md#screen-recording), [`pcctl/recorder.py`](pcctl/recorder.py) |
-| Activity journal | [docs](docs/README.md#activity-journal), [`pcctl/journal.py`](pcctl/journal.py), [`pcctl/activity.py`](pcctl/activity.py) |
-| Agents and the panel | [docs](docs/README.md#agents-and-the-panel), [`pcctl/agents.py`](pcctl/agents.py), [panel](docs/specs/panel.md) |
+| Activity journal | [docs](docs/README.md#activity-journal), [`pcctl/journal/README.md`](pcctl/journal/README.md), [`pcctl/activity.py`](pcctl/activity.py) |
+| Agents and the panel | [docs](docs/README.md#agents-and-the-panel), [`pcctl/agents/README.md`](pcctl/agents/README.md), [panel](docs/specs/panel.md) |
 | Performance notes to agents | [`pcctl/perf.py`](pcctl/perf.py), [spec](docs/specs/perf.md) |
 | What `ensure` installs, and where | [docs](docs/README.md#persistence), [`pcctl/ensure.py`](pcctl/ensure.py) |
-| Settings, logs, uninstall, tests | [docs](docs/README.md#settings), [`pcctl/config.py`](pcctl/config.py) |
-| MCP server (stdio and HTTP) | [`pcctl/mcp.py`](pcctl/mcp.py), [`pcctl/gateway.py`](pcctl/gateway.py) |
+| Settings, logs, uninstall, tests | [docs](docs/README.md#settings), [`pcctl/configuration.py`](pcctl/configuration.py) |
+| MCP server (stdio and HTTP) | [`pcctl/mcp/README.md`](pcctl/mcp/README.md), [`pcctl/gateway/README.md`](pcctl/gateway/README.md) |
 | The Docker sandbox | [sandbox/](sandbox/README.md) |
 | Security: what is protected and what is not | [SECURITY.md](SECURITY.md) |
 | Contributing, releases, changes | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) |

@@ -30,6 +30,10 @@ MYPY_PYTHON ?= 3.9
 types:
 	mypy --strict --python-version $(MYPY_PYTHON) sandbox/src/sandboxctl
 	mypy --strict --python-version 3.12 sandbox/image/lib/sandboxd
+	mypy --strict --python-version 3.12 --follow-imports=silent \
+		pcctl/activity.py pcctl/agent.py pcctl/agents pcctl/client.py pcctl/configuration.py \
+		pcctl/configuration_values.py pcctl/hook.py pcctl/journal pcctl/keys.py pcctl/shell.py pcctl/videos.py \
+		pcctl/mcp pcctl/gateway pcctl/tasks pcctl/taskview pcctl/sessionlog
 
 # Package the sources and resources, not caches, as an executable standard-library zipapp.
 sandboxctl:

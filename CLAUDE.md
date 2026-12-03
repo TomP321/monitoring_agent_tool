@@ -54,8 +54,9 @@ docs/, sandbox/docs/         guides; every package also has its own README.md (Â
 1. **Heavy or optional modules are imported inside the function that uses them**: `gi` and its repositories,
    `ssl`, `http.server`, `subprocess`-heavy helpers on the path of `pcctl hook`. The top of a module holds the
    standard library it always needs, its own package, and names used only in annotations.
-2. The measure is the start time of `pcctl hook` and `pcctl mcp`: a change that makes them import more is a
-   regression.
+2. The measure is the start time of `pcctl hook`, which runs on every tool call: a change that makes it import
+   more is a regression. `pcctl mcp` starts once per agent session: it may import what another rule asks for
+   (`dataclasses`, `pathlib`), never a heavy or optional module (`gi`, `ssl`, `http.server`).
 
 ## 4. Errors
 

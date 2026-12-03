@@ -1,45 +1,35 @@
-"""Agent hooks (Claude Code and Codex share the same hook contract).
-
-  pcctl hook session-start      -> one-line reminder that the tool exists + current hardware load
-  pcctl hook prompt             -> performance changes since this session last heard about them (if any)
-  pcctl hook pre-tool           -> nothing to say; the daemon learns which tool call is starting
-  pcctl hook post-tool          -> performance changes, as PostToolUse JSON (additionalContext)
-  pcctl hook tool-failed        -> nothing to say (PostToolUseFailure: a tool call that ended in an error)
-  pcctl hook notify             -> nothing to say (Notification: the agent is waiting for the user)
-  pcctl hook stop               -> nothing to say; tells the daemon this agent's turn is over
-  pcctl hook session-end        -> nothing to say
-
-Every event also tells the daemon what the agent is doing outside pcctl (the command it ran, the file it
-changed, the prompt it got: see activity.py), which goes to the activity journal and to the live state shown
-by `pcctl agents` and the panel. And it drives the "agent at work" band (see overlay.py): a tool call keeps
-it alive while the agent is busy, the end of a turn or a new prompt takes it down.
-
-A hook must never slow down or break the agent: short socket timeout, no daemon autostart on the hot path,
-always exit 0, print nothing when there is nothing to say.
-"""
+"""Agent hook entry point for journaling, live state and performance notes."""
 
 import json
 import os
 import socket
 import sys
+from types import MappingProxyType
 
-from . import activity, agent as agent_mod, config
+from . import activity
+from . import agent as agent_mod
+from . import configuration_values as config
 
-BAND = {
-    "prompt": "end",
-    "stop": "end",
-    "session-end": "end",
-    "pre-tool": "alive",
-    "post-tool": "alive",
-    "tool-failed": "alive",
-}
+BAND = MappingProxyType(
+    {
+        "prompt": "end",
+        "stop": "end",
+        "session-end": "end",
+        "pre-tool": "alive",
+        "post-tool": "alive",
+        "tool-failed": "alive",
+    }
+)
 
 
-def _ask(method, params, timeout=0.6):
+def ask(
+    method: str, params: dict[str, object], timeout: float = 0.6, *, socket_path: str | None = None
+) -> dict[str, str] | None:
+    """Send a hook request with the short socket deadline."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
-        s.connect(config.SOCKET)
+        s.connect(socket_path or config.SOCKET)
         s.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\n")
         buf = b""
         while not buf.endswith(b"\n"):
@@ -47,75 +37,96 @@ def _ask(method, params, timeout=0.6):
             if not chunk:
                 break
             buf += chunk
-        return json.loads(buf).get("result")
+        return json.loads(buf).get("result")  # type: ignore[no-any-return]
     finally:
         s.close()
 
 
-def _offline(cfg, ops, who, **about):
+def offline(
+    cfg: dict[str, object], ops: list[activity.Wire], who: agent_mod.Identity | None, *, state_dir: str, **about: object
+) -> None:
     """The daemon cannot be reached: keep the record anyway, writing the journal ourselves."""
     try:
         if who and ops and cfg.get("journal_tools", True):
             from . import journal
 
-            os.makedirs(config.STATE_DIR, mode=0o700, exist_ok=True)
-            book = journal.Journal(cfg)
+            os.makedirs(state_dir, mode=0o700, exist_ok=True)  # noqa: PTH103 - keep pathlib off the hot path
+            book = journal.Journal(cfg, path=config.join_path(state_dir, "activity.jsonl"))
             for o in ops:
-                book.write(activity.make_entry(o, who, **about))
+                book.write(
+                    activity.make_entry(
+                        o,
+                        who,
+                        client=about.get("client"),
+                        session=about.get("session"),
+                        cwd=about.get("cwd"),
+                        model=about.get("model"),
+                    )
+                )
     except Exception:
         pass
 
 
-def _trace(dump, *what):
+def trace(dump: str | None, *what: object) -> None:
+    """Append debugging output when the hook dump directory exists."""
     if dump:
         try:
-            with open(os.path.join(dump, "trace.log"), "a", encoding="utf-8") as f:
+            with open(os.path.join(dump, "trace.log"), "a", encoding="utf-8") as f:  # noqa: PTH123, PTH118
                 f.write(" ".join(str(w) for w in what) + "\n")
         except OSError:
             pass
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
+    """Run one agent hook, always returning success."""
     event = argv[0] if argv else ""
-    dump = os.path.join(config.STATE_DIR, "hook-dump")  # debugging aid: create the folder to switch it on
-    dump = dump if os.path.isdir(dump) else None
+    paths = config.path_values()
+    state_dir, socket_path = paths["STATE_DIR"], paths["SOCKET"]
+    dump = os.path.join(state_dir, "hook-dump")  # noqa: PTH118 - keep pathlib off the hot path
+
+    dump_dir = dump if os.path.isdir(dump) else None  # noqa: PTH112
     try:
-        data = {}
+        data: object = {}
         if not sys.stdin.isatty():
             raw = sys.stdin.read()
             if raw.strip():
                 data = json.loads(raw)
-                if dump:
-                    with open(os.path.join(dump, f"{event}.jsonl"), "a", encoding="utf-8") as f:
+                if dump_dir:
+                    with open(os.path.join(dump_dir, f"{event}.jsonl"), "a", encoding="utf-8") as f:  # noqa: PTH123, PTH118
                         f.write(raw.strip() + "\n")
         if event not in activity.EVENTS or not isinstance(data, dict):
             return 0
         session = str(data.get("session_id") or os.getppid())
         client = f"hook:{session}"
         who = agent_mod.detect()
-        cfg = config.load()
-        ops = []
+        cfg: dict[str, object] = config.load(paths["CONFIG_FILE"])
+        ops: list[activity.Wire] = []
         if who and cfg.get("journal", True):
             ops = activity.from_hook(event, data, text=bool(cfg.get("journal_text", True)))
-        about = {"client": client, "session": session, "cwd": data.get("cwd"), "model": data.get("model")}
-        params = dict(about, event=event, ops=ops, call=data.get("tool_use_id"))
+        about: dict[str, object] = {
+            "client": client,
+            "session": session,
+            "cwd": data.get("cwd"),
+            "model": data.get("model"),
+        }
+        params: dict[str, object] = dict(about, event=event, ops=ops, call=data.get("tool_use_id"))
         if who:
             params["agent"] = dict(who, event=BAND[event]) if event in BAND else dict(who)
-        _trace(dump, event, "ppid", os.getppid(), "who", who, "ops", [o.get("op") for o in ops])
+        trace(dump_dir, event, "ppid", os.getppid(), "who", who, "ops", [o.get("op") for o in ops])
         try:
-            res = _ask("hook", params, timeout=1.0 if event == "session-start" else 0.6)
+            res = ask("hook", params, timeout=1.0 if event == "session-start" else 0.6, socket_path=socket_path)
         except OSError as e:
-            _trace(dump, event, "daemon unreachable:", repr(e))
+            trace(dump_dir, event, "daemon unreachable:", repr(e))
             if event != "session-start":
-                _offline(cfg, [] if event == "pre-tool" else ops, who, **about)
+                offline(cfg, [] if event == "pre-tool" else ops, who, state_dir=state_dir, **about)
                 return 0
             from .client import start_daemon  # first use after boot: bring the daemon up
 
             start_daemon(wait=4.0)
             try:
-                res = _ask("hook", params, timeout=1.5)
+                res = ask("hook", params, timeout=1.5, socket_path=socket_path)
             except OSError:
-                _offline(cfg, ops, who, **about)
+                offline(cfg, ops, who, state_dir=state_dir, **about)
                 res = None
         if event == "session-start":
             text = (
@@ -139,5 +150,5 @@ def main(argv):
             elif event == "prompt":
                 sys.stdout.write(res["text"] + "\n")
     except Exception as e:
-        _trace(dump, event, "failed:", repr(e))
+        trace(dump_dir, event, "failed:", repr(e))
     return 0

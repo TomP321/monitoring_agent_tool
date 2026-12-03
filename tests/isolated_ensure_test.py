@@ -7,7 +7,8 @@ fake = sys.argv[1]
 os.environ["HOME"] = fake
 os.environ["CODEX_HOME"] = os.path.join(fake, ".codex")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pcctl import ensure, config
+from pcctl import ensure
+from pcctl import configuration as config
 
 assert ensure.CLAUDE_SETTINGS.startswith(fake) and ensure.CODEX_TOML.startswith(fake), "not isolated"
 R = lambda: ensure.Report()

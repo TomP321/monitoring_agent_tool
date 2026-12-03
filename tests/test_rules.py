@@ -13,8 +13,25 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOTS = (
     ROOT / "sandbox/src",
     ROOT / "sandbox/image/lib",
+    ROOT,
 )
 FILES = (
+    ROOT / "pcctl/activity.py",
+    ROOT / "pcctl/configuration.py",
+    ROOT / "pcctl/configuration_values.py",
+    ROOT / "pcctl/hook.py",
+    ROOT / "pcctl/agent.py",
+    ROOT / "pcctl/client.py",
+    ROOT / "pcctl/keys.py",
+    ROOT / "pcctl/shell.py",
+    ROOT / "pcctl/videos.py",
+    *(ROOT / "pcctl/agents").rglob("*.py"),
+    *(ROOT / "pcctl/journal").rglob("*.py"),
+    *(ROOT / "pcctl/mcp").rglob("*.py"),
+    *(ROOT / "pcctl/gateway").rglob("*.py"),
+    *(ROOT / "pcctl/tasks").rglob("*.py"),
+    *(ROOT / "pcctl/taskview").rglob("*.py"),
+    *(ROOT / "pcctl/sessionlog").rglob("*.py"),
     *(ROOT / "sandbox/src/sandboxctl").rglob("*.py"),
     *(ROOT / "sandbox/image/lib/sandboxd").rglob("*.py"),
     *(p for p in (ROOT / "sandbox/image/bin").glob("sandbox-*") if p.name != "sandbox-run"),
@@ -24,7 +41,7 @@ FILES = (
 
 def module_name(path):
     for root in PACKAGE_ROOTS:
-        if path.is_relative_to(root):
+        if path.is_relative_to(root) and (root != ROOT or path.is_relative_to(ROOT / "pcctl")):
             parts = path.relative_to(root).with_suffix("").parts
             return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
     return f"launchers.{path.name}"

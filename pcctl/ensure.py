@@ -24,7 +24,8 @@ import subprocess
 import sys
 import time
 
-from . import __version__, config
+from . import __version__
+from . import configuration as config
 
 HOME = config.HOME
 BIN = config.BIN

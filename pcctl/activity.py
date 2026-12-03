@@ -1,24 +1,18 @@
-"""What an agent does outside pcctl, as its hooks tell it: shell commands, file changes, reads, searches,
-web access, other tools, plus the prompts it receives, the end of its turns and the moments it waits for the
-user. Claude Code and Codex share the hook contract (a JSON object on stdin), with small differences that are
-absorbed here.
-
-`from_hook(event, data)` turns one hook payload into journal operations `{"op", "d", "err", "ms"}` (see
-journal.py for how they are rendered); `make_entry` completes one into a journal line. Pure functions,
-standard library only: the hook process must start fast and never fail.
-"""
+"""Translate agent hook events into redacted journal records."""
 
 import os
 import re
 import time
+
+type Wire = dict[str, object]
 
 TEXT_LIMIT = 500
 EVENTS = ("session-start", "prompt", "pre-tool", "post-tool", "tool-failed", "stop", "notify", "session-end")
 # Notifications that mean "the agent cannot go on without the user" (the others are informational).
 BLOCKING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation")
 
-_SECRETS = (
-    # well-known token shapes: keep the prefix so the line still says what kind of secret it was
+SECRETS = (
+    # Retain known token prefixes so the kind remains visible.
     (
         re.compile(
             r"\b(gh[pousr]_|github_pat_|sk-ant-|sk-proj-|sk-|xox[baprs]-|glpat-|AKIA|hf_|npm_)"
@@ -41,93 +35,106 @@ _SECRETS = (
 
 
 # A "prompt" the harness wrote, not the user: the result of a background task, a reminder, a local command.
-_AUTOMATIC = re.compile(r"\s*<(task-notification|system-reminder|agent-message|local-command-[a-z]+|command-name)\b")
+AUTOMATIC = re.compile(r"\s*<(task-notification|system-reminder|agent-message|local-command-[a-z]+|command-name)\b")
 
 
-def redact(text):
+def redact(text: object) -> str:
     """Blank out what looks like a credential: commands and prompts are kept in a file in the user's home."""
     text = str(text)
-    for pattern, repl in _SECRETS:
+    for pattern, repl in SECRETS:
         text = pattern.sub(repl, text)
     return text
 
 
-def clip(text, limit=TEXT_LIMIT):
+def clip(text: object, limit: int = TEXT_LIMIT) -> str:
+    """Clip text to the specified length."""
     text = str(text)
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _lines(text):
+def line_count(text: object) -> int:
+    """Count lines, excluding the empty line after a trailing newline."""
     text = str(text or "")
     return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
 
 
-def _abs(path, cwd):
+def absolute_path(path: object, cwd: object) -> str:
+    """Resolve a reported relative path against the agent working directory."""
     path = str(path or "")
-    return os.path.normpath(os.path.join(cwd, path)) if path and cwd and not os.path.isabs(path) else path
+    if path and cwd and not path.startswith("/"):
+        return os.path.normpath(os.path.join(cwd, path))  # type: ignore[call-overload, no-any-return]  # noqa: PTH118
+    return path
 
 
-def _patch_delta(tool_input, response):
+def patch_delta(tool_input: Wire, response: object) -> tuple[int, int]:
     """Lines added and removed by an edit: from the patch the agent reports, else from the strings it sent."""
     hunks = response.get("structuredPatch") if isinstance(response, dict) else None
     if isinstance(hunks, list) and hunks:
-        add = rem = 0
+        add: int = 0
+        rem: int = 0
         for h in hunks:
             for line in (h.get("lines") or []) if isinstance(h, dict) else []:
                 add += str(line).startswith("+")
                 rem += str(line).startswith("-")
         return add, rem
-    edits = tool_input.get("edits") if isinstance(tool_input.get("edits"), list) else [tool_input]
-    add = sum(_lines(e.get("new_string")) for e in edits if isinstance(e, dict))
-    rem = sum(_lines(e.get("old_string")) for e in edits if isinstance(e, dict))
+    reported_edits = tool_input.get("edits")
+    edits = reported_edits if isinstance(reported_edits, list) else [tool_input]
+    add = sum(line_count(e.get("new_string")) for e in edits if isinstance(e, dict))
+    rem = sum(line_count(e.get("old_string")) for e in edits if isinstance(e, dict))
     return add, rem
 
 
-def parse_patch(text, cwd=None):
+def parse_patch(text: object, cwd: object = None) -> list[Wire]:
     """Files touched by a Codex `apply_patch` envelope: [{"path", "kind", "add", "del", "to"?}]."""
-    out, cur = [], None
+    out: list[Wire] = []
+    cur: Wire | None = None
     for line in str(text or "").splitlines():
         m = re.match(r"\*\*\* (Add|Update|Delete) File: (.+)", line)
         if m:
             cur = {
-                "path": _abs(m.group(2).strip(), cwd),
+                "path": absolute_path(m.group(2).strip(), cwd),
                 "kind": {"Add": "create", "Update": "edit", "Delete": "delete"}[m.group(1)],
                 "add": 0,
                 "del": 0,
             }
             out.append(cur)
         elif cur is not None and line.startswith("*** Move to: "):
-            cur["to"] = _abs(line[13:].strip(), cwd)
+            cur["to"] = absolute_path(line[13:].strip(), cwd)
         elif cur is not None and line.startswith("+") and not line.startswith("+++"):
+            assert isinstance(cur["add"], int)
             cur["add"] += 1
         elif cur is not None and line.startswith("-") and not line.startswith("---"):
+            assert isinstance(cur["del"], int)
             cur["del"] += 1
     return out
 
 
-def _command(tool_input):
+def command_text(tool_input: Wire) -> str | None:
+    """Extract the reported shell command."""
     cmd = tool_input.get("command", tool_input.get("cmd"))
     if isinstance(cmd, (list, tuple)):  # ["bash", "-lc", "the command"]
         cmd = cmd[-1] if len(cmd) >= 3 and cmd[1] in ("-lc", "-c") else " ".join(map(str, cmd))
     return None if cmd is None else str(cmd)
 
 
-def tool_ops(data, text=True):
-    """Operations for one tool call (PreToolUse / PostToolUse / PostToolUseFailure payload). Empty for the
-    pcctl tools themselves: the daemon records those, with more detail."""
+def tool_ops(data: Wire, *, text: bool = True) -> list[Wire]:
+    """Translate one reported tool call, excluding requests the daemon records."""
     name = str(data.get("tool_name") or "")
-    ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    resp, cwd = data.get("tool_response"), data.get("cwd")
+    supplied = data.get("tool_input")
+    ti: Wire = supplied if isinstance(supplied, dict) else {}
+    resp = data.get("tool_response")
+    cwd = data.get("cwd")
+
     low = name.lower()
-    if not name or low.startswith("mcp__pc__") or low.startswith("pc."):
+    if not name or low.startswith(("mcp__pc__", "pc.")):
         return []
-    if low in ("bash", "shell", "exec", "exec_command", "local_shell", "unified_exec") and _command(ti) is not None:
-        cmd = _command(ti)
-        if cmd.lstrip().startswith("*** Begin Patch") or "apply_patch" in cmd[:40] and "*** Begin Patch" in cmd:
+    cmd = command_text(ti) if low in ("bash", "shell", "exec", "exec_command", "local_shell", "unified_exec") else None
+    if cmd is not None:
+        if cmd.lstrip().startswith("*** Begin Patch") or ("apply_patch" in cmd[:40] and "*** Begin Patch" in cmd):
             files = parse_patch(cmd, cwd)
             if files:
                 return [{"op": "edit", "d": f} for f in files]
-        d = {"chars": len(cmd)}
+        d: Wire = {"chars": len(cmd)}
         if text:
             d["cmd"] = clip(redact(cmd))
             if ti.get("description"):
@@ -138,32 +145,42 @@ def tool_ops(data, text=True):
             d["interrupted"] = True
         return [{"op": "shell", "d": d}]
     if low in ("apply_patch", "applypatch"):
-        files = parse_patch(ti.get("patch") or ti.get("input") or _command(ti) or "", cwd)
+        files = parse_patch(ti.get("patch") or ti.get("input") or command_text(ti) or "", cwd)
         return [{"op": "edit", "d": f} for f in files] or [{"op": "tool", "d": {"name": name}}]
     if low in ("edit", "multiedit", "write", "notebookedit"):
-        path = _abs(ti.get("file_path") or ti.get("filePath") or ti.get("notebook_path") or ti.get("path"), cwd)
-        _first = lambda *keys: next((ti[k] for k in keys if ti.get(k) is not None), None)  # noqa: E731
-        if "old_string" not in ti and _first("oldString", "old_text", "oldText") is not None:  # other spellings
+        path = absolute_path(
+            ti.get("file_path") or ti.get("filePath") or ti.get("notebook_path") or ti.get("path"), cwd
+        )
+
+        def first(*keys: str) -> object:
+            return next((ti[k] for k in keys if ti.get(k) is not None), None)
+
+        if "old_string" not in ti and first("oldString", "old_text", "oldText") is not None:  # other spellings
             ti = dict(
                 ti,
-                old_string=_first("oldString", "old_text", "oldText"),
-                new_string=_first("newString", "new_text", "newText") or "",
+                old_string=first("oldString", "old_text", "oldText"),
+                new_string=first("newString", "new_text", "newText") or "",
             )
         if low == "write":
             created = isinstance(resp, dict) and resp.get("type") == "create"
-            d = {"path": path, "kind": "create" if created else "write", "add": _lines(ti.get("content"))}
+            d = {"path": path, "kind": "create" if created else "write", "add": line_count(ti.get("content"))}
         elif low == "notebookedit":
             d = {"path": path, "kind": "notebook"}
         else:
-            add, rem = _patch_delta(ti, resp)
+            add, rem = patch_delta(ti, resp)
             d = {"path": path, "kind": "edit", "add": add, "del": rem}
         return [{"op": "edit", "d": d}]
     if low == "read":
-        return [{"op": "read", "d": {"path": _abs(ti.get("file_path") or ti.get("filePath") or ti.get("path"), cwd)}}]
+        return [
+            {
+                "op": "read",
+                "d": {"path": absolute_path(ti.get("file_path") or ti.get("filePath") or ti.get("path"), cwd)},
+            }
+        ]
     if low in ("grep", "glob"):
         d = {"tool": name, "pattern": clip(ti.get("pattern") or "", 200)}
         if ti.get("path"):
-            d["path"] = _abs(ti["path"], cwd)
+            d["path"] = absolute_path(ti["path"], cwd)
         return [{"op": "search", "d": d}]
     if low in ("webfetch", "web_fetch"):
         return [{"op": "web", "d": {"url": clip(redact(ti.get("url") or ""), 300)}}]
@@ -177,18 +194,18 @@ def tool_ops(data, text=True):
     d = {"name": name[:120]}
     if text:  # the most telling argument, when there is a short one
         for key in ("skill", "query", "url", "path", "file_path", "name", "description", "prompt", "command", "code"):
-            if isinstance(ti.get(key), str) and ti[key].strip():
-                d["arg"] = clip(redact(" ".join(ti[key].split())), 160)
+            argument = ti.get(key)
+            if isinstance(argument, str) and argument.strip():
+                d["arg"] = clip(redact(" ".join(argument.split())), 160)
                 break
     return [{"op": "tool", "d": d}]
 
 
-def from_hook(event, data, text=True):
-    """Journal operations for one hook event: a list of {"op", "d"} with optional "err" and "ms".
-    `text=False` keeps lengths and paths but not commands, prompts and messages."""
+def from_hook(event: str, data: object, *, text: bool = True) -> list[Wire]:
+    """Translate a hook event into its wire operations."""
     data = data if isinstance(data, dict) else {}
     if event in ("pre-tool", "post-tool", "tool-failed"):
-        ops = tool_ops(data, text)
+        ops = tool_ops(data, text=text)
         ms = data.get("duration_ms")
         for o in ops:
             if isinstance(ms, (int, float)) and event != "pre-tool":
@@ -197,16 +214,20 @@ def from_hook(event, data, text=True):
                 error = " ".join(str(data.get("error") or "failed").split())
                 code = re.match(r"Exit code (\d+)", error)
                 if code and o["op"] == "shell":
-                    o["d"]["exit"] = int(code.group(1))
+                    detail = o["d"]
+                    assert isinstance(detail, dict)
+                    detail["exit"] = int(code.group(1))
                     error = error[code.end() :].strip() or f"exit code {code.group(1)}"
                 if data.get("is_interrupt"):
-                    o["d"]["interrupted"] = True
+                    detail = o["d"]
+                    assert isinstance(detail, dict)
+                    detail["interrupted"] = True
                 o["err"] = clip(redact(error), 300) if text else "failed"
         return ops
     if event == "prompt":
         prompt = str(data.get("prompt") or "")
-        d = {"chars": len(prompt)}
-        auto = _AUTOMATIC.match(prompt)
+        d: Wire = {"chars": len(prompt)}
+        auto = AUTOMATIC.match(prompt)
         if auto:  # keep what it is about, not the markup around it
             d["auto"] = auto.group(1)
             summary = re.search(r"<summary>(.*?)</summary>", prompt, re.S)
@@ -231,11 +252,20 @@ def from_hook(event, data, text=True):
     return []
 
 
-def make_entry(op, who=None, client=None, session=None, cwd=None, model=None, now=None):
+def make_entry(
+    op: Wire,
+    who: object = None,
+    client: object = None,
+    session: object = None,
+    cwd: object = None,
+    model: object = None,
+    now: float | None = None,
+) -> Wire:
     """A complete journal line for an operation produced by `from_hook`."""
-    ms = op.get("ms") if isinstance(op.get("ms"), (int, float)) else None
+    candidate = op.get("ms")
+    ms = candidate if isinstance(candidate, (int, float)) else None
     started = (time.time() if now is None else now) - (ms or 0) / 1000
-    e = {"t": round(started, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started))}
+    e: Wire = {"t": round(started, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started))}
     if isinstance(who, dict) and who.get("kind"):
         e["agent"] = str(who["kind"])[:32]
         if who.get("key"):

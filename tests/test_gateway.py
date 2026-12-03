@@ -1,6 +1,9 @@
 """MCP gateway over HTTP: keys, sessions, the remote tools and file transfer, without a desktop or a daemon."""
 
 import base64
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
 import hashlib
 import http.client
 import json
@@ -122,7 +125,7 @@ class KeysTest(unittest.TestCase):
 
 class PathsTest(unittest.TestCase):
     def test_urls_and_paths(self):
-        home = gateway.HOME
+        home = str(Path.home())
         self.assertEqual(gateway.url_path(home + "/work/a b.stl"), "/files/home/work/a%20b.stl")
         self.assertEqual(gateway.url_path("/etc/hostname"), "/files/root/etc/hostname")
         self.assertEqual(gateway.from_url("home/work/x"), home + "/work/x")
@@ -144,12 +147,16 @@ class HttpTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.saved = (gateway.LockedClient, gateway.Client, gateway.HOME, gateway.JOBS_DIR)
-        cls.saved_sessions = gateway.sessionlog.ROOT
-        gateway.LockedClient = gateway.Client = FakeDaemon
-        gateway.HOME, gateway.JOBS_DIR = cls.tmp, os.path.join(cls.tmp, "jobs")
-        gateway.sessionlog.ROOT = os.path.join(cls.tmp, "sessions")
-        cls.gw = gateway.Gateway({KEY: "tester"})
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
+        for module, name in ((gateway.session, "LockedClient"), (gateway.http, "Client")):
+            transport = patch.object(module, name, FakeDaemon)
+            transport.start()
+            cls.addClassCleanup(transport.stop)
+        root = Path(cls.tmp)
+        settings = replace(
+            gateway.configuration.read(), home=root, jobs_dir=root / "jobs", sessions_dir=root / "sessions"
+        )
+        cls.gw = gateway.Gateway({KEY: "tester"}, settings=settings)
         handler = gateway.make_handler(cls.gw)
         handler.log_message = lambda *a: None  # no request log among the test results
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -161,9 +168,6 @@ class HttpTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
-        gateway.LockedClient, gateway.Client, gateway.HOME, gateway.JOBS_DIR = cls.saved
-        gateway.sessionlog.ROOT = cls.saved_sessions
-        shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
         self.sid = None
@@ -210,7 +214,7 @@ class HttpTest(unittest.TestCase):
     def test_each_session_gets_a_uuid4_folder_with_what_went_in_and_out(self):
         self.init("claude-code")
         self.assertRegex(self.sid, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-        d = os.path.join(gateway.sessionlog.ROOT, self.sid)
+        d = os.path.join(str(self.gw.settings.sessions_dir), self.sid)
         self.tool("files", action="write", path="w/in.txt", content="sent by the client\n")
         png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 20).decode()
         self.tool("files", action="write", path="w/p.png", content_base64=png)
@@ -415,8 +419,17 @@ class HeadlessTest(unittest.TestCase):
         from unittest import mock
         from pcctl import mcp
 
-        with mock.patch.object(mcp, "HEADLESS", True), mock.patch.object(gateway, "HEADLESS", True):
-            s = gateway.RemoteServer("anon-test", "admin", "127.0.0.1")
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch.object(gateway.session, "LockedClient", FakeDaemon),
+            mock.patch.object(mcp.configuration, "read_headless", return_value=True),
+        ):
+            s = gateway.RemoteServer(
+                "anon-test",
+                "admin",
+                "127.0.0.1",
+                settings=replace(gateway.configuration.read(), sessions_dir=Path(root)),
+            )
             s.log.begin = s.log.finish = s.log.call = lambda *a, **k: None
             init = s.handle(
                 {
@@ -449,10 +462,8 @@ class SessionContainerTest(HttpTest):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        from pcctl import tasks
-
         cls.gw.containers = True
-        cls.worker = gateway.Gateway({"w" * 24: "session"}, containers=False)
+        cls.worker = gateway.Gateway({"w" * 24: "session"}, containers=False, settings=cls.gw.settings)
         handler = gateway.make_handler(cls.worker)
         handler.log_message = lambda *a: None
         cls.whttpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -480,14 +491,17 @@ class SessionContainerTest(HttpTest):
         tok = os.path.join(cls.tmp, "launcher-token")
         with open(tok, "w") as f:
             f.write("t" * 20)
-        cls.saved_launcher = (tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE)
-        tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE = f"http://127.0.0.1:{cls.lhttpd.server_address[1]}", tok
+        cls.gw.settings = replace(
+            cls.gw.settings,
+            tasks=replace(
+                cls.gw.settings.tasks,
+                launcher_url=f"http://127.0.0.1:{cls.lhttpd.server_address[1]}",
+                launcher_token_file=tok,
+            ),
+        )
 
     @classmethod
     def tearDownClass(cls):
-        from pcctl import tasks
-
-        tasks.LAUNCHER, tasks.LAUNCHER_TOKEN_FILE = cls.saved_launcher
         for h in (cls.whttpd, cls.lhttpd):
             h.shutdown()
             h.server_close()

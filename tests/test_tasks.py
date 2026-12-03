@@ -1,6 +1,9 @@
 """Tasks for the machine's own agents: a message and files in, a message and files out (pcctl/tasks.py)."""
 
 import base64
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
 import json
 import os
 import shutil
@@ -32,12 +35,12 @@ class TaskTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        old = tasks.ROOT
-        tasks.ROOT = os.path.join(self.tmp, "tasks")
-        self.addCleanup(setattr, tasks, "ROOT", old)
-        old_limits = tasks.LIMITS
-        tasks.LIMITS = os.path.join(self.tmp, "limits.jsonl")
-        self.addCleanup(setattr, tasks, "LIMITS", old_limits)
+        self.settings = replace(
+            tasks.configuration.read(), root=Path(self.tmp) / "tasks", limits=Path(self.tmp) / "limits.jsonl"
+        )
+        settings_patch = patch.object(tasks.configuration, "read", side_effect=lambda: self.settings)
+        settings_patch.start()
+        self.addCleanup(settings_patch.stop)
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir)
         with open(os.path.join(bindir, "claude"), "w") as f:
@@ -68,7 +71,7 @@ class TaskTest(unittest.TestCase):
         done, code, msg, info = tasks.turn_result(d, meta, 1)
         self.assertEqual((done, code, msg, info["total_cost_usd"]), (True, 0, "done: make png", 0.01))
         tasks.turn_result(d, meta, 1)  # read twice: the limits are written down once
-        lim = [json.loads(x) for x in open(tasks.LIMITS)]
+        lim = [json.loads(x) for x in open(self.settings.limits)]
         self.assertEqual(len(lim), 2)  # start and end of the turn
         self.assertEqual(
             (lim[0]["source"], lim[0]["five_hour"]["used_pct"], lim[0]["seven_day"]["used_pct"]),
@@ -148,7 +151,7 @@ class LauncherTaskTest(unittest.TestCase):
                 calls.append(doc)
                 if test.refuse:
                     return self.reply({"error": "6 tasks are already running"}, 409)
-                d = os.path.join(tasks.ROOT, doc["task"])
+                d = os.path.join(test.settings.root, doc["task"])
                 test.proc = __import__("subprocess").Popen(
                     [
                         sys.executable,
@@ -176,9 +179,9 @@ class LauncherTaskTest(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         tok = os.path.join(self.tmp, "token")
         open(tok, "w").write("k" * 20)
-        for name, value in (("LAUNCHER", f"http://127.0.0.1:{srv.server_port}"), ("LAUNCHER_TOKEN_FILE", tok)):
-            self.addCleanup(setattr, tasks, name, getattr(tasks, name))
-            setattr(tasks, name, value)
+        self.settings = replace(
+            self.settings, launcher_url=f"http://127.0.0.1:{srv.server_port}", launcher_token_file=tok
+        )
 
     def test_turns_run_in_the_task_container_and_a_vanished_one_is_lost(self):
         d, meta, proc = tasks.create("claude", "hello", [], None, self.env)

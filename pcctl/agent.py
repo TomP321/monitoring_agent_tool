@@ -1,25 +1,24 @@
-"""Which AI agent is behind this process (stdlib only, cheap: used by hooks on every prompt and tool call).
-
-The answer is a small dict {"kind": "claude" | "codex" | "other", "key": "<kind>:<pid of the agent process>"}.
-The MCP server, the hooks and shell commands started by the same agent all descend from the same agent
-process, so they produce the same key: that is how the daemon knows that a "turn finished" hook belongs to the
-agent that was moving the mouse a moment ago.
-"""
+"""Recognize agents from their process ancestry."""
 
 import os
 
+type Identity = dict[str, str]
+type ProcessRecord = dict[str, str | int | float | None]
+type Process = tuple[int, str, list[str]]
+
+
 KINDS = ("claude", "codex", "other")
 NAMED = KINDS[:-1]  # the agents recognised by the name of their process
-_RUNTIMES = ("node", "nodejs", "bun", "deno")
+RUNTIMES = ("node", "nodejs", "bun", "deno")
 
 
-def _proc(pid):
-    """(parent pid, command name, argv) of a process, or None when it is gone."""
+def process(pid: int) -> Process | None:
+    """Read a process or return None when it is gone."""
     try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            stat = f.read().decode("utf-8", "replace")
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+        with open(f"/proc/{pid}/stat", "rb") as stream:  # noqa: PTH123 - avoid pathlib on the hook hot path
+            stat = stream.read().decode("utf-8", "replace")
+        with open(f"/proc/{pid}/cmdline", "rb") as stream:  # noqa: PTH123 - avoid pathlib on the hook hot path
+            argv = [a.decode("utf-8", "replace") for a in stream.read().split(b"\0") if a]
     except OSError:
         return None
     # The command name is in parentheses and may itself contain spaces or parentheses.
@@ -30,13 +29,14 @@ def _proc(pid):
         return None
 
 
-def _classify(comm, argv):
-    names = {comm, os.path.basename(argv[0]) if argv else ""}
+def classify(comm: str, argv: list[str]) -> str | None:
+    """Classify the executable or its script name."""
+    names = {comm, argv[0].rsplit("/", 1)[-1] if argv else ""}
     if "claude" in names:
         return "claude"
     if "codex" in names:  # the main binary only: codex-* helpers have a codex parent
         return "codex"
-    if names & set(_RUNTIMES) or comm == "MainThread":  # agents shipped as a JavaScript package
+    if names & set(RUNTIMES) or comm == "MainThread":  # agents shipped as a JavaScript package
         script = next((a for a in argv[1:] if not a.startswith("-")), "").lower()
         if "claude" in script:
             return "claude"
@@ -45,7 +45,7 @@ def _classify(comm, argv):
     return None
 
 
-def from_name(name):
+def from_name(name: str | None) -> str | None:
     """Agent kind suggested by a free-form client name (e.g. MCP clientInfo.name), or None."""
     name = (name or "").lower()
     for kind in ("claude", "codex"):
@@ -54,25 +54,23 @@ def from_name(name):
     return None
 
 
-def detect_pid(pid):
+def detect_pid(pid: int) -> Identity | None:
     """The nearest agent among a process and its ancestors, or None."""
-    for _ in range(16):
+    for unused_depth in range(16):
         if not isinstance(pid, int) or pid <= 1:
             break
-        info = _proc(pid)
+        info = process(pid)
         if info is None:
             break
-        ppid, comm, argv = info
-        kind = _classify(comm, argv)
+        kind = classify(info[1], info[2])
         if kind:
             return {"kind": kind, "key": f"{kind}:{pid}"}
-        pid = ppid
+        pid = info[0]
     return None
 
 
-def detect(hint=None, fallback=None):
-    """The nearest ancestor process that is an agent. `hint` is a client name used when the process tree does
-    not tell (an agent we do not know by name); `fallback` is the kind to report when nothing matches."""
+def detect(hint: str | None = None, fallback: str | None = None) -> Identity | None:
+    """Find the nearest agent ancestor or use a name or fallback hint."""
     found = detect_pid(os.getppid())
     if found:
         return found
@@ -82,9 +80,12 @@ def detect(hint=None, fallback=None):
     return None
 
 
-def _boot_time():
+def boot_time() -> float | None:
+    """Read the system boot timestamp."""
+    from pathlib import Path
+
     try:
-        with open("/proc/stat", encoding="ascii", errors="replace") as f:
+        with Path("/proc/stat").open(encoding="ascii", errors="replace") as f:
             for line in f:
                 if line.startswith("btime "):
                     return float(line.split()[1])
@@ -93,28 +94,26 @@ def _boot_time():
     return None
 
 
-def _started(pid, boot=None):
+def started(pid: int, boot: float | None = None) -> float | None:
     """Epoch time at which a process started, or None."""
-    boot = _boot_time() if boot is None else boot
+    from pathlib import Path
+
+    boot = boot_time() if boot is None else boot
     try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            stat = f.read().decode("utf-8", "replace")
+        stat = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
         ticks = int(stat[stat.rfind(")") + 2 :].split()[19])
         return boot + ticks / os.sysconf("SC_CLK_TCK") if boot is not None else None
     except (OSError, ValueError, IndexError):
         return None
 
 
-def scan(known=()):
-    """Agent processes running now: {key: {"kind", "key", "pid", "parent", "cwd", "started"}}.
+def scan(known: tuple[str, ...] | set[str] | list[str] = ()) -> dict[str, ProcessRecord]:
+    """Report agent processes, preferring identities already observed by hooks."""
+    from pathlib import Path
 
-    A process tree may hold several processes that look like the same agent (a launcher and the real one, or
-    helpers the agent starts under its own name). Hooks name the one nearest to them, so within such a chain
-    the keys in `known` (agents that have already reported something) win; when none is known, the outermost
-    process stands for the chain."""
-    found = {}
+    found: dict[int, tuple[str, int]] = {}
     try:
-        names = os.listdir("/proc")
+        names = [path.name for path in Path("/proc").iterdir()]
     except OSError:
         return {}
     for name in names:
@@ -122,25 +121,26 @@ def scan(known=()):
             continue
         pid = int(name)
         try:
-            with open(f"/proc/{pid}/comm", "rb") as f:
-                comm = f.read().decode("utf-8", "replace").strip()
+            comm = Path(f"/proc/{pid}/comm").read_bytes().decode("utf-8", "replace").strip()
         except OSError:
             continue
-        if comm not in NAMED and comm != "MainThread" and comm not in _RUNTIMES:
+        if comm not in NAMED and comm != "MainThread" and comm not in RUNTIMES:
             continue
-        info = _proc(pid)
+        info = process(pid)
         if info is None:
             continue
-        kind = _classify(info[1], info[2])
+        kind = classify(info[1], info[2])
         if kind:
             found[pid] = (kind, info[0])
-    known, boot, out = set(known), _boot_time(), {}
+    known_keys, boot = set(known), boot_time()
+    out: dict[str, ProcessRecord] = {}
 
-    def agent_above(pid):
+    def agent_above(pid: int) -> tuple[int, str] | None:
         """Nearest ancestor of `pid` that is itself an agent process: (pid, kind) or None."""
-        for _ in range(16):
+        for unused_depth in range(16):
             info = found.get(pid)
-            ppid = info[1] if info else (_proc(pid) or (0,))[0]
+            parent_process = process(pid) if info is None else None
+            ppid = info[1] if info else parent_process[0] if parent_process else 0
             if not isinstance(ppid, int) or ppid <= 1:
                 return None
             if ppid in found:
@@ -149,22 +149,22 @@ def scan(known=()):
         return None
 
     above = {pid: agent_above(pid) for pid in found}
-    for pid, (kind, _ppid) in found.items():
+    for pid, (kind, unused_parent) in found.items():
         key = f"{kind}:{pid}"
-        if key not in known:
+        if key not in known_keys:
             # same-kind relatives: hidden when one of them is known, or when this is not the outermost
             chain, up = [], above[pid]
             while up and up[1] == kind:
                 chain.append(up[0])
                 up = above.get(up[0])
-            below = [p for p in found if p != pid and found[p][0] == kind and _in_chain(p, pid, above, kind)]
-            if chain or any(f"{kind}:{p}" in known for p in below):
+            below = [p for p in found if p != pid and found[p][0] == kind and in_chain(p, pid, above, kind)]
+            if chain or any(f"{kind}:{p}" in known_keys for p in below):
                 continue
         parent = above[pid]
-        while parent and parent[1] == kind and f"{kind}:{parent[0]}" not in known:
+        while parent and parent[1] == kind and f"{kind}:{parent[0]}" not in known_keys:
             parent = above.get(parent[0])
         try:
-            cwd = os.readlink(f"/proc/{pid}/cwd")
+            cwd = os.readlink(f"/proc/{pid}/cwd")  # noqa: PTH115 - preserve raw link spelling
         except OSError:
             cwd = None
         out[key] = {
@@ -172,14 +172,14 @@ def scan(known=()):
             "key": key,
             "pid": pid,
             "cwd": cwd,
-            "started": _started(pid, boot),
+            "started": started(pid, boot),
             "parent": f"{parent[1]}:{parent[0]}" if parent and f"{parent[1]}:{parent[0]}" != key else None,
         }
     return out
 
 
-def _in_chain(pid, top, above, kind):
-    """True when `top` is reached from `pid` going up through agent processes of the same kind only."""
+def in_chain(pid: int, top: int, above: dict[int, tuple[int, str] | None], kind: str) -> bool:
+    """Check whether the same-kind ancestry reaches top."""
     up = above.get(pid)
     while up and up[1] == kind:
         if up[0] == top:

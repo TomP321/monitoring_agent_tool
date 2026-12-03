@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- pcctl's core and its sandbox side (configuration, journal, hooks, agents, MCP server, HTTP gateway, tasks,
+  session records) are typed packages that follow `CLAUDE.md`; the journal, the socket protocol, the MCP tools,
+  the task and session folders, the hooks and every command's output are unchanged, held by golden files.
+  `pcctl/config.py` is now `pcctl/configuration.py`.
+
 - Apply the repository rules to `sandboxctl` and `sandboxd`: explicit state, free functions, configuration snapshots,
   package documentation and mechanical rule checks, without changing their interfaces.
 

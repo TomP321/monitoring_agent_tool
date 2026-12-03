@@ -17,7 +17,7 @@ Four services, three of them from the same image:
 
 | Service | What it does | Source |
 |---|---|---|
-| `sandbox` | GNOME desktop without a screen, pcctl, Claude Code, Codex, Blender, FreeCAD, Firefox, LibreOffice, conda; the MCP gateway | [`sandbox-session`](../image/lib/sandboxd/session/service.py), [`gateway.py`](../../pcctl/gateway.py) |
+| `sandbox` | GNOME desktop without a screen, pcctl, Claude Code, Codex, Blender, FreeCAD, Firefox, LibreOffice, conda; the MCP gateway | [`sandbox-session`](../image/lib/sandboxd/session/service.py), [`gateway/`](../../pcctl/gateway/README.md) |
 | `launcher` | starts one container per MCP session and per task; the only one that talks to Docker | [`sandbox-launcher`](../image/lib/sandboxd/launcher/service.py) |
 | `monitor` | copies journal, program starts, usage, tokens and video where agents cannot reach | [`sandbox-monitor`](../image/lib/sandboxd/monitor/service.py) |
 | `proxy` | nginx-certbot: TLS (Let's Encrypt or a local CA), API-key check | [`sandbox.conf`](../src/sandboxctl/templates/sandbox.conf) |

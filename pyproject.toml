@@ -46,7 +46,17 @@ convention = "google"
 
 # The migration ledger leaves files not yet rewritten under pyflakes only.
 [tool.ruff.lint.per-file-ignores]
-"pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/__init__.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/cli.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/daemon.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/desktop.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/ensure.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/overlay.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/panel.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/perf.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/recorder.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/selftest.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"pcctl/testwin.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
 "bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
 "tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
 

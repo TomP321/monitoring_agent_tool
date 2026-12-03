@@ -10,7 +10,8 @@ import sys
 import threading
 import time
 
-from . import config, journal, videos
+from . import journal, videos
+from . import configuration as config
 from .client import Client, DaemonError, DaemonUnavailable
 
 ROW_LIMIT = 2000

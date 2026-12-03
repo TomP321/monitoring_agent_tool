@@ -1,0 +1,501 @@
+{
+  "client": {
+    "requests": [
+      "{\"id\": 1, \"method\": \"perf\", \"params\": {\"kind\": \"changes\", \"client\": \"fixture\", \"agent\": {\"kind\": \"codex\", \"key\": \"codex:42\"}}}\n",
+      "{\"id\": 2, \"method\": \"status\", \"params\": {\"agent\": {\"kind\": \"codex\", \"key\": \"codex:42\"}}}\n"
+    ],
+    "result": {
+      "text": "first"
+    },
+    "error": "fixture failure"
+  },
+  "hooks": [
+    {
+      "event": "session-start",
+      "payload": {
+        "model": "fixture",
+        "source": "startup",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": "fixture",
+          "event": "session-start",
+          "ops": [
+            {
+              "op": "session_start",
+              "d": {
+                "source": "startup",
+                "model": "fixture"
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 1.0
+      },
+      "stdout": "pcctl is installed on this machine: MCP server `pc` (screenshot, record, click, type, key, scroll, drag, windows, clipboard, perf) and the `pcctl` shell command give you screen feedback, mouse/keyboard control and hardware telemetry. Substantial performance changes are reported to you automatically. `pcctl agents` shows the other agents working on this PC and `pcctl log` what they did.\nCurrent load: fixture load\n",
+      "status": 0
+    },
+    {
+      "event": "prompt",
+      "payload": {
+        "prompt": "Check the test",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "prompt",
+          "ops": [
+            {
+              "op": "prompt",
+              "d": {
+                "chars": 14,
+                "text": "Check the test"
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "end"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "fixture load\n",
+      "status": 0
+    },
+    {
+      "event": "pre-tool",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "printf hello"
+        },
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "pre-tool",
+          "ops": [
+            {
+              "op": "shell",
+              "d": {
+                "chars": 12,
+                "cmd": "printf hello"
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "alive"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "event": "post-tool",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "printf hello"
+        },
+        "duration_ms": 500,
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "post-tool",
+          "ops": [
+            {
+              "op": "shell",
+              "d": {
+                "chars": 12,
+                "cmd": "printf hello"
+              },
+              "ms": 500
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "alive"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"fixture load\"}}\n",
+      "status": 0
+    },
+    {
+      "event": "tool-failed",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "false"
+        },
+        "error": "Exit code 1",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "tool-failed",
+          "ops": [
+            {
+              "op": "shell",
+              "d": {
+                "chars": 5,
+                "cmd": "false",
+                "exit": 1
+              },
+              "err": "exit code 1"
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "alive"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "event": "notify",
+      "payload": {
+        "notification_type": "permission_prompt",
+        "message": "Proceed?",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "notify",
+          "ops": [
+            {
+              "op": "waiting",
+              "d": {
+                "type": "permission_prompt",
+                "message": "Proceed?"
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "event": "stop",
+      "payload": {
+        "last_assistant_message": "Done.",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "stop",
+          "ops": [
+            {
+              "op": "turn_end",
+              "d": {
+                "text": "Done."
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "end"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "event": "session-end",
+      "payload": {
+        "reason": "exit",
+        "cwd": "/work/project",
+        "session_id": "fixture-session"
+      },
+      "request": [
+        "hook",
+        {
+          "client": "hook:fixture-session",
+          "session": "fixture-session",
+          "cwd": "/work/project",
+          "model": null,
+          "event": "session-end",
+          "ops": [
+            {
+              "op": "session_end",
+              "d": {
+                "reason": "exit"
+              }
+            }
+          ],
+          "call": null,
+          "agent": {
+            "kind": "codex",
+            "key": "codex:42",
+            "event": "end"
+          }
+        }
+      ],
+      "options": {
+        "timeout": 0.6
+      },
+      "stdout": "",
+      "status": 0
+    }
+  ],
+  "journal_bytes": "{\"t\":1795889555.0,\"time\":\"2026-11-28 18:12:35\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"session_start\",\"d\":{\"source\":\"startup\",\"model\":\"fixture\"}}\n{\"t\":1795889556.0,\"time\":\"2026-11-28 18:12:36\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"prompt\",\"d\":{\"chars\":14,\"text\":\"Check the test\"}}\n{\"t\":1795889557.5,\"time\":\"2026-11-28 18:12:37\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"shell\",\"d\":{\"chars\":12,\"cmd\":\"printf hello\"},\"ms\":500}\n{\"t\":1795889559.0,\"time\":\"2026-11-28 18:12:39\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"shell\",\"d\":{\"chars\":5,\"cmd\":\"false\",\"exit\":1},\"err\":\"exit code 1\"}\n{\"t\":1795889560.0,\"time\":\"2026-11-28 18:12:40\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"waiting\",\"d\":{\"type\":\"permission_prompt\",\"message\":\"Proceed?\"}}\n{\"t\":1795889561.0,\"time\":\"2026-11-28 18:12:41\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"turn_end\",\"d\":{\"text\":\"Done.\"}}\n{\"t\":1795889562.0,\"time\":\"2026-11-28 18:12:42\",\"agent\":\"codex\",\"key\":\"codex:42\",\"cwd\":\"/work/project\",\"client\":\"hook:fixture-session\",\"session\":\"fixture-session\",\"op\":\"session_end\",\"d\":{\"reason\":\"exit\"}}\n",
+  "log": {
+    "default": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:35  codex:42       session started (startup, fixture)\n18:12:36  codex:42       prompt \"Check the test\"\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n18:12:40  codex:42       waiting for the user: Proceed?\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "summary": {
+      "stdout": "2026-11-28 18:12:35 → 18:12:42 (7 s)  codex:42  in /work/project\n  2 operations (0 acting on the desktop), 1 prompt(s): 2 shell   1 failed\n\nTotal: 2 operations in 1 session(s) — codex 2\n",
+      "stderr": "",
+      "status": 0
+    },
+    "json": {
+      "stdout": "{\"t\": 1795889555.0, \"time\": \"2026-11-28 18:12:35\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"session_start\", \"d\": {\"source\": \"startup\", \"model\": \"fixture\"}}\n{\"t\": 1795889556.0, \"time\": \"2026-11-28 18:12:36\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"prompt\", \"d\": {\"chars\": 14, \"text\": \"Check the test\"}}\n{\"t\": 1795889557.5, \"time\": \"2026-11-28 18:12:37\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"shell\", \"d\": {\"chars\": 12, \"cmd\": \"printf hello\"}, \"ms\": 500}\n{\"t\": 1795889559.0, \"time\": \"2026-11-28 18:12:39\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"shell\", \"d\": {\"chars\": 5, \"cmd\": \"false\", \"exit\": 1}, \"err\": \"exit code 1\"}\n{\"t\": 1795889560.0, \"time\": \"2026-11-28 18:12:40\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"waiting\", \"d\": {\"type\": \"permission_prompt\", \"message\": \"Proceed?\"}}\n{\"t\": 1795889561.0, \"time\": \"2026-11-28 18:12:41\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"turn_end\", \"d\": {\"text\": \"Done.\"}}\n{\"t\": 1795889562.0, \"time\": \"2026-11-28 18:12:42\", \"agent\": \"codex\", \"key\": \"codex:42\", \"cwd\": \"/work/project\", \"client\": \"hook:fixture-session\", \"session\": \"fixture-session\", \"op\": \"session_end\", \"d\": {\"reason\": \"exit\"}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    "agent": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:35  codex:42       session started (startup, fixture)\n18:12:36  codex:42       prompt \"Check the test\"\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n18:12:40  codex:42       waiting for the user: Proceed?\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "op": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    "acts": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    "errors": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n",
+      "stderr": "",
+      "status": 0
+    },
+    "grep": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:37  codex:42       $ printf hello\n",
+      "stderr": "",
+      "status": 0
+    },
+    "kind": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:35  codex:42       session started (startup, fixture)\n18:12:36  codex:42       prompt \"Check the test\"\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n18:12:40  codex:42       waiting for the user: Proceed?\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "lines": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "since": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:35  codex:42       session started (startup, fixture)\n18:12:36  codex:42       prompt \"Check the test\"\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n18:12:40  codex:42       waiting for the user: Proceed?\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "until": {
+      "stdout": "── 2026-11-28 Saturday ──\n18:12:35  codex:42       session started (startup, fixture)\n18:12:36  codex:42       prompt \"Check the test\"\n18:12:37  codex:42       $ printf hello\n18:12:39  codex:42       $ false (exit 1)  ✗ exit code 1\n18:12:40  codex:42       waiting for the user: Proceed?\n18:12:41  codex:42       turn finished: \"Done.\"\n18:12:42  codex:42       session ended (exit)\n",
+      "stderr": "",
+      "status": 0
+    },
+    "invalid_date": {
+      "stdout": "",
+      "stderr": "pcctl: cannot read 'soon' as a time: use 30m, 2h, 3d, today, yesterday, 16:30, 2026-11-28 or '2026-11-28 16:30'\n",
+      "status": 2
+    },
+    "no_match": {
+      "stdout": "No operations recorded match these filters.\n",
+      "stderr": "",
+      "status": 0
+    },
+    "path": {
+      "stdout": "<fixture>/activity.jsonl\n",
+      "stderr": "",
+      "status": 0
+    }
+  },
+  "agents": {
+    "snapshot": {
+      "now": 1795889575.0,
+      "agents": [
+        {
+          "key": "codex:42",
+          "kind": "codex",
+          "pid": 42,
+          "alive": true,
+          "parent": null,
+          "cwd": "/work/project",
+          "model": "fixture",
+          "session": "fixture-session",
+          "state": "idle",
+          "state_t": 1795889561.0,
+          "started": 1795889555.0,
+          "seen": 1795889562.0,
+          "prompt": "Check the test",
+          "turn_t": 1795889556.0,
+          "last": {
+            "op": "shell",
+            "text": "$ false (exit 1)",
+            "t": 1795889559.0,
+            "err": true
+          },
+          "waiting": null,
+          "counts": {
+            "shell": 2,
+            "file": 0,
+            "desktop": 0,
+            "look": 0,
+            "other": 0,
+            "errors": 1
+          },
+          "current": null,
+          "desktop": false
+        }
+      ]
+    },
+    "plain": "codex:42       idle for 14 s  /work/project · fixture\n    last  $ false (exit 1) ✗  (16 s ago)\n    task  Check the test\n    2 commands, 1 failed",
+    "color": "\u001b[38;5;246mcodex:42      \u001b[0m \u001b[2midle for 14 s\u001b[0m  /work/project · fixture\n    last  $ false (exit 1)\u001b[1;31m ✗\u001b[0m  (16 s ago)\n    task  Check the test\n\u001b[2m    2 commands, 1 failed\u001b[0m"
+  },
+  "stdio": {
+    "requests": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2025-03-26",
+          "clientInfo": {
+            "name": "fixture"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list"
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "ping"
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+          "name": "missing"
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "missing"
+      }
+    ],
+    "stdout": "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": -32700, \"message\": \"parse error\"}}\n{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"protocolVersion\": \"2025-03-26\", \"capabilities\": {\"tools\": {\"listChanged\": false}}, \"serverInfo\": {\"name\": \"pc\", \"title\": \"pcctl desktop control\", \"version\": \"1.4.0\"}, \"instructions\": \"`pc` gives you eyes and hands on the user's real desktop (GNOME on Wayland) plus live hardware telemetry. Prefer it over ad-hoc screenshot/xdotool/ydotool hacks: those do not work on this machine.\\n\\nLoop: call `screenshot`, read coordinates off the returned image, act (`click`, `type`, `key`, `scroll`, `drag`). Every action returns a fresh screenshot taken after the screen settled, so you always see the result; pass `screenshot:false` when you do not need it, or use `actions` to run several steps and get one final image.\\n\\nCoordinates are pixels of the screenshot image you were shown (each image is a \\\"view\\\" with an id such as v3; actions use the latest view unless you pass `view`). The image is downscaled from the real screen, so for small text or precise targets zoom first: `screenshot` with `region:[x,y,width,height]` returns that area at full resolution as a new view.\\n\\nMonitors: there may be several, and one of them is yours. Leave `monitor` out and you work on the monitor the user set aside for agents (normally the second one); the other stays theirs, e.g. for the video they are watching. Open and move the windows you need onto your monitor (`windows` with action `monitor:N`) rather than working where the user is; name another monitor only when the task is there or the user says so.\\n\\nKeyboard: `key` takes combos like \\\"ctrl+s\\\", \\\"alt+F4\\\", \\\"super\\\", \\\"ctrl+shift+t\\\" (space-separated for a sequence); `type` types text in the active keyboard layout (emoji/unusual characters are pasted through the clipboard). Shortcuts are usually faster and more reliable than clicking through menus. The pointer jumps to where you `move` or `click`; when the user should SEE it travel, give `move` a `duration_ms` and it glides. Apps are best launched from your shell (e.g. `gtk-launch firefox`, `xdg-open file`), then driven here; `windows` lists/focuses/moves windows.\\n\\nVideo: `record` captures a monitor to a WebM file while you keep working (action=start, later action=stop); you cannot play a video, so ask `stop` for `frames` to get stills spread over it. Use it for things that happen over time (an animation, a transition, a demo of what you did); for one moment `screenshot` is the tool.\\n\\nTelemetry: `perf` reports CPU, RAM, GPU, VRAM, temperatures and top processes. When load, memory or temperatures change substantially, a \\\"PERF CHANGE\\\" note is appended to tool results; take it into account (e.g. before starting something heavy, or if your own job is the cause).\\n\\nThe user sees everything you do on their screen and shares the same mouse and keyboard; while you are watching or controlling a monitor, a coloured band frames that monitor (it is not part of your screenshots) and GNOME shows its orange indicator. Do not act on windows unrelated to the task. The same features are available from a shell as the `pcctl` command (`pcctl --help`).\"}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"tools\": [{\"name\": \"screenshot\", \"description\": \"Capture the screen (or one monitor / a zoomed region) and return it as an image. The result names a view id; coordinates passed to other tools are pixels of that image. Use `region` (in coordinates of the current view) to zoom into an area at full resolution.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"monitor\": {\"type\": [\"integer\", \"string\"], \"description\": \"Monitor index (0 = primary) or connector name. Leave it out to work on the monitor the user set aside for agents (normally the second one, so the primary stays theirs): name another one only when the task is there. \\\"all\\\" returns every monitor.\"}, \"region\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"minItems\": 4, \"maxItems\": 4, \"description\": \"[x, y, width, height] in pixels of `view`: zoom into this area.\"}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Wait this long, then until the screen is still, before capturing.\"}, \"max_side\": {\"type\": \"integer\", \"description\": \"Longest image side in pixels (default 1568; 0 = native resolution).\"}}, \"required\": [], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Screenshot\", \"readOnlyHint\": true}}, {\"name\": \"record\", \"description\": \"Record a monitor to a video file (WebM, or MP4/H.264 with format=mp4 or a .mp4 path: the one to pick when the video is for the user to share). action=start begins and returns at once: keep working with the other tools, then action=stop ends it and returns the file path, duration and size (it also stops by itself after `seconds`, or after the configured limit). You cannot play a video: pass `frames` to stop, or use action=frames later, to receive that many stills spread evenly over the recording. action=status lists recordings. Use it for what happens over time (animations, transitions, a demo of your work, a glitch that flashes by); for a single moment use `screenshot`.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"action\": {\"type\": \"string\", \"enum\": [\"start\", \"stop\", \"status\", \"frames\"]}, \"monitor\": {\"type\": [\"integer\", \"string\"], \"description\": \"Monitor index (0 = primary) or connector name. Leave it out to work on the monitor the user set aside for agents (normally the second one, so the primary stays theirs): name another one only when the task is there.\"}, \"seconds\": {\"type\": \"number\", \"description\": \"start: stop automatically after this many seconds.\"}, \"fps\": {\"type\": \"integer\", \"description\": \"start: frames per second at most (default 30).\"}, \"max_side\": {\"type\": \"integer\", \"description\": \"start: longest side of the video in pixels (default: the monitor's resolution). frames: longest side of the stills (default 1024).\"}, \"path\": {\"type\": \"string\", \"description\": \"start: file to write, .webm or .mp4 (default: a new file in the user's Videos/pcctl folder). frames: video file to read.\"}, \"format\": {\"type\": \"string\", \"enum\": [\"webm\", \"mp4\"], \"description\": \"start: container when `path` does not say (default: the user's setting, normally webm).\"}, \"id\": {\"type\": \"string\", \"description\": \"stop / frames: recording id (default: the running or latest one).\"}, \"frames\": {\"type\": \"integer\", \"description\": \"stop / frames: number of stills to return (frames: default 6, at most 12).\"}}, \"required\": [\"action\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Record screen\"}}, {\"name\": \"click\", \"description\": \"Move the pointer to (x, y) and click. Returns a screenshot of the result.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"x\": {\"type\": \"number\", \"description\": \"X in view pixels.\"}, \"y\": {\"type\": \"number\", \"description\": \"Y in view pixels.\"}, \"button\": {\"type\": \"string\", \"enum\": [\"left\", \"right\", \"middle\", \"back\", \"forward\"]}, \"count\": {\"type\": \"integer\", \"description\": \"1 = click, 2 = double click, 3 = triple click.\"}, \"modifiers\": {\"type\": \"string\", \"description\": \"Modifiers held during the action, e.g. \\\"ctrl\\\" or \\\"ctrl+shift\\\".\"}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"x\", \"y\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Click\"}}, {\"name\": \"move\", \"description\": \"Move the pointer to (x, y) without clicking (hover: tooltips, menus). It jumps there; with duration_ms it glides along a straight line so that the user can follow it: use that whenever the user wants to SEE the pointer move (e.g. 800 for a short hop, 2000 across the screen; several moves in `actions` draw a path).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"x\": {\"type\": \"number\", \"description\": \"X in view pixels.\"}, \"y\": {\"type\": \"number\", \"description\": \"Y in view pixels.\"}, \"duration_ms\": {\"type\": \"integer\", \"description\": \"Glide there in this many milliseconds (0 or absent = jump). At most 30000.\"}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"x\", \"y\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Move pointer\"}}, {\"name\": \"drag\", \"description\": \"Press at (x, y), drag to (to_x, to_y) and release (move windows, select text, sliders, drag and drop).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"x\": {\"type\": \"number\", \"description\": \"X in view pixels.\"}, \"y\": {\"type\": \"number\", \"description\": \"Y in view pixels.\"}, \"to_x\": {\"type\": \"number\"}, \"to_y\": {\"type\": \"number\"}, \"button\": {\"type\": \"string\", \"enum\": [\"left\", \"right\", \"middle\", \"back\", \"forward\"]}, \"modifiers\": {\"type\": \"string\", \"description\": \"Modifiers held during the action, e.g. \\\"ctrl\\\" or \\\"ctrl+shift\\\".\"}, \"duration_ms\": {\"type\": \"integer\", \"description\": \"Drag duration (default 500).\"}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"x\", \"y\", \"to_x\", \"to_y\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Drag\"}}, {\"name\": \"scroll\", \"description\": \"Scroll the mouse wheel, optionally after moving the pointer to (x, y).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"direction\": {\"type\": \"string\", \"enum\": [\"up\", \"down\", \"left\", \"right\"]}, \"amount\": {\"type\": \"integer\", \"description\": \"Scroll notches (default 3).\"}, \"x\": {\"type\": \"number\", \"description\": \"X in view pixels.\"}, \"y\": {\"type\": \"number\", \"description\": \"Y in view pixels.\"}, \"modifiers\": {\"type\": \"string\", \"description\": \"Modifiers held during the action, e.g. \\\"ctrl\\\" or \\\"ctrl+shift\\\".\"}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"direction\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Scroll\"}}, {\"name\": \"type\", \"description\": \"Type text into the focused application using real key events in the active keyboard layout. Newlines press Enter. Set `paste` for long text (sent through the clipboard, much faster; in terminals also set paste_keys to \\\"ctrl+shift+v\\\").\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"text\": {\"type\": \"string\"}, \"enter\": {\"type\": \"boolean\", \"description\": \"Press Enter after the text.\"}, \"paste\": {\"type\": \"boolean\"}, \"paste_keys\": {\"type\": \"string\", \"description\": \"Paste shortcut (default ctrl+v).\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"text\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Type text\"}}, {\"name\": \"key\", \"description\": \"Press keys or shortcuts: \\\"enter\\\", \\\"ctrl+c\\\", \\\"alt+tab\\\", \\\"super\\\", \\\"ctrl+shift+t\\\", \\\"F5\\\". Several presses in order: separate with spaces (\\\"ctrl+a ctrl+c\\\").\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"keys\": {\"type\": \"string\"}, \"repeat\": {\"type\": \"integer\", \"description\": \"Repeat the sequence N times.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"keys\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Press keys\"}}, {\"name\": \"actions\", \"description\": \"Run several input steps in order and return one screenshot at the end. Each step is an object with `action` (click, move, drag, scroll, type, key, wait) plus that action's parameters, e.g. [{\\\"action\\\":\\\"click\\\",\\\"x\\\":400,\\\"y\\\":300},{\\\"action\\\":\\\"key\\\",\\\"keys\\\":\\\"ctrl+a\\\"},{\\\"action\\\":\\\"type\\\",\\\"text\\\":\\\"hello\\\",\\\"enter\\\":true}]. Use only when you do not need to look between steps.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"steps\": {\"type\": \"array\", \"minItems\": 1, \"items\": {\"type\": \"object\", \"properties\": {\"action\": {\"type\": \"string\", \"enum\": [\"click\", \"move\", \"drag\", \"scroll\", \"type\", \"key\", \"wait\"]}, \"x\": {\"type\": \"number\", \"description\": \"X in view pixels.\"}, \"y\": {\"type\": \"number\", \"description\": \"Y in view pixels.\"}, \"button\": {\"type\": \"string\", \"enum\": [\"left\", \"right\", \"middle\", \"back\", \"forward\"]}, \"count\": {\"type\": \"integer\", \"description\": \"1 = click, 2 = double click, 3 = triple click.\"}, \"modifiers\": {\"type\": \"string\", \"description\": \"Modifiers held during the action, e.g. \\\"ctrl\\\" or \\\"ctrl+shift\\\".\"}, \"to_x\": {\"type\": \"number\"}, \"to_y\": {\"type\": \"number\"}, \"duration_ms\": {\"type\": \"integer\", \"description\": \"move: glide to the point in this many milliseconds instead of jumping. drag: duration of the drag (default 500).\"}, \"direction\": {\"type\": \"string\", \"enum\": [\"up\", \"down\", \"left\", \"right\"]}, \"amount\": {\"type\": \"integer\", \"description\": \"Scroll notches (default 3).\"}, \"text\": {\"type\": \"string\"}, \"enter\": {\"type\": \"boolean\"}, \"paste\": {\"type\": \"boolean\"}, \"keys\": {\"type\": \"string\"}, \"repeat\": {\"type\": \"integer\"}, \"ms\": {\"type\": \"integer\", \"description\": \"For wait: milliseconds.\"}}, \"required\": [\"action\"]}}, \"view\": {\"type\": \"string\", \"description\": \"View id the coordinates refer to (default: the latest screenshot). Use \\\"screen\\\" for raw pixels of `monitor`.\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Return a screenshot after the action (default true).\"}, \"wait_ms\": {\"type\": \"integer\", \"description\": \"Extra milliseconds to wait before the post-action screenshot (e.g. 1500 when something slow was triggered).\"}}, \"required\": [\"steps\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Run input steps\"}}, {\"name\": \"clipboard\", \"description\": \"Read the system clipboard (text, or an image if that is what was copied) or set its text. Tip: select + ctrl+c in an app, then `get`, is the fastest way to read text exactly.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"action\": {\"type\": \"string\", \"enum\": [\"get\", \"set\"]}, \"text\": {\"type\": \"string\", \"description\": \"Text to place on the clipboard (set).\"}}, \"required\": [\"action\"], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Clipboard\"}}, {\"name\": \"windows\", \"description\": \"List open windows (id, title, app, monitor, geometry, state) or act on one selected by `id` or by `match` (text contained in its title/app): focus, close, move, resize, minimize, unminimize, maximize, unmaximize, fullscreen, unfullscreen, above, unabove, monitor:N, workspace:N. Geometry is in desktop coordinates.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"action\": {\"type\": \"string\", \"description\": \"list (default) or one of the actions.\"}, \"id\": {\"type\": \"integer\"}, \"match\": {\"type\": \"string\"}, \"x\": {\"type\": \"integer\"}, \"y\": {\"type\": \"integer\"}, \"width\": {\"type\": \"integer\"}, \"height\": {\"type\": \"integer\"}, \"screenshot\": {\"type\": \"boolean\", \"description\": \"Screenshot after acting (default true).\"}}, \"required\": [], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Windows\"}}, {\"name\": \"perf\", \"description\": \"System telemetry: CPU, RAM, swap, GPU, VRAM, temperatures, power and the top processes. detail=now (default), history (downsampled series for the last `seconds`), events (recent substantial changes).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"detail\": {\"type\": \"string\", \"enum\": [\"now\", \"history\", \"events\"]}, \"seconds\": {\"type\": \"integer\", \"description\": \"History window (default 300).\"}, \"top\": {\"type\": \"integer\", \"description\": \"Processes per ranking (default 5).\"}}, \"required\": [], \"additionalProperties\": false}, \"annotations\": {\"title\": \"Performance\", \"readOnlyHint\": true}}]}}\n{\"jsonrpc\": \"2.0\", \"id\": 3, \"result\": {}}\n{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"Error: unknown tool 'missing'\"}], \"isError\": true}}\n{\"jsonrpc\": \"2.0\", \"id\": 5, \"error\": {\"code\": -32601, \"message\": \"method not found: missing\"}}\n",
+    "status": 0
+  },
+  "session": {
+    "input/0001-task/a.txt": "68656c6c6f",
+    "input/0001-task.md": "232052657175657374203030303120c2b720323032362d31312d32382031383a31323a333520c2b7207461736b204e6f6e650a0a2d206167656e743a20636c617564650a2d207461736b3a203f0a0a2323204d6573736167650a0a4d616b6520612066696c650a0a23232041747461636865642066696c65730a0a2d205b612e7478745d28303030312d7461736b2f612e7478742920c2b720352062797465730a",
+    "log/transcript.jsonl": "7b226e223a20312c202274223a20313739353838393535352e302c202274696d65223a2022323032362d31312d32382031383a31323a3335222c2022746f6f6c223a20227461736b222c202261726773223a207b226d657373616765223a20224d616b6520612066696c65222c202266696c6573223a205b7b226e616d65223a2022612e747874222c202273617665645f6173223a2022696e7075742f303030312d7461736b2f612e747874222c20226279746573223a20357d5d7d2c2022726573756c74223a205b7b2274797065223a202274657874222c202274657874223a202246696e6973686564227d5d2c20226572726f72223a2066616c73652c20226d73223a203132332c202266696c65735f696e223a205b22696e7075742f303030312d7461736b2e6d64222c2022696e7075742f303030312d7461736b2f612e747874225d2c202266696c65735f6f7574223a205b5d2c202273637265656e73686f7473223a205b5d2c20226d657373616765223a206e756c6c7d0a",
+    "messages/transcript.md": "232053657373696f6e2030303030303030302d303030302d303030302d303030302d3030303030303030303034320a0a5374617274656420323032362d31312d32382031383a31323a333520c2b720415049206b65792060666978747572656020c2b72066726f6d203139322e302e322e310a0a436c69656e743a202a2a666978747572652a2a20310a0a0a2323203030303120c2b720323032362d31312d32382031383a31323a333520c2b720607461736b6020c2b720302e3120730a0a526571756573743a0a6060606a736f6e0a7b0a20226d657373616765223a20224d616b6520612066696c65222c0a202266696c6573223a205b0a20207b0a202020226e616d65223a2022612e747874222c0a2020202273617665645f6173223a2022696e7075742f303030312d7461736b2f612e747874222c0a202020226279746573223a20350a20207d0a205d0a7d0a6060600a0a416e737765723a0a6060600a46696e69736865640a6060600a2d2066696c652073656e743a205b696e7075742f303030312d7461736b2e6d645d282e2e2f696e7075742f303030312d7461736b2e6d64290a2d2066696c652073656e743a205b696e7075742f303030312d7461736b2f612e7478745d282e2e2f696e7075742f303030312d7461736b2f612e747874290a0a2d2d2d0a53657373696f6e20636c6f7365642062792074686520636c69656e7420617420323032362d31312d32382031383a31323a33352e0a",
+    "session.json": "7b0a20226964223a202230303030303030302d303030302d303030302d303030302d303030303030303030303432222c0a20226b6579223a202266697874757265222c0a202270656572223a20223139322e302e322e31222c0a2022636c69656e74223a207b0a2020226e616d65223a202266697874757265222c0a20202276657273696f6e223a202231220a207d2c0a202273746172746564223a20313739353838393535352e302c0a2022737461727465645f6174223a2022323032362d31312d32382031383a31323a3335222c0a20226c617374223a20313739353838393535352e302c0a2022656e646564223a20313739353838393535352e302c0a202263616c6c73223a20312c0a2022746f6f6c73223a207b0a2020227461736b223a20310a207d2c0a202262757379223a20302c0a2022627573795f73696e6365223a206e756c6c2c0a20226c6173745f6174223a2022323032362d31312d32382031383a31323a3335222c0a2022656e6465645f6174223a2022323032362d31312d32382031383a31323a3335220a7d"
+  }
+}

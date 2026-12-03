@@ -262,7 +262,7 @@ class OverlayTest(unittest.TestCase):
 
 class AgentTest(unittest.TestCase):
     def test_classify(self):
-        c = agent._classify
+        c = agent.classify
         self.assertEqual(c("claude", ["claude"]), "claude")
         self.assertEqual(c("claude", ["/home/u/.local/bin/claude", "--chrome-native-host"]), "claude")
         self.assertEqual(c("codex", ["/home/u/.codex/bin/codex", "app-server"]), "codex")
@@ -282,8 +282,8 @@ class AgentTest(unittest.TestCase):
             20: (10, "bash", ["bash"]),
             10: (1, "claude", ["claude"]),
         }
-        real_proc, real_ppid = agent._proc, agent.os.getppid
-        agent._proc, agent.os.getppid = tree.get, lambda: 50
+        real_proc, real_ppid = agent.process, agent.os.getppid
+        agent.process, agent.os.getppid = tree.get, lambda: 50
         try:
             self.assertEqual(agent.detect(), {"kind": "codex", "key": "codex:30"})
             tree[30] = (20, "sh", ["sh"])
@@ -293,7 +293,7 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(agent.detect(hint="codex-mcp-client"), {"kind": "codex", "key": "codex:50"})
             self.assertEqual(agent.detect(hint="gemini-cli", fallback="other"), {"kind": "other", "key": "other:50"})
         finally:
-            agent._proc, agent.os.getppid = real_proc, real_ppid
+            agent.process, agent.os.getppid = real_proc, real_ppid
 
     def test_detect_here(self):
         # The test suite itself may or may not run under an agent; the answer must be well-formed either way.

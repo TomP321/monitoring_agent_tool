@@ -12,7 +12,8 @@ import sys
 import tempfile
 import time
 
-from . import config, testwin
+from . import testwin
+from . import configuration as config
 from .client import Client
 
 

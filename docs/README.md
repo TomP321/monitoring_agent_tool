@@ -76,13 +76,13 @@ One JSON line per operation in `~/.local/state/pcctl/activity.jsonl`, from two s
   of turns, permission requests. What looks like a credential is blanked.
 
 Limits: a hook reports a tool call, not its effects (`sed -i` appears as a command, not as a file change). It is
-a record, not a lock: it lives in your home. Source: [`journal.py`](../pcctl/journal.py), [`activity.py`](../pcctl/activity.py).
+a record, not a lock: it lives in your home. Source: [`journal/`](../pcctl/journal/README.md), [`activity.py`](../pcctl/activity.py).
 
 ## Agents and the panel
 
 `pcctl agents` lists every running agent: `working`, `waiting` (it asked you something), `idle`; what it is doing
 now, and who started it. `pcctl panel` is the same in a window, with the live stream, the recordings, and a
-notification when an agent waits for you. Source: [`agents.py`](../pcctl/agents.py), [`panel.py`](../pcctl/panel.py).
+notification when an agent waits for you. Source: [`agents/`](../pcctl/agents/README.md), [`panel.py`](../pcctl/panel.py).
 
 ## Persistence
 
@@ -101,7 +101,7 @@ Source: [`ensure.py`](../pcctl/ensure.py).
 
 ## Settings
 
-`~/.config/pcctl/config.json`; every key with its default is in [`config.py`](../pcctl/config.py). For example
+`~/.config/pcctl/config.json`; every key with its default is in [`configuration_values.py`](../pcctl/configuration_values.py). For example
 `{"default_monitor": 0, "idle_close_s": 600, "overlay": false, "journal_text": false, "record_format": "mp4"}`.
 Apply with `systemctl --user restart pcctld`.
 
