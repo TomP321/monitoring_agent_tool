@@ -29,6 +29,7 @@ format:
 MYPY_PYTHON ?= 3.9
 types:
 	mypy --strict --python-version $(MYPY_PYTHON) sandbox/src/sandboxctl
+	mypy --strict --python-version 3.12 sandbox/image/lib/sandboxd
 
 # Package the sources and resources, not caches, as an executable standard-library zipapp.
 sandboxctl:

@@ -214,13 +214,16 @@ COPY pcctl /opt/pcctl/pcctl
 COPY extension /opt/pcctl/extension
 COPY data /opt/pcctl/data
 COPY sandbox/image/bin/ /usr/local/bin/
+# Keep the actual source under /usr/local so sandboxctl audit still scans it.
+COPY sandbox/image/lib/ /usr/local/lib/sandbox/
 COPY sandbox/image/etc/ /etc/
 COPY sandbox/image/share/ /usr/local/share/sandbox/
 COPY sandbox/image/src/ /usr/local/src/sandbox/
 RUN set -eux; ln -s /opt/pcctl/bin/pcctl /usr/local/bin/pcctl; \
+    mkdir -p /opt/sandbox; ln -s /usr/local/lib/sandbox /opt/sandbox/lib; \
     mkdir -p /usr/share/gnome-shell/extensions; \
     ln -s /opt/pcctl/extension/pcctl@local /usr/share/gnome-shell/extensions/pcctl@local; \
-    python3 -m compileall -q /opt/pcctl/pcctl; \
+    python3 -m compileall -q /opt/pcctl/pcctl /opt/sandbox/lib; \
     chmod 0755 /usr/local/bin/sandbox-* /usr/local/bin/codex; \
     gcc -O2 -fPIC -shared -Wall -o /usr/local/lib/sandbox-exectrace.so /usr/local/src/sandbox/exectrace.c; \
     HOME=/tmp/pcctl-home pcctl --version; rm -rf /tmp/pcctl-home /root/.cache /root/.local /root/.config

@@ -44,7 +44,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 "bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
-"sandbox/image/bin/*" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 "tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 
 [tool.mypy]

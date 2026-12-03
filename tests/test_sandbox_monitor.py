@@ -1,7 +1,5 @@
 """The monitor's copy of the sandbox's records only grows, and says when a source was cut or removed."""
 
-import importlib.machinery
-import importlib.util
 import json
 import time
 import os
@@ -12,18 +10,21 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "sandbox/image/lib"))
+from sandboxd.monitor import Config, Monitor
+from sandboxd.monitor.tails import Tail
+from sandboxd.monitor.videos import Videos
+from sandboxd.monitor.agent_usage import AgentUsage
+from sandboxd.monitor.sessions import Sessions
+from sandboxd.monitor.machines import Workers
 
 
 def load(src, store):
-    os.environ.update(SANDBOX_MONITOR_SOURCE=src, SANDBOX_MONITOR_STORE=store, PCCTL_ROOT=ROOT)
-    loader = importlib.machinery.SourceFileLoader(
-        "sandbox_monitor", os.path.join(ROOT, "sandbox/image/bin/sandbox-monitor")
+    return Monitor(
+        Config.from_env(
+            {**os.environ, "SANDBOX_MONITOR_SOURCE": src, "SANDBOX_MONITOR_STORE": store, "PCCTL_ROOT": ROOT}
+        )
     )
-    spec = importlib.util.spec_from_loader("sandbox_monitor", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    mod.say = lambda *_a: None
-    return mod
 
 
 class MonitorTest(unittest.TestCase):
@@ -47,7 +48,7 @@ class MonitorTest(unittest.TestCase):
             return []
 
     def test_lines_survive_rotation_truncation_and_removal(self):
-        t = self.m.Tail("journal", self.log)
+        t = Tail(self.m, "journal", self.log)
         with open(self.log, "w") as f:
             f.write('{"n": 1}\n{"n": 2}\n{"n": 3')  # the third line is not finished yet
         t.poll()
@@ -79,10 +80,10 @@ class MonitorTest(unittest.TestCase):
     def test_restart_does_not_copy_twice(self):
         with open(self.log, "w") as f:
             f.write('{"n": 1}\n')
-        t = self.m.Tail("journal", self.log)
+        t = Tail(self.m, "journal", self.log)
         t.poll()
         t.poll()
-        t2 = self.m.Tail("journal", self.log)  # the monitor container restarted
+        t2 = Tail(self.m, "journal", self.log)  # the monitor container restarted
         with open(self.log, "a") as f:
             f.write('{"n": 2}\n')
         t2.poll()
@@ -90,7 +91,7 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(self.copied(), '{"n": 1}\n{"n": 2}\n')
 
     def test_videos_are_kept_when_the_original_goes(self):
-        v = self.m.Videos()
+        v = Videos(self.m)
         seg = os.path.join(self.src, "Videos", "pcctl", "watch", "watch-1.mp4")
         with open(seg, "wb") as f:
             f.write(b"x" * 1000)
@@ -157,7 +158,7 @@ class UsageTest(unittest.TestCase):
         }
         rel = ".claude/projects/-home-agent-work/s1.jsonl"
         self.write(rel, [{"type": "user", "message": {"content": "hi"}}, msg("m1", "thinking"), msg("m1", "text")])
-        a = self.m.AgentUsage()
+        a = AgentUsage(self.m)
         a.poll()
         self.write(rel, [msg("m1", "tool_use"), msg("m2", "text")])  # m1 again (one line per block), then m2
         a.poll()
@@ -170,7 +171,7 @@ class UsageTest(unittest.TestCase):
         )
         one = (1000 * 4 + 500 * 20 + 50000 * 0.2 + 1000 * 5 + 2000 * 8) / 1e6
         self.assertAlmostEqual(r["cost_usd"], round(2 * one, 4))
-        a2 = self.m.AgentUsage()  # restart: nothing counted twice
+        a2 = AgentUsage(self.m)  # restart: nothing counted twice
         a2.poll()
         self.assertEqual(self.m.agent_summary(None, None)[0][0]["requests"], 2)
 
@@ -201,7 +202,7 @@ class UsageTest(unittest.TestCase):
                 tc(3300, 3000, 2500, 300),
             ],
         )
-        self.m.AgentUsage().poll()
+        AgentUsage(self.m).poll()
         rows, limits = self.m.agent_summary(None, None)
         r = rows[0]
         self.assertEqual(
@@ -276,7 +277,7 @@ class SessionsTest(unittest.TestCase):
         with open(os.path.join(self.store, "journal", "journal-20261130.jsonl"), "w") as f:
             for key, op in ((f"claude:remote-{sid[:8]}", "click"), ("codex:remote-00000000", "type")):
                 f.write(json.dumps({"t": t + 10, "key": key, "agent": key.split(":")[0], "op": op, "d": {}}) + "\n")
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertEqual(open(os.path.join(out, "messages", "transcript.md")).read(), "# Session\n")
         self.assertTrue(os.path.exists(os.path.join(out, "screenshot", "0001-screenshot.png")))
@@ -287,7 +288,7 @@ class SessionsTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(out, "log", "usage.txt")))
         self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["video"], "none")  # no recording here
         os.unlink(os.path.join(d, "messages", "transcript.md"))  # removed in the sandbox: the copy stays
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         self.assertTrue(os.path.exists(os.path.join(out, "messages", "transcript.md")))
 
     def test_tokens_of_the_next_session_are_not_counted(self):
@@ -304,7 +305,7 @@ class SessionsTest(unittest.TestCase):
             f.write(
                 json.dumps({"t": t + 33, "agent": "claude", "model": "claude-opus-5-5", "input": 7, "output": 1}) + "\n"
             )
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         text = open(os.path.join(self.tmp, "sessions", sid, "log", "usage.txt")).read()
         self.assertIn("gpt-6.2-sol", text)
         self.assertNotIn("claude-opus-5-5", text)  # 3 s after the session's last call: another session
@@ -316,12 +317,12 @@ class SessionsTest(unittest.TestCase):
         os.makedirs(d)
         meta = {"id": sid, "started": t, "last": t, "busy": 1, "busy_since": t, "calls": 0}
         json.dump(meta, open(os.path.join(d, "session.json"), "w"))
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))
         meta.update(busy=0, busy_since=None, last=t + 300, calls=1)  # the task answered
         json.dump(meta, open(os.path.join(d, "session.json"), "w"))
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["for_last"], t + 300)
 
 
@@ -407,16 +408,16 @@ class TaskContainersTest(unittest.TestCase):
                 )
                 + "\n"
             )
-        w = self.m.Workers()
+        w = Workers(self.m)
         for n in range(1, 12):
             w.poll(n)
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))  # its container still exists
         st = json.load(open(os.path.join(self.workers, ".launcher", mine + ".json")))
         st["removed"] = t + 200
         json.dump(st, open(os.path.join(self.workers, ".launcher", mine + ".json"), "w"))
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         done = json.load(open(os.path.join(out, "monitor.json")))
         self.assertEqual(done["tasks"], [mine])
         self.assertEqual(done["for_last"], t + 200)
@@ -461,10 +462,10 @@ class TaskContainersTest(unittest.TestCase):
                 )
                 + "\n"
             )
-        w = self.m.Workers()
+        w = Workers(self.m)
         for n in range(1, 12):
             w.poll(n)
-        self.m.Sessions().poll()
+        Sessions(self.m).poll()
         out = os.path.join(self.tmp, "sessions", sid)
         journal_log = open(os.path.join(out, "log", "journal.log")).read()
         self.assertIn(f"blender s-{sid}", journal_log)  # what happened in the session's container
@@ -524,3 +525,305 @@ class LimitsTest(unittest.TestCase):
         self.assertIn("this period: +7%", text)
         u = self.m.usage_summary(t + 100, t + 700)
         self.assertTrue(self.m.usage_text(u, None, None).startswith("SUBSCRIPTION LIMITS"))
+
+
+# The fixture's clock and paths are fixed logically; only inode numbers and the
+# throw-away directory name are normalized. This golden was recorded with the
+# original single-file monitor, using the same in-memory HTTP request harness.
+FIXTURE_TIME = 1796040000.0
+FIXTURE_SID = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+FIXTURE_TASK = "t-20261130-100000-aaaa"
+
+
+def fixture_home(root):
+    from pathlib import Path
+
+    home, workers = root / "home", root / "workers"
+    task = workers / FIXTURE_TASK
+    t = FIXTURE_TIME - 900
+
+    def put(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (t, t))
+
+    def line(path, *records):
+        put(path, "".join(json.dumps(r) + "\n" for r in records))
+
+    line(
+        home / ".local/state/pcctl/activity.jsonl",
+        {
+            "t": t + 4,
+            "agent": "claude",
+            "key": "claude:remote-" + FIXTURE_SID[:8],
+            "op": "shell",
+            "d": {"cmd": "fixture gateway"},
+        },
+    )
+    line(
+        home / ".local/state/sandbox/exec.jsonl",
+        {"t": t + 5, "pid": 2, "ppid": 1, "uid": 1000, "cwd": "/", "cmd": "fixture gateway"},
+    )
+    line(
+        home / ".local/state/sandbox/usage.jsonl",
+        {"t": t + 5, "dt": 5, "cpu_pct": 10, "mem": 4096, "mem_limit": 8192, "cpus": 2},
+    )
+    line(
+        home / ".local/state/sandbox/limits.jsonl",
+        {"t": t, "agent": "claude", "five_hour": {"used_pct": 12, "resets_at": t + 3600, "window_min": 300}},
+    )
+    line(
+        task / ".local/state/pcctl/activity.jsonl",
+        {"t": t + 10, "agent": "claude", "op": "shell", "key": "task", "d": {"cmd": "fixture task"}},
+    )
+    line(
+        task / ".local/state/sandbox/exec.jsonl",
+        {"t": t + 10, "pid": 7, "ppid": 1, "uid": 1000, "cwd": "/home/agent", "cmd": "fixture task"},
+    )
+    line(
+        task / ".local/state/sandbox/usage.jsonl",
+        {
+            "t": t + 10,
+            "dt": 5,
+            "cpus": 4,
+            "cpu_pct": 20,
+            "cpu_cores": 0.8,
+            "mem": 8192,
+            "mem_limit": 16384,
+            "io_r": 1024,
+            "net_tx": 1024,
+            "pids": 7,
+            "top": [{"pid": 7, "name": "fixture", "cpu": 20, "rss": 4096, "cmd": "fixture task"}],
+        },
+    )
+    line(
+        task / ".local/state/sandbox/limits.jsonl",
+        {
+            "t": t + 40,
+            "agent": "claude",
+            "task": FIXTURE_TASK,
+            "five_hour": {"used_pct": 15, "resets_at": t + 3600, "window_min": 300},
+        },
+    )
+    from datetime import datetime, timezone
+
+    line(
+        task / ".claude/projects/example/session.jsonl",
+        {
+            "type": "assistant",
+            "timestamp": datetime.fromtimestamp(t + 20, timezone.utc).isoformat(),
+            "sessionId": "fixture",
+            "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"input_tokens": 5, "output_tokens": 2}},
+        },
+    )
+    put(
+        task / "Videos/pcctl/terminal" / (FIXTURE_TASK + "-turn1.cast"),
+        json.dumps({"version": 2, "width": 80, "height": 24})
+        + "\n"
+        + json.dumps([0.5, "o", "fixture output\r\n"])
+        + "\n",
+    )
+    put(
+        workers / ".launcher" / (FIXTURE_TASK + ".json"),
+        json.dumps(
+            {"task": FIXTURE_TASK, "starts": [t], "removed": t + 60, "container": "fixture-worker", "legacy": True}
+        ),
+    )
+    session = home / ".local/state/pcctl/sessions" / FIXTURE_SID
+    (session / "input").mkdir(parents=True)
+    put(
+        session / "session.json",
+        json.dumps(
+            {
+                "id": FIXTURE_SID,
+                "started": t,
+                "last": t + 30,
+                "calls": 1,
+                "client": {"name": "fixture-client"},
+                "started_at": "fixture-start",
+                "last_at": "fixture-last",
+                "tools": {"task": 1},
+            }
+        ),
+    )
+    line(
+        session / "log/transcript.jsonl",
+        {
+            "n": 1,
+            "tool": "task",
+            "args": {"action": "start"},
+            "result": [{"type": "text", "text": "Task " + FIXTURE_TASK}],
+        },
+    )
+    put(session / "messages/transcript.md", "# Fixture\n")
+    # A malformed line was already present in the old home.
+    with (home / ".local/state/sandbox/usage.jsonl").open("a") as f:
+        f.write("not-json\n")
+    (root / "store").mkdir()
+    return {
+        "SANDBOX_MONITOR_SOURCE": str(home),
+        "SANDBOX_MONITOR_STORE": str(root / "store"),
+        "SANDBOX_MONITOR_WORKERS": str(workers),
+        "SANDBOX_MONITOR_SESSIONS": str(root / "sessions"),
+        "SANDBOX_DESKTOP": "0",
+        "SANDBOX_PRICES": str(Path(ROOT) / "sandbox/image/share/prices.json"),
+        "PCCTL_ROOT": ROOT,
+        "TZ": "UTC",
+    }
+
+
+def fixture_snapshot(root, monitor, tail, videos, agents, workers, sessions, handler):
+    import email.message
+    import io
+
+    home = root / "home"
+    for name, rel in {
+        "journal": ".local/state/pcctl/activity.jsonl",
+        "exec": ".local/state/sandbox/exec.jsonl",
+        "usage": ".local/state/sandbox/usage.jsonl",
+        "limits": ".local/state/sandbox/limits.jsonl",
+    }.items():
+        t = tail(name, str(home / rel))
+        t.poll()
+        t.poll()
+        if t.f:
+            t.f.close()
+    videos().poll()
+    agents().poll()
+    w = workers()
+    for n in range(1, 31):
+        w.poll(n)
+    for m in w.machines.values():
+        for t in m.tails:
+            if t.f:
+                t.f.close()
+    sessions().poll()
+    monitor.event("fixture_event", sample=True)
+
+    def http(path, method="GET", key=True, headers=None):
+        h = object.__new__(handler)
+        h.path = path
+        h.command = method
+        h.request_version = "HTTP/1.1"
+        h.requestline = f"{method} {path} HTTP/1.1"
+        h.client_address = ("192.0.2.1", 12345)
+        h.close_connection = False
+        h.headers = email.message.Message()
+        if key:
+            h.headers["Authorization"] = "Bearer fixture-key-00000000001"
+        for k, v in (headers or {}).items():
+            h.headers[k] = v
+        h.wfile = io.BytesIO()
+        h.rfile = io.BytesIO()
+        getattr(h, "do_" + method)()
+        raw = h.wfile.getvalue().decode("utf-8")
+        head, sep, body = raw.partition("\r\n\r\n")
+        if str(root) in body:
+            # Validate the real Content-Length before normalizing the temporary path
+            # (different CI environments can choose a different length for TMPDIR).
+            import re
+
+            assert f"Content-Length: {len(body.encode())}\r\n" in head + "\r\n"
+            body = body.replace(str(root), "<fixture>")
+            head = re.sub(r"Content-Length: \d+", f"Content-Length: {len(body.encode())}", head)
+        return head + sep + body
+
+    paths = [
+        "/healthz",
+        "/monitor/status",
+        "/monitor/log",
+        "/monitor/log?format=json",
+        "/monitor/log?grep=task",
+        "/monitor/exec",
+        "/monitor/exec?format=json",
+        "/monitor/events",
+        "/monitor/usage",
+        "/monitor/usage?format=json&step=10",
+        "/monitor/limits",
+        "/monitor/limits?format=json",
+        "/monitor/usage/agents",
+        "/monitor/usage/agents?by=model&format=json",
+        "/monitor/sessions",
+        "/monitor/sessions/" + FIXTURE_SID,
+        "/monitor/sessions/" + FIXTURE_SID + "/terminal/" + FIXTURE_TASK + ".txt",
+        "/monitor/recordings",
+        "/monitor/recordings/missing.mp4",
+        "/monitor/usage?step=bad",
+        "/monitor/log?limit=bad",
+        "/monitor/missing",
+    ]
+    answers = {path: http(path) for path in paths}
+    answers["unauthorized"] = http("/monitor/status", key=False)
+    answers["readonly"] = http("/monitor/status", method="POST")
+    answers["HEAD"] = http("/monitor/sessions/" + FIXTURE_SID + "/terminal/" + FIXTURE_TASK + ".txt", method="HEAD")
+    answers["range"] = http(
+        "/monitor/sessions/" + FIXTURE_SID + "/terminal/" + FIXTURE_TASK + ".txt", headers={"Range": "bytes=0-6"}
+    )
+
+    files = {}
+    directories = []
+    for folder in (root / "store", root / "sessions"):
+        for p in sorted(folder.rglob("*")):
+            rel = str(p.relative_to(root))
+            if p.is_dir():
+                directories.append(rel)
+                continue
+            text = p.read_text()
+            if p.name == ".position":
+                doc = json.loads(text)
+                doc["ino"] = 0
+                text = json.dumps(doc)
+            elif p.name == ".state.json":
+                doc = json.loads(text)
+                for record in doc.values():
+                    record["ino"] = 0
+                text = json.dumps(doc)
+            files[rel] = text.replace(str(root), "<fixture>")
+    return {"files": files, "directories": directories, "http": answers}
+
+
+class MonitorContractTest(unittest.TestCase):
+    def test_headless_home_matches_original_files_and_http_answers(self):
+        from pathlib import Path
+        from functools import partial
+        from unittest.mock import patch
+        from sandboxd.monitor.http import make_handler
+        from pcctl import gateway
+
+        self.addCleanup(time.tzset)
+        original_strftime = time.strftime
+
+        def strftime(fmt, when=None):
+            return original_strftime(fmt, time.localtime(FIXTURE_TIME) if when is None else when)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = fixture_home(root)
+            with (
+                patch.dict(os.environ, env),
+                patch("time.time", return_value=FIXTURE_TIME),
+                patch("time.strftime", side_effect=strftime),
+                patch(
+                    "shutil.disk_usage",
+                    return_value=shutil._ntuple_diskusage(100_000_000_000, 20_000_000_000, 80_000_000_000),
+                ),
+                patch("time.sleep"),
+            ):
+                time.tzset()
+                monitor = Monitor(Config.from_env())
+                result = fixture_snapshot(
+                    root,
+                    monitor,
+                    partial(Tail, monitor),
+                    partial(Videos, monitor),
+                    partial(AgentUsage, monitor),
+                    partial(Workers, monitor),
+                    partial(Sessions, monitor),
+                    make_handler(monitor, gateway.Gateway({"fixture-key-00000000001": "fixture"})),
+                )
+            time.tzset()
+            expected = json.loads((Path(ROOT) / "tests/golden/sandbox_monitor.json").read_text())
+            self.assertEqual(result, expected)
+            done = json.loads(result["files"][f"sessions/{FIXTURE_SID}/monitor.json"])
+            self.assertEqual(done["video"], "none")
+            self.assertEqual(done["tasks"], [FIXTURE_TASK])

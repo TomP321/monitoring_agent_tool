@@ -1,0 +1,350 @@
+{
+  "requests": [
+    [
+      "GET",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/networks/fixture_workers",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/create?name=fixture-task-20261201-002731-fd9b",
+      "{\"Image\": \"fixture:cpu\", \"Hostname\": \"task-fd9b\", \"Env\": [\"CLAUDE_CODE_OAUTH_TOKEN=\", \"SANDBOX_AUTONOMOUS=1\", \"TZ=UTC\", \"SANDBOX_NAME=fixture-task-20261201-002731-fd9b\", \"SANDBOX_MCP_LISTEN=\", \"SANDBOX_WORKER=t-20261201-002731-fd9b\", \"NVIDIA_VISIBLE_DEVICES=all\", \"NVIDIA_DRIVER_CAPABILITIES=all\"], \"User\": \"agent\", \"Labels\": {\"sandbox.worker.project\": \"fixture\", \"sandbox.worker.task\": \"t-20261201-002731-fd9b\"}, \"Healthcheck\": {\"Test\": [\"CMD-SHELL\", \"test -S /run/user/1000/pcctl/daemon.sock\"], \"Interval\": 30000000000, \"Timeout\": 5000000000, \"StartPeriod\": 120000000000}, \"HostConfig\": {\"Mounts\": [{\"Type\": \"volume\", \"Source\": \"fixture_workers\", \"Target\": \"/home/agent\", \"VolumeOptions\": {\"Subpath\": \"t-20261201-002731-fd9b\"}}, {\"Type\": \"volume\", \"Source\": \"fixture_tasks\", \"Target\": \"/home/agent/work/tasks/t-20261201-002731-fd9b\", \"VolumeOptions\": {\"Subpath\": \"t-20261201-002731-fd9b\"}}], \"Tmpfs\": {\"/run/user/1000\": \"uid=1000,gid=1000,mode=0700\", \"/tmp\": \"mode=1777\"}, \"ShmSize\": 2147483648, \"NetworkMode\": \"fixture_workers\", \"RestartPolicy\": {\"Name\": \"no\"}, \"Init\": false, \"NanoCpus\": 4000000000, \"Memory\": 6442450944, \"Runtime\": \"runsc\", \"DeviceRequests\": [{\"Driver\": \"cdi\", \"DeviceIDs\": [\"nvidia.com/gpu=all\"]}]}}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/json",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/start",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/exec",
+      "{\"Cmd\": [\"test\", \"-S\", \"/run/user/1000/pcctl/daemon.sock\"], \"User\": \"agent\", \"AttachStdout\": true, \"AttachStderr\": true, \"WorkingDir\": \"/home/agent\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/exec/x1/start",
+      "{\"Detach\": false}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/exec/x1/json",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/exec",
+      "{\"Cmd\": [\"sandbox-run\", \"pcctl\", \"task-run\", \"/home/agent/work/tasks/t-20261201-002731-fd9b\", \"1\"], \"User\": \"agent\", \"AttachStdout\": false, \"AttachStderr\": false, \"WorkingDir\": \"/home/agent\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/exec/x2/start",
+      "{\"Detach\": true}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/exec/x2/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-session-aa136373d463/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-session-aa136373d463/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/networks/fixture_s-aa136373d463",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/networks/create",
+      "{\"Name\": \"fixture_s-aa136373d463\", \"Driver\": \"bridge\", \"Labels\": {\"sandbox.worker.project\": \"fixture\", \"sandbox.worker.task\": \"s-aa136373-d463-4ebf-b05a-0d1426fce718\"}}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?filters=%7B%22label%22%3A%20%5B%22com.docker.compose.project%3Dfixture%22%2C%20%22com.docker.compose.service%3Dsandbox%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/networks/fixture_s-aa136373d463/connect",
+      "{\"Container\": \"main-container\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/containers/create?name=fixture-session-aa136373d463",
+      "{\"Image\": \"fixture:cpu\", \"Hostname\": \"session-aa13\", \"Env\": [\"CLAUDE_CODE_OAUTH_TOKEN=\", \"SANDBOX_AUTONOMOUS=1\", \"TZ=UTC\", \"SANDBOX_NAME=fixture-session-aa136373d463\", \"SANDBOX_MCP_LISTEN=0.0.0.0:8765\", \"PCCTL_GATEWAY_KEY=session:fixture-session-key-000000000000\", \"SANDBOX_WORKER=s-aa136373-d463-4ebf-b05a-0d1426fce718\", \"NVIDIA_VISIBLE_DEVICES=all\", \"NVIDIA_DRIVER_CAPABILITIES=all\"], \"User\": \"agent\", \"Labels\": {\"sandbox.worker.project\": \"fixture\", \"sandbox.worker.task\": \"s-aa136373-d463-4ebf-b05a-0d1426fce718\"}, \"Healthcheck\": {\"Test\": [\"CMD-SHELL\", \"curl -fsS http://127.0.0.1:8765/healthz >/dev/null\"], \"Interval\": 30000000000, \"Timeout\": 5000000000, \"StartPeriod\": 120000000000}, \"HostConfig\": {\"Mounts\": [{\"Type\": \"volume\", \"Source\": \"fixture_workers\", \"Target\": \"/home/agent\", \"VolumeOptions\": {\"Subpath\": \"s-aa136373-d463-4ebf-b05a-0d1426fce718\"}}], \"Tmpfs\": {\"/run/user/1000\": \"uid=1000,gid=1000,mode=0700\", \"/tmp\": \"mode=1777\"}, \"ShmSize\": 2147483648, \"NetworkMode\": \"fixture_s-aa136373d463\", \"RestartPolicy\": {\"Name\": \"no\"}, \"Init\": false, \"NanoCpus\": 4000000000, \"Memory\": 6442450944, \"Runtime\": \"runsc\", \"DeviceRequests\": [{\"Driver\": \"cdi\", \"DeviceIDs\": [\"nvidia.com/gpu=all\"]}]}}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-session-aa136373d463/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/networks/fixture_s-aa136373d463",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?filters=%7B%22label%22%3A%20%5B%22com.docker.compose.project%3Dfixture%22%2C%20%22com.docker.compose.service%3Dsandbox%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/networks/fixture_s-aa136373d463/connect",
+      "{\"Container\": \"main-container\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-session-aa136373d463/start",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-session-aa136373d463/exec",
+      "{\"Cmd\": [\"curl\", \"-fsS\", \"-o\", \"/dev/null\", \"http://127.0.0.1:8765/healthz\"], \"User\": \"agent\", \"AttachStdout\": true, \"AttachStderr\": true, \"WorkingDir\": \"/home/agent\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/exec/x3/start",
+      "{\"Detach\": false}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/exec/x3/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-session-aa136373d463/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/fixture-session-aa136373d463/json",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-session-aa136373d463/exec",
+      "{\"Cmd\": [\"curl\", \"-fsS\", \"-o\", \"/dev/null\", \"http://127.0.0.1:8765/healthz\"], \"User\": \"agent\", \"AttachStdout\": true, \"AttachStderr\": true, \"WorkingDir\": \"/home/agent\"}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "POST",
+      "/v1.45/exec/x4/start",
+      "{\"Detach\": false}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "GET",
+      "/v1.45/exec/x4/json",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b/stop?t=40",
+      null,
+      {}
+    ],
+    [
+      "DELETE",
+      "/v1.45/containers/fixture-task-20261201-002731-fd9b?v=0",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/containers/fixture-session-aa136373d463/stop?t=40",
+      null,
+      {}
+    ],
+    [
+      "DELETE",
+      "/v1.45/containers/fixture-session-aa136373d463?v=0",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?filters=%7B%22label%22%3A%20%5B%22com.docker.compose.project%3Dfixture%22%2C%20%22com.docker.compose.service%3Dsandbox%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/networks/fixture_s-aa136373d463/disconnect",
+      "{\"Container\": \"main-container\", \"Force\": true}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "DELETE",
+      "/v1.45/networks/fixture_s-aa136373d463",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/networks?filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?all=1&filters=%7B%22label%22%3A%20%5B%22sandbox.worker.project%3Dfixture%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "GET",
+      "/v1.45/containers/json?filters=%7B%22label%22%3A%20%5B%22com.docker.compose.project%3Dfixture%22%2C%20%22com.docker.compose.service%3Dsandbox%22%5D%7D",
+      null,
+      {}
+    ],
+    [
+      "POST",
+      "/v1.45/networks/fixture_s-cc136373d463/disconnect",
+      "{\"Container\": \"main-container\", \"Force\": true}",
+      {
+        "Content-Type": "application/json"
+      }
+    ],
+    [
+      "DELETE",
+      "/v1.45/networks/fixture_s-cc136373d463",
+      null,
+      {}
+    ]
+  ],
+  "http": {
+    "health": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"ok\": true}",
+    "turn": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n{\"exec\": \"x2\", \"container\": \"fixture-task-20261201-002731-fd9b\"}",
+    "task": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 132\r\n\r\n{\"worker\": \"running\", \"container\": \"fixture-task-20261201-002731-fd9b\", \"turn\": {\"n\": 1, \"exec\": \"x2\", \"running\": false, \"exit\": 0}}",
+    "session": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 139\r\n\r\n{\"url\": \"http://fixture-session-aa136373d463:8765\", \"key\": \"fixture-session-key-000000000000\", \"container\": \"fixture-session-aa136373d463\"}",
+    "session_reuse": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 139\r\n\r\n{\"url\": \"http://fixture-session-aa136373d463:8765\", \"key\": \"fixture-session-key-000000000000\", \"container\": \"fixture-session-aa136373d463\"}",
+    "workers": "HTTP/1.1 200 OK\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 227\r\n\r\n{\"t-20261201-002731-fd9b\": {\"state\": \"running\", \"status\": \"\", \"name\": \"/fixture-task-20261201-002731-fd9b\"}, \"s-aa136373-d463-4ebf-b05a-0d1426fce718\": {\"state\": \"running\", \"status\": \"\", \"name\": \"/fixture-session-aa136373d463\"}}",
+    "bad_task": "HTTP/1.1 400 Bad Request\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 26\r\n\r\n{\"error\": \"not a task id\"}",
+    "bad_turn": "HTTP/1.1 400 Bad Request\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 62\r\n\r\n{\"error\": \"task must be a task id and turn a positive number\"}",
+    "not_found": "HTTP/1.1 404 Not Found\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 22\r\n\r\n{\"error\": \"not found\"}",
+    "unauthorized": "HTTP/1.1 401 Unauthorized\r\nServer: sandbox-launcher Python/<version>\r\nDate: Mon, 30 Nov 2026 12:00:00 GMT\r\nContent-Type: application/json\r\nContent-Length: 25\r\n\r\n{\"error\": \"unauthorized\"}"
+  },
+  "state": {
+    "s-aa136373-d463-4ebf-b05a-0d1426fce718.json": "{\n \"task\": \"s-aa136373-d463-4ebf-b05a-0d1426fce718\",\n \"starts\": [\n  1796040000.0\n ],\n \"key\": \"fixture-session-key-000000000000\",\n \"container\": \"fixture-session-aa136373d463\",\n \"removed\": 1796040000.0\n}",
+    "t-20261201-002731-fd9b.json": "{\n \"task\": \"t-20261201-002731-fd9b\",\n \"starts\": [\n  1796040000.0\n ],\n \"container\": \"fixture-task-20261201-002731-fd9b\",\n \"turns\": {\n  \"1\": {\n   \"exec\": \"x2\",\n   \"started\": 1796040000.0\n  }\n },\n \"last_turn\": 1,\n \"removed\": 1796040000.0\n}"
+  }
+}

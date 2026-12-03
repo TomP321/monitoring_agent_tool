@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The eight Python programs in the sandbox image share the typed `sandboxd` package; their interfaces and records
+  are unchanged.
+- Fixed: the launcher could remove a task or session container between its creation and its start.
+- Fixed: `sandboxctl test` right after `start` could report the screen recording as stopped before the monitor
+  had seen its first file.
+- `CLAUDE.md` (and `AGENTS.md`): the rules for the code of this repository.
 - `sandboxctl` is a package of typed modules (`sandbox/src/sandboxctl`), still distributed as one file that runs
   on Python 3.9; its behaviour and the files it writes are unchanged.
 - One formatter and rule set for all the code (`pyproject.toml`).

@@ -1,42 +1,33 @@
 """One container per task: what the launcher asks Docker for, and how it keeps the logins in step."""
 
-import importlib.machinery
-import importlib.util
+import sys
+from dataclasses import replace
 import json
 import os
 import shutil
-import socketserver
 import tempfile
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler
+from io import BytesIO
+from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "sandbox/image/lib"))
+from sandboxd.launcher import Config, Launcher
+from sandboxd.launcher.context import WorkerState
 
 
-class FakeDocker(BaseHTTPRequestHandler):
+class FakeDocker:
     """Just enough of the Docker Engine API: containers created, started, listed; exec always succeeds."""
 
-    protocol_version = "HTTP/1.1"
     state = None
 
-    def log_message(self, *a):
-        pass
-
-    def address_string(self):
-        return "docker"
-
     def reply(self, code, doc=None):
-        body = json.dumps(doc).encode() if doc is not None else b""
-        self.send_response(code)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.status = code
+        self.response = json.dumps(doc).encode() if doc is not None else b""
 
     def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n)) if n else None
+        return json.loads(self.request_body) if self.request_body else None
 
     def do_GET(self):
         st, path = self.state, unquote(urlsplit(self.path).path)[len("/v1.45") :]
@@ -104,9 +95,8 @@ class FakeDocker(BaseHTTPRequestHandler):
         if path.startswith("/exec/"):
             if body and body.get("Detach") is False:  # a command's output: a binary stream, not JSON
                 data = b"\x02\x00\x00\x00\x00\x00\x00\x08curl: (7"
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
+                self.status = 200
+                self.response = b""
                 return self.wfile.write(data)
             return self.reply(200, {})
         if path.startswith("/networks/"):
@@ -127,8 +117,29 @@ def _delete(self):
 FakeDocker.do_DELETE = _delete
 
 
-class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
+class FakeConnection:
+    """An in-memory HTTP transport: DockerClient still serializes every actual request."""
+
+    def __init__(self, path, timeout=60):
+        self.path = path
+
+    def request(self, method, path, data, headers):
+        FakeDocker.state.setdefault("requests", []).append([method, path, data.decode() if data else None, headers])
+        self.handler = FakeDocker()
+        self.handler.path = path
+        self.handler.request_body = data
+        self.handler.wfile = BytesIO()
+        getattr(self.handler, "do_" + method)()
+        self.status = self.handler.status
+
+    def getresponse(self):
+        return self
+
+    def read(self):
+        return self.handler.response or self.handler.wfile.getvalue()
+
+    def close(self):
+        pass
 
 
 class LauncherTest(unittest.TestCase):
@@ -137,9 +148,9 @@ class LauncherTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         sock = os.path.join(self.tmp, "docker.sock")
         FakeDocker.state = self.state = {"containers": {}, "created": [], "execs": [], "networks": []}
-        srv = Server(sock, FakeDocker)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        self.addCleanup(srv.shutdown)
+        transport = patch("sandboxd.launcher.docker.UnixConnection", FakeConnection)
+        transport.start()
+        self.addCleanup(transport.stop)
         self.tasks, self.workers, self.home = (os.path.join(self.tmp, n) for n in ("tasks", "workers", "home"))
         for d in (self.tasks, self.workers, os.path.join(self.home, ".claude"), os.path.join(self.home, ".codex")):
             os.makedirs(d)
@@ -169,20 +180,9 @@ class LauncherTest(unittest.TestCase):
             CLAUDE_CODE_OAUTH_TOKEN="",
             SANDBOX_AUTONOMOUS="1",
         )
-        old = {k: os.environ.get(k) for k in env}
-        os.environ.update(env)
-        self.addCleanup(
-            lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()]
+        self.m = Launcher(
+            replace(Config.from_env({**os.environ, **env}), uid=os.getuid(), gid=os.getgid(), start_timeout=5)
         )
-        loader = importlib.machinery.SourceFileLoader(
-            "sandbox_launcher", os.path.join(ROOT, "sandbox/image/bin/sandbox-launcher")
-        )
-        spec = importlib.util.spec_from_loader("sandbox_launcher", loader)
-        self.m = importlib.util.module_from_spec(spec)
-        loader.exec_module(self.m)
-        self.m.say = lambda *_a: None
-        self.m.UID = self.m.GID = os.getuid()  # the test does not run as root
-        self.m.START_TIMEOUT = 5
 
     def task(self, tid):
         os.makedirs(os.path.join(self.tasks, tid))
@@ -228,7 +228,7 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("DeviceRequests", self.state["created"][0]["HostConfig"])
 
     def test_graphics_card_by_cdi_name_or_nvidia_runtime(self):
-        self.m.GPU = "nvidia.com/gpu=all"
+        self.m = Launcher(replace(self.m.config, gpu="nvidia.com/gpu=all"))
         tid = "t-20261201-002731-bbbb"
         self.task(tid)
         self.m.run_turn(tid, 1)
@@ -242,7 +242,7 @@ class LauncherTest(unittest.TestCase):
         self.task(tid)
         self.m.run_turn(tid, 1)
         self.assertNotIn("Runtime", self.state["created"][-1]["HostConfig"])
-        self.m.RUNTIME = "runsc"
+        self.m = Launcher(replace(self.m.config, runtime="runsc"))
         other = "t-20261201-000010-ffff"
         self.task(other)
         self.m.run_turn(other, 1)
@@ -263,7 +263,7 @@ class LauncherTest(unittest.TestCase):
         for tid in (a, b):
             self.task(tid)
             self.m.run_turn(tid, 1)
-            self.m.RUNNING[tid] = "running"
+            self.m.running[tid] = WorkerState.RUNNING
         open(os.path.join(self.tasks, a, "turn-1.exit"), "w").write("0")  # a's agent has answered
         self.task(c)
         self.m.run_turn(c, 1)
@@ -318,7 +318,7 @@ class SessionLauncherTest(LauncherTest):
             self.m.start_session("../x")
 
     def test_tasks_and_sessions_are_capped_separately(self):
-        self.m.MAX_SESSIONS = 1
+        self.m = Launcher(replace(self.m.config, max_sessions=1))
         self.m.start_session("aa136373-d463-4ebf-b05a-0d1426fce718")
         tid = "t-20261201-000001-aaaa"
         self.task(tid)
@@ -335,3 +335,110 @@ class SweepTest(LauncherTest):
             ("/networks/sbx_s-cc136373d463/disconnect", {"Container": "main-container", "Force": True}),
             self.state["networks"],
         )
+
+
+def contract_environment(root):
+    task = "t-20261201-002731-fd9b"
+    for folder in ("tasks", "workers", "home"):
+        (root / folder).mkdir()
+    (root / "tasks" / task).mkdir()
+    (root / "tasks" / task / "turn-1.prompt").write_text("fixture prompt\n")
+    (root / "token").write_text("fixture-launcher-token\n")
+    return {
+        "DOCKER_SOCKET": str(root / "fake.sock"),
+        "SANDBOX_PROJECT": "fixture",
+        "SANDBOX_IMAGE": "fixture:cpu",
+        "SANDBOX_LAUNCHER_TASKS": str(root / "tasks"),
+        "SANDBOX_LAUNCHER_WORKERS": str(root / "workers"),
+        "SANDBOX_LAUNCHER_HOME": str(root / "home"),
+        "SANDBOX_LAUNCHER_TOKEN_FILE": str(root / "token"),
+        "SANDBOX_MAX_WORKERS": "2",
+        "SANDBOX_WORKER_CPUS": "4",
+        "SANDBOX_WORKER_MEMORY": "6g",
+        "SANDBOX_WORKER_GPU": "nvidia.com/gpu=all",
+        "SANDBOX_WORKER_RUNTIME": "runsc",
+        "TZ": "UTC",
+        "CLAUDE_CODE_OAUTH_TOKEN": "",
+        "SANDBOX_AUTONOMOUS": "1",
+    }
+
+
+def contract_snapshot(root, launcher, handler):
+    import email.message
+    import io
+    import re
+
+    task = "t-20261201-002731-fd9b"
+    sid = "aa136373-d463-4ebf-b05a-0d1426fce718"
+
+    def http(method, path, doc=None, key=True):
+        h = object.__new__(handler)
+        h.path = path
+        h.command = method
+        h.request_version = "HTTP/1.1"
+        h.requestline = f"{method} {path} HTTP/1.1"
+        h.client_address = ("192.0.2.1", 12345)
+        h.close_connection = False
+        h.headers = email.message.Message()
+        if key:
+            h.headers["Authorization"] = "Bearer fixture-launcher-token"
+        payload = json.dumps(doc).encode() if doc is not None else b""
+        h.headers["Content-Length"] = str(len(payload))
+        h.rfile = io.BytesIO(payload)
+        h.wfile = io.BytesIO()
+        getattr(h, "do_" + method)()
+        # BaseHTTPRequestHandler includes the interpreter's version in Server.
+        return re.sub(r"Python/[^\r\n ]+", "Python/<version>", h.wfile.getvalue().decode())
+
+    answers = {
+        "health": http("GET", "/healthz", key=False),
+        "turn": http("POST", "/turn", {"task": task, "turn": 1}),
+        "task": http("GET", "/task/" + task),
+        "session": http("POST", "/session", {"session": sid}),
+        "session_reuse": http("POST", "/session", {"session": sid}),
+        "workers": http("GET", "/workers"),
+        "bad_task": http("GET", "/task/invalid"),
+        "bad_turn": http("POST", "/turn", {"task": task, "turn": 0}),
+        "not_found": http("GET", "/missing"),
+        "unauthorized": http("GET", "/workers", key=False),
+    }
+    launcher.stop(task, "fixture")
+    launcher.stop("s-" + sid, "fixture")
+    launcher.sweep_networks()
+    state = {p.name: p.read_text() for p in sorted((root / "workers/.launcher").iterdir())}
+    return {"requests": FakeDocker.state["requests"], "http": answers, "state": state}
+
+
+class LauncherContractTest(unittest.TestCase):
+    def test_complete_requests_and_http_match_original(self):
+        from pathlib import Path
+        from sandboxd.launcher.http import make_handler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = contract_environment(root)
+            FakeDocker.state = {"containers": {}, "created": [], "execs": [], "networks": []}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch("sandboxd.launcher.docker.UnixConnection", FakeConnection),
+                patch("time.time", return_value=1796040000.0),
+                patch("secrets.token_urlsafe", return_value="fixture-session-key-000000000000"),
+            ):
+                launcher = Launcher(replace(Config.from_env(), uid=os.getuid(), gid=os.getgid(), start_timeout=5))
+                result = contract_snapshot(root, launcher, make_handler(launcher))
+            expected = json.loads((Path(ROOT) / "tests/golden/sandbox_launcher.json").read_text())
+            # The Date header uses GMT; all variable timestamps and the session key are fixed.
+            self.assertEqual(result, expected)
+
+
+class DockerTransportTest(unittest.TestCase):
+    def test_unix_connection_uses_configured_socket_and_timeout(self):
+        import socket
+        from sandboxd.launcher.docker import UnixConnection
+
+        with patch("sandboxd.launcher.docker.socket.socket") as create:
+            connection = UnixConnection("/fixture/docker.sock", timeout=8)
+            connection.connect()
+            create.assert_called_once_with(socket.AF_UNIX, socket.SOCK_STREAM)
+            create.return_value.settimeout.assert_called_once_with(8)
+            create.return_value.connect.assert_called_once_with("/fixture/docker.sock")
