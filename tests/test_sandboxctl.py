@@ -14,10 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sandbox" / "src"))
 
 from sandboxctl import VERSION
-from sandboxctl.deployment import ApiKey, Deployment
+from sandboxctl.configuration import Configuration
+from sandboxctl.deployment import (
+    ApiKey,
+    Deployment,
+    edit_env,
+    keys_path,
+    launcher_token,
+    read_env,
+    read_keys,
+    write_keys,
+)
 from sandboxctl.engine import worker_limits
 from sandboxctl.images import PUBLIC_IMAGE, ImageKind, pick_image, variant_tag
-from sandboxctl.testing.jobs import TESTS, _sales_csv
+from sandboxctl.testing.jobs import TESTS, sales_csv
 from sandboxctl.testing.results import ResultStatus, check_result, run_test, test_message
 
 
@@ -34,12 +44,12 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(len({t.name for t in TESTS}), 10)
         for t in TESTS:
             self.assertTrue(t.files, t.name)
-            self.assertIn("out/", test_message(t, True))
+            self.assertIn("out/", test_message(t, desktop=True))
 
     def test_headless_message_does_not_ask_for_the_desktop(self):
         for t in TESTS:
-            self.assertNotIn("on the desktop", test_message(t, False), t.name)
-        self.assertIn("on the desktop", test_message(TESTS[3], True))
+            self.assertNotIn("on the desktop", test_message(t, desktop=False), t.name)
+        self.assertIn("on the desktop", test_message(TESTS[3], desktop=True))
 
     def test_answer_and_files_pass(self):
         t = TESTS[0]
@@ -92,7 +102,7 @@ class TestJobs(unittest.TestCase):
 
     def test_finished_task_result(self):
         session = Mock(id="fixed-session")
-        session.tool.return_value = (
+        tool_result = (
             result(
                 "The roots are −1,8793852416, 0,3472963553 and 1,5320888862.",
                 [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")],
@@ -101,8 +111,13 @@ class TestJobs(unittest.TestCase):
             False,
         )
         remote = Mock()
-        remote.session.return_value = session
-        completed = run_test(remote, TESTS[0], "claude", None, True, 60)
+        with (
+            patch("sandboxctl.testing.results.open_session", return_value=session),
+            patch("sandboxctl.testing.results.start_session"),
+            patch("sandboxctl.testing.results.call_tool", return_value=tool_result),
+            patch("sandboxctl.testing.results.close_session") as close,
+        ):
+            completed = run_test(remote, TESTS[0], "claude", None, desktop=True, timeout_s=60)
         self.assertIs(completed.status, ResultStatus.OK)
         self.assertEqual(completed.task, "t-20261202-150345-2b97")
         self.assertEqual(completed.session, "fixed-session")
@@ -110,20 +125,50 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(completed.files, [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")])
         self.assertIn("~$0.12", completed.head)
         self.assertTrue(completed.answer.startswith("The roots"))
-        session.close.assert_called_once_with()
+        close.assert_called_once_with(session)
+
+    def test_preflight_waits_for_recording_to_be_alive(self):
+        from sandboxctl.testing.preflight import preflight
+
+        remote = Mock(base="https://fixture.invalid")
+        session = Mock()
+        status = '{"recording": {"alive": null}}'
+        marker = "sandboxctl-test-123"
+        module = "sandboxctl.testing.preflight"
+        with (
+            patch(f"{module}.remote_get", side_effect=[(200, ""), (401, ""), (200, status), (200, marker)]),
+            patch(f"{module}.open_session", return_value=session),
+            patch(f"{module}.start_session", return_value={"serverInfo": {"name": "fixture"}}),
+            patch(
+                f"{module}.post",
+                return_value={"tools": [{"name": name} for name in ("shell", "files", "task", "screenshot")]},
+            ),
+            patch(f"{module}.call_tool", side_effect=[(marker, 0, False), ("", 1, False)]),
+            patch(f"{module}.recording", side_effect=[{"alive": False}, {"alive": True}]) as recording,
+            patch(f"{module}.close_session") as close,
+            patch(f"{module}.time.sleep"),
+            patch(f"{module}.time.time", return_value=123),
+        ):
+            self.assertEqual(preflight(remote), (True, 0))
+        self.assertEqual(recording.call_count, 2)
+        close.assert_called_once_with(session)
 
     def test_the_versions_of_an_image(self):
         pick = pick_image
         self.assertEqual(pick("tomp32/agent-sandbox:cpu"), "tomp32/agent-sandbox:cpu")
         self.assertEqual(pick("tomp32/agent-sandbox:cpu", cuda=True), "tomp32/agent-sandbox:cuda")
         self.assertEqual(pick("tomp32/agent-sandbox:cpu", headless=True), "tomp32/agent-sandbox:cpu-headless")
-        self.assertEqual(pick("tomp32/agent-sandbox:cpu", True, True), "tomp32/agent-sandbox:cuda-headless")
+        self.assertEqual(
+            pick("tomp32/agent-sandbox:cpu", cuda=True, headless=True), "tomp32/agent-sandbox:cuda-headless"
+        )
         self.assertEqual(pick("tomp32/agent-sandbox:cuda", headless=True), "tomp32/agent-sandbox:cuda-headless")
         self.assertEqual(pick("tomp32/agent-sandbox:cpu-headless", cuda=True), "tomp32/agent-sandbox:cuda-headless")
         self.assertEqual(pick("registry.example.org:5000/box:1", cuda=True), "registry.example.org:5000/box:1-cuda")
         self.assertEqual(pick("agent-sandbox", headless=True), "agent-sandbox:headless")
         self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", cuda=True), "tomp32/agent-sandbox:1.4.0-cuda")
-        self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", True, True), "tomp32/agent-sandbox:1.4.0-cuda-headless")
+        self.assertEqual(
+            pick("tomp32/agent-sandbox:1.4.0-cpu", cuda=True, headless=True), "tomp32/agent-sandbox:1.4.0-cuda-headless"
+        )
         self.assertEqual(
             pick("tomp32/agent-sandbox:1.4.0-cuda", headless=True), "tomp32/agent-sandbox:1.4.0-cuda-headless"
         )
@@ -138,7 +183,7 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(PUBLIC_IMAGE, f"tomp32/agent-sandbox:{__version__}-cpu")
 
     def test_sales_file_is_always_the_same(self):
-        a, b = _sales_csv(), _sales_csv()
+        a, b = sales_csv(), sales_csv()
         self.assertEqual(a, b)
         self.assertEqual(a.splitlines()[0], "date,category,quantity,unit_price")
         self.assertGreater(len(a.splitlines()), 1400)
@@ -161,7 +206,8 @@ class TestImageTags(unittest.TestCase):
             ),
         ):
             self.assertEqual(
-                tuple(variant_tag(tag, kind, desktop) for desktop in (True, False) for kind in ImageKind), expected
+                tuple(variant_tag(tag, kind, desktop=desktop) for desktop in (True, False) for kind in ImageKind),
+                expected,
             )
 
 
@@ -175,17 +221,17 @@ class TestDeployment(unittest.TestCase):
     def test_env_editing(self):
         env = self.path / ".env"
         env.write_text("# comment\n X = old\nY=unchanged=too\n#X=commented\n")
-        self.deployment.edit_env({"X": "new", "Z": "added"})
+        edit_env(self.deployment, {"X": "new", "Z": "added"})
         self.assertEqual(env.read_text(), "# comment\nX=new\nY=unchanged=too\n#X=commented\nZ=added\n")
-        self.assertEqual(self.deployment.env(), {"X": "new", "Y": "unchanged=too", "Z": "added"})
+        self.assertEqual(read_env(self.deployment), {"X": "new", "Y": "unchanged=too", "Z": "added"})
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o644)
 
     def test_three_views_of_keys(self):
         keys = {name: ApiKey(name, value) for name, value in (("z", "synthetic_z"), ("a", "synthetic_a"))}
-        self.deployment.write_keys(keys)
-        self.assertEqual(self.deployment.read_keys(), keys)
+        write_keys(self.deployment, keys)
+        self.assertEqual(read_keys(self.deployment), keys)
         self.assertEqual(
-            self.deployment.keys_path().read_text(),
+            keys_path(self.deployment).read_text(),
             "# name:key, managed by `sandboxctl key`. These keys open the sandbox: keep them private.\na:synthetic_a\nz:synthetic_z\n",
         )
         self.assertEqual(
@@ -205,10 +251,10 @@ class TestDeployment(unittest.TestCase):
             ("secrets/gateway/api_keys", 0o644),
         ):
             self.assertEqual(stat.S_IMODE((self.path / path).stat().st_mode), mode)
-        self.deployment.launcher_token()
+        launcher_token(self.deployment)
         token = self.path / "secrets/launcher/token"
         before = token.read_bytes()
-        self.deployment.launcher_token()
+        launcher_token(self.deployment)
         self.assertEqual(token.read_bytes(), before)
 
     def test_worker_limits(self):
@@ -235,7 +281,7 @@ class TestDeployment(unittest.TestCase):
                             "SANDBOX_MAX_SESSIONS": expected[1],
                         }
                     )
-                    self.assertEqual(worker_limits(), want)
+                    self.assertEqual(worker_limits(Configuration.from_env()), want)
 
     def test_rendering_against_old_implementation(self):
         fake = self.path / "engine"

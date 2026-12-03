@@ -19,8 +19,9 @@ sys.path.insert(0, str(ROOT / "sandbox/image/lib"))
 
 from sandboxd import accounts, limits, usage
 from sandboxd.session import Config as SessionConfig, Session
-from sandboxd.session.service import Availability
+from sandboxd.session.service import Availability, service_table, supervise
 from sandboxd.session.services import RestartAction, restart_action
+from sandboxd.session.settings import x_authority, x_display
 
 
 class SessionTest(unittest.TestCase):
@@ -31,7 +32,7 @@ class SessionTest(unittest.TestCase):
         ):
             config = SessionConfig.from_env()
         session = Session(replace(config, desktop=True))
-        services = session.service_table(available)
+        services = service_table(session, available)
         self.assertEqual(
             [s.name for s in services],
             [
@@ -51,15 +52,15 @@ class SessionTest(unittest.TestCase):
         shell = next(s for s in services if s.name == "gnome-shell")
         self.assertEqual(shell.argv, ["gnome-shell", "--headless", "--wayland", "--virtual-monitor", "800x600"])
         self.assertEqual(shell.ready_timeout, 120)
-        self.assertEqual(shell.on_line, session.x_display)
-        self.assertEqual(shell.after_start, session.x_authority)
+        self.assertEqual((shell.on_line.func, shell.on_line.args), (x_display, (session,)))
+        self.assertEqual((shell.after_start.func, shell.after_start.args), (x_authority, (session,)))
         self.assertEqual(services[-1].argv, [config.pcctl, "mcp", "--http", "0.0.0.0:9999"])
         headless = Session(replace(config, desktop=False, listen=""))
         self.assertEqual(
-            [s.name for s in headless.service_table(available)], ["exectrace", "system-bus", "dbus", "pcctld", "usage"]
+            [s.name for s in service_table(headless, available)], ["exectrace", "system-bus", "dbus", "pcctld", "usage"]
         )
         self.assertEqual(
-            [s.name for s in headless.service_table(Availability(False, False, False, False))], ["dbus", "pcctld"]
+            [s.name for s in service_table(headless, Availability(False, False, False, False))], ["dbus", "pcctld"]
         )
 
     def test_restart_policy(self):
@@ -80,12 +81,12 @@ class SessionTest(unittest.TestCase):
         svc.pause, svc.last_start = 20.0, 0.0
         with (
             patch.object(session.stopping, "wait", side_effect=[False, True]),
-            patch.object(svc, "start", return_value=True) as start,
+            patch("sandboxd.session.service.start_service", return_value=True) as start,
             patch("sandboxd.session.service.time.monotonic", return_value=20),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(session.supervise([svc]), 0)
-        start.assert_called_once_with()
+            self.assertEqual(supervise(session, [svc]), 0)
+        start.assert_called_once_with(svc)
         self.assertEqual(svc.pause, 30.0)
 
         session = Session(SessionConfig.from_env())
@@ -94,7 +95,7 @@ class SessionTest(unittest.TestCase):
             patch.object(session.stopping, "wait", side_effect=[False, True]),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(session.supervise([vital]), 1)
+            self.assertEqual(supervise(session, [vital]), 1)
         self.assertTrue(session.stopping.is_set())
 
 
@@ -116,7 +117,7 @@ class AccountTest(unittest.TestCase):
             config = replace(accounts.Config.from_env(), secrets_dir=secrets)
         with patch("sandboxd.accounts.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             with contextlib.redirect_stdout(io.StringIO()) as stdout:
-                self.assertEqual(accounts.Accounts(config).main(["apply"]), 0)
+                self.assertEqual(accounts.serve(config, ["apply"]), 0)
             return env_out.read_text(), stdout.getvalue(), run.call_args_list
 
     def test_credential_combinations_and_precedence(self):
@@ -221,26 +222,26 @@ class UsageTest(unittest.TestCase):
             for path, value in fixtures.items():
                 path.write_text(value)
             config = replace(usage.Config.from_env(), cg=cg, proc=proc, page=4096)
-            sampler = usage.Sampler(config)
-            self.assertEqual(sampler.cpus_available(), 1.5)
-            self.assertEqual(sampler.cpu_usec(), 234567)
-            self.assertEqual(sampler.memory(), {"mem": 3072, "mem_cache": 2048, "mem_limit": 8192})
-            self.assertEqual(sampler.io_bytes(), (42, 100))
-            self.assertEqual(sampler.net_bytes(), (12, 30))
+            sampler = config
+            self.assertEqual(usage.cpus_available(sampler), 1.5)
+            self.assertEqual(usage.cpu_usec(sampler), 234567)
+            self.assertEqual(usage.memory(sampler), {"mem": 3072, "mem_cache": 2048, "mem_limit": 8192})
+            self.assertEqual(usage.io_bytes(sampler), (42, 100))
+            self.assertEqual(usage.net_bytes(sampler), (12, 30))
             (cg / "memory.max").write_text("max\n")
-            self.assertEqual(sampler.memory()["mem_limit"], 102400)
+            self.assertEqual(usage.memory(sampler)["mem_limit"], 102400)
             (cg / "memory.current").unlink()
-            self.assertEqual(sampler.memory(), {"mem": 40960, "mem_limit": 102400})
+            self.assertEqual(usage.memory(sampler), {"mem": 40960, "mem_limit": 102400})
             (cg / "cpu.max").write_text("max 100000\n")
             with patch("sandboxd.usage.os.sched_getaffinity", return_value={1, 3, 5}):
-                self.assertEqual(sampler.cpus_available(), 3)
+                self.assertEqual(usage.cpus_available(sampler), 3)
             (proc / "12").mkdir()
             fields = ["0"] * 22
             fields[11], fields[12], fields[21] = "7", "11", "3"
             (proc / "12/stat").write_text("12 (one ) name) " + " ".join(fields))
             (proc / "12/cmdline").write_text("test\0--flag\0")
-            self.assertEqual(sampler.processes(), {12: ("one ) name", 18, 12288)})
-            self.assertEqual(sampler.cmdline(12), "test --flag")
+            self.assertEqual(usage.processes(sampler), {12: ("one ) name", 18, 12288)})
+            self.assertEqual(usage.cmdline(sampler, 12), "test --flag")
 
 
 class LimitsTest(unittest.TestCase):
@@ -281,10 +282,10 @@ class RecorderTest(unittest.TestCase):
                 segment = folder / f"watch-{i}.mp4"
                 segment.write_bytes(b"1234")
                 os.utime(segment, (100 + i, 100 + i))
-            r = recorder.Recorder(replace(recorder.Config.from_env(), dir=folder, keep=5))
-            r.prune()
+            r = replace(recorder.Config.from_env(), dir=folder, keep=5)
+            recorder.prune(r)
             self.assertEqual([p.name for p in folder.iterdir()], ["watch-2.mp4"])
-            recorder.Recorder(replace(r.config, keep=0)).prune()
+            recorder.prune(replace(r, keep=0))
             self.assertEqual([p.name for p in folder.iterdir()], ["watch-2.mp4"])
 
 
@@ -307,12 +308,12 @@ class ExecTraceTest(unittest.TestCase):
         self.assertEqual(long["chars"], ARG_LIMIT + 2)
 
     def test_rotation_keeps_three_previous_files(self):
-        from sandboxd.exectrace import Config, ExecTrace
+        from sandboxd.exectrace import Config, rotate
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "exec.jsonl"
             for suffix, content in (("", "new"), (".1", "older"), (".2", "old"), (".3", "oldest")):
                 Path(str(out) + suffix).write_text(content)
-            ExecTrace(Config(str(Path(tmp) / "exec.sock"), out)).rotate()
+            rotate(Config(str(Path(tmp) / "exec.sock"), out))
             self.assertFalse(out.exists())
             self.assertEqual([Path(str(out) + f".{i}").read_text() for i in (1, 2, 3)], ["new", "older", "old"])

@@ -12,11 +12,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "sandbox/image/lib"))
 from sandboxd.monitor import Config, Monitor
-from sandboxd.monitor.tails import Tail
-from sandboxd.monitor.videos import Videos
-from sandboxd.monitor.agent_usage import AgentUsage
-from sandboxd.monitor.sessions import Sessions
-from sandboxd.monitor.machines import Workers
+from sandboxd.monitor.agent_usage import AgentUsage, poll_agents
+from sandboxd.monitor.context import event
+from sandboxd.monitor.limits import limits_summary, limits_text
+from sandboxd.monitor.machines import Workers, poll_workers
+from sandboxd.monitor.sessions import Sessions, poll_sessions
+from sandboxd.monitor.tails import Tail, poll_tail
+from sandboxd.monitor.tokens import agent_summary
+from sandboxd.monitor.usage import usage_summary, usage_text
+from sandboxd.monitor.videos import Videos, poll_videos
 
 
 def load(src, store):
@@ -51,28 +55,28 @@ class MonitorTest(unittest.TestCase):
         t = Tail(self.m, "journal", self.log)
         with open(self.log, "w") as f:
             f.write('{"n": 1}\n{"n": 2}\n{"n": 3')  # the third line is not finished yet
-        t.poll()
-        t.poll()
+        poll_tail(t)
+        poll_tail(t)
         self.assertEqual(self.copied(), '{"n": 1}\n{"n": 2}\n')
         with open(self.log, "a") as f:
             f.write("}\n")
-        t.poll()
+        poll_tail(t)
         self.assertEqual(self.copied().count("\n"), 3)
         os.replace(self.log, self.log + ".1")  # rotation: a new file takes the name
         with open(self.log, "w") as f:
             f.write('{"n": 4}\n')
-        t.poll()
-        t.poll()
+        poll_tail(t)
+        poll_tail(t)
         self.assertIn('{"n": 4}', self.copied())
         self.assertEqual(self.events(), [])
         with open(self.log, "w") as f:  # rewritten shorter: history "cleaned up"
             f.write("{}\n")
-        t.poll()
-        t.poll()
+        poll_tail(t)
+        poll_tail(t)
         self.assertIn("source_truncated", self.events())
         os.unlink(self.log)
         os.unlink(self.log + ".1")  # and then deleted outright
-        t.poll()
+        poll_tail(t)
         self.assertIn("source_removed", self.events())
         for n in (1, 2, 3, 4):  # everything that was ever written is still here
             self.assertIn(f'{{"n": {n}}}', self.copied())
@@ -81,13 +85,13 @@ class MonitorTest(unittest.TestCase):
         with open(self.log, "w") as f:
             f.write('{"n": 1}\n')
         t = Tail(self.m, "journal", self.log)
-        t.poll()
-        t.poll()
+        poll_tail(t)
+        poll_tail(t)
         t2 = Tail(self.m, "journal", self.log)  # the monitor container restarted
         with open(self.log, "a") as f:
             f.write('{"n": 2}\n')
-        t2.poll()
-        t2.poll()
+        poll_tail(t2)
+        poll_tail(t2)
         self.assertEqual(self.copied(), '{"n": 1}\n{"n": 2}\n')
 
     def test_videos_are_kept_when_the_original_goes(self):
@@ -95,12 +99,12 @@ class MonitorTest(unittest.TestCase):
         seg = os.path.join(self.src, "Videos", "pcctl", "watch", "watch-1.mp4")
         with open(seg, "wb") as f:
             f.write(b"x" * 1000)
-        v.poll()
+        poll_videos(v)
         kept = os.path.join(self.store, "videos", "watch", "watch-1.mp4")
         self.assertEqual(os.path.getsize(kept), 1000)
         self.assertTrue(v.alive)
         os.unlink(seg)
-        v.poll()
+        poll_videos(v)
         self.assertEqual(os.path.getsize(kept), 1000)
         self.assertIn("video_removed_while_recording", self.events())
         self.assertIn("screen_recording_silent", self.events())
@@ -159,10 +163,10 @@ class UsageTest(unittest.TestCase):
         rel = ".claude/projects/-home-agent-work/s1.jsonl"
         self.write(rel, [{"type": "user", "message": {"content": "hi"}}, msg("m1", "thinking"), msg("m1", "text")])
         a = AgentUsage(self.m)
-        a.poll()
+        poll_agents(a)
         self.write(rel, [msg("m1", "tool_use"), msg("m2", "text")])  # m1 again (one line per block), then m2
-        a.poll()
-        rows, _ = self.m.agent_summary(None, None)
+        poll_agents(a)
+        rows, _ = agent_summary(self.m, None, None)
         self.assertEqual(len(rows), 1)
         r = rows[0]
         self.assertEqual(
@@ -172,8 +176,8 @@ class UsageTest(unittest.TestCase):
         one = (1000 * 4 + 500 * 20 + 50000 * 0.2 + 1000 * 5 + 2000 * 8) / 1e6
         self.assertAlmostEqual(r["cost_usd"], round(2 * one, 4))
         a2 = AgentUsage(self.m)  # restart: nothing counted twice
-        a2.poll()
-        self.assertEqual(self.m.agent_summary(None, None)[0][0]["requests"], 2)
+        poll_agents(a2)
+        self.assertEqual(agent_summary(self.m, None, None)[0][0]["requests"], 2)
 
     def test_codex_counts_differences_of_totals_and_keeps_plan_limits(self):
         tc = lambda total, inp, cached, out: {
@@ -202,8 +206,8 @@ class UsageTest(unittest.TestCase):
                 tc(3300, 3000, 2500, 300),
             ],
         )
-        AgentUsage(self.m).poll()
-        rows, limits = self.m.agent_summary(None, None)
+        poll_agents(AgentUsage(self.m))
+        rows, limits = agent_summary(self.m, None, None)
         r = rows[0]
         self.assertEqual(
             (r["agent"], r["session"], r["model"], r["requests"], r["input"], r["cache_read"], r["output"]),
@@ -236,7 +240,7 @@ class UsageTest(unittest.TestCase):
         os.makedirs(os.path.join(self.store, "usage"))
         with open(os.path.join(self.store, "usage", "usage-20261130.jsonl"), "w") as f:
             f.write("".join(json.dumps(s) + "\n" for s in samples))
-        u = self.m.usage_summary(None, None, step=10)
+        u = usage_summary(self.m, None, None, step=10)
         self.assertEqual(u["samples"], 4)
         self.assertEqual(u["cpu_pct"], {"avg": 12.5, "max": 25.0})
         self.assertEqual(u["mem"]["max"], 4 * 10**9)
@@ -245,7 +249,7 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(u["programs"][0]["cpu_s"], 20.0)
         self.assertEqual(u["home"]["bytes"], 3 * 10**9)
         self.assertGreaterEqual(len(u["series"]), 2)
-        text = self.m.usage_text(u, None, None)
+        text = usage_text(self.m, u, None, None)
         self.assertIn("CPU        avg 12.5%", text)
         self.assertIn("blender", text)
 
@@ -277,7 +281,7 @@ class SessionsTest(unittest.TestCase):
         with open(os.path.join(self.store, "journal", "journal-20261130.jsonl"), "w") as f:
             for key, op in ((f"claude:remote-{sid[:8]}", "click"), ("codex:remote-00000000", "type")):
                 f.write(json.dumps({"t": t + 10, "key": key, "agent": key.split(":")[0], "op": op, "d": {}}) + "\n")
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertEqual(open(os.path.join(out, "messages", "transcript.md")).read(), "# Session\n")
         self.assertTrue(os.path.exists(os.path.join(out, "screenshot", "0001-screenshot.png")))
@@ -288,7 +292,7 @@ class SessionsTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(out, "log", "usage.txt")))
         self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["video"], "none")  # no recording here
         os.unlink(os.path.join(d, "messages", "transcript.md"))  # removed in the sandbox: the copy stays
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         self.assertTrue(os.path.exists(os.path.join(out, "messages", "transcript.md")))
 
     def test_tokens_of_the_next_session_are_not_counted(self):
@@ -305,7 +309,7 @@ class SessionsTest(unittest.TestCase):
             f.write(
                 json.dumps({"t": t + 33, "agent": "claude", "model": "claude-opus-5-5", "input": 7, "output": 1}) + "\n"
             )
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         text = open(os.path.join(self.tmp, "sessions", sid, "log", "usage.txt")).read()
         self.assertIn("gpt-6.2-sol", text)
         self.assertNotIn("claude-opus-5-5", text)  # 3 s after the session's last call: another session
@@ -317,12 +321,12 @@ class SessionsTest(unittest.TestCase):
         os.makedirs(d)
         meta = {"id": sid, "started": t, "last": t, "busy": 1, "busy_since": t, "calls": 0}
         json.dump(meta, open(os.path.join(d, "session.json"), "w"))
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))
         meta.update(busy=0, busy_since=None, last=t + 300, calls=1)  # the task answered
         json.dump(meta, open(os.path.join(d, "session.json"), "w"))
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         self.assertEqual(json.load(open(os.path.join(out, "monitor.json")))["for_last"], t + 300)
 
 
@@ -410,14 +414,14 @@ class TaskContainersTest(unittest.TestCase):
             )
         w = Workers(self.m)
         for n in range(1, 12):
-            w.poll(n)
-        Sessions(self.m).poll()
+            poll_workers(w, n)
+        poll_sessions(Sessions(self.m))
         out = os.path.join(self.tmp, "sessions", sid)
         self.assertFalse(os.path.exists(os.path.join(out, "monitor.json")))  # its container still exists
         st = json.load(open(os.path.join(self.workers, ".launcher", mine + ".json")))
         st["removed"] = t + 200
         json.dump(st, open(os.path.join(self.workers, ".launcher", mine + ".json"), "w"))
-        Sessions(self.m).poll()
+        poll_sessions(Sessions(self.m))
         done = json.load(open(os.path.join(out, "monitor.json")))
         self.assertEqual(done["tasks"], [mine])
         self.assertEqual(done["for_last"], t + 200)
@@ -464,8 +468,8 @@ class TaskContainersTest(unittest.TestCase):
             )
         w = Workers(self.m)
         for n in range(1, 12):
-            w.poll(n)
-        Sessions(self.m).poll()
+            poll_workers(w, n)
+        poll_sessions(Sessions(self.m))
         out = os.path.join(self.tmp, "sessions", sid)
         journal_log = open(os.path.join(out, "log", "journal.log")).read()
         self.assertIn(f"blender s-{sid}", journal_log)  # what happened in the session's container
@@ -514,17 +518,17 @@ class LimitsTest(unittest.TestCase):
                 )
                 + "\n"
             )
-        lim = self.m.limits_summary(t + 100, t + 700)  # the period starts after the first reading
+        lim = limits_summary(self.m, t + 100, t + 700)  # the period starts after the first reading
         self.assertEqual(lim["claude"]["five_hour"]["used_pct"], 27.0)
         self.assertEqual(lim["claude"]["five_hour"]["period_used"], 7.0)
         self.assertEqual(lim["claude"]["seven_day"]["period_used"], 3.0)
         self.assertEqual(lim["codex"]["seven_day"]["used_pct"], 29.0)
-        text = "\n".join(self.m.limits_text(lim))
+        text = "\n".join(limits_text(lim))
         self.assertTrue(text.startswith("SUBSCRIPTION LIMITS"))
         self.assertIn("5 hours", text)
         self.assertIn("this period: +7%", text)
-        u = self.m.usage_summary(t + 100, t + 700)
-        self.assertTrue(self.m.usage_text(u, None, None).startswith("SUBSCRIPTION LIMITS"))
+        u = usage_summary(self.m, t + 100, t + 700)
+        self.assertTrue(usage_text(self.m, u, None, None).startswith("SUBSCRIPTION LIMITS"))
 
 
 # The fixture's clock and paths are fixed logically; only inode numbers and the
@@ -684,21 +688,21 @@ def fixture_snapshot(root, monitor, tail, videos, agents, workers, sessions, han
         "limits": ".local/state/sandbox/limits.jsonl",
     }.items():
         t = tail(name, str(home / rel))
-        t.poll()
-        t.poll()
+        poll_tail(t)
+        poll_tail(t)
         if t.f:
             t.f.close()
-    videos().poll()
-    agents().poll()
+    poll_videos(videos())
+    poll_agents(agents())
     w = workers()
     for n in range(1, 31):
-        w.poll(n)
+        poll_workers(w, n)
     for m in w.machines.values():
         for t in m.tails:
             if t.f:
                 t.f.close()
-    sessions().poll()
-    monitor.event("fixture_event", sample=True)
+    poll_sessions(sessions())
+    event(monitor, "fixture_event", sample=True)
 
     def http(path, method="GET", key=True, headers=None):
         h = object.__new__(handler)

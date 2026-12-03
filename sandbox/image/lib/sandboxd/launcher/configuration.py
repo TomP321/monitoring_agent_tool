@@ -1,3 +1,5 @@
+"""Frozen configuration snapshots."""
+
 from __future__ import annotations
 
 import os
@@ -28,8 +30,8 @@ PASS_ENV = (
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    # Keep externally supplied paths as spelled: some are logged, passed to the
-    # environment, or checked as literal prefixes. File operations use Path.
+    """The program configuration snapshot."""
+
     project: str
     image: str
     docker: str
@@ -61,6 +63,7 @@ class Config:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Config:
+        """Read the program configuration from the environment."""
         env = dict(os.environ if environ is None else environ)
         project = env.get("SANDBOX_PROJECT") or "sandbox"
         image = env.get("SANDBOX_IMAGE") or ""

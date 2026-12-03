@@ -1,3 +1,5 @@
+"""Audit a built image."""
+
 from __future__ import annotations
 
 import json
@@ -6,7 +8,8 @@ from collections.abc import Sequence
 from typing import cast
 
 from .common import CliError, out
-from .engine import Engine
+from .configuration import Configuration
+from .engine import discover_engine, engine_capture
 from .manifest import load_manifest
 from .options import AuditOptions
 from .snapshot import identity
@@ -70,14 +73,23 @@ echo "== end"
 """
 
 
-def audit(image: str, deny: Sequence[str] = (), quiet: bool = False, platform: str | None = None) -> int:
-    eng = Engine.discover()
+def audit(
+    configuration: Configuration,
+    image: str,
+    deny: Sequence[str] = (),
+    *,
+    quiet: bool = False,
+    platform: str | None = None,
+) -> int:
+    """Inspect an image for prohibited contents."""
+    eng = discover_engine(configuration)
     doc = load_manifest()
     words = sorted(set(cast(Sequence[str], doc.get("never_include") or [])) | set(deny))
     ident = identity()
     problems: list[str] = []
 
     def check(title: str, lines: list[str], hint: str = "") -> None:
+        """Record the result of a check."""
         lines = [x for x in lines if x.strip()]
         if lines:
             problems.append(title)
@@ -89,7 +101,7 @@ def audit(image: str, deny: Sequence[str] = (), quiet: bool = False, platform: s
 
     out(f"Audit of {image}" + (f" ({platform})" if platform else ""))
     plat = ["--platform", platform] if platform else []
-    r = eng.capture("image", "inspect", image)
+    r = engine_capture(eng, "image", "inspect", image)
     if r.returncode != 0:
         raise CliError(f"no such image: {image}")
     cfg = json.loads(r.stdout)[0].get("Config") or {}
@@ -102,12 +114,13 @@ def audit(image: str, deny: Sequence[str] = (), quiet: bool = False, platform: s
         ],
     )
     check("runs as an unprivileged user", [] if cfg.get("User") not in ("", "root", "0", None) else ["User is root"])
-    hist = eng.capture("history", "--no-trunc", "--format", "{{.CreatedBy}}", image).stdout
+    hist = engine_capture(eng, "history", "--no-trunc", "--format", "{{.CreatedBy}}", image).stdout
     check(
         "no identity of the builder in the image history",
         [f"{w}: found in a build command" for w in ident if w.lower() in hist.lower()],
     )
-    r = eng.capture(
+    r = engine_capture(
+        eng,
         "run",
         "--rm",
         *plat,
@@ -146,7 +159,7 @@ def audit(image: str, deny: Sequence[str] = (), quiet: bool = False, platform: s
         f"no trace of the builder's identity ({len(ident)} strings checked: user name, host name, git identity)",
         sections.get("identity", []),
     )
-    size = eng.capture("image", "inspect", "--format", "{{.Size}}", image).stdout.strip()
+    size = engine_capture(eng, "image", "inspect", "--format", "{{.Size}}", image).stdout.strip()
     out(
         f"  image size: {int(size) / 1e9:.2f} GB to pull (compressed layers; about four times that unpacked)"
         if size.isdigit()
@@ -156,5 +169,6 @@ def audit(image: str, deny: Sequence[str] = (), quiet: bool = False, platform: s
     return 0 if not problems else 1
 
 
-def cmd_audit(args: AuditOptions) -> int:
-    return audit(args.image, deny=args.deny or (), platform=args.platform)
+def cmd_audit(configuration: Configuration, args: AuditOptions) -> int:
+    """Run the image audit command."""
+    return audit(configuration, args.image, deny=args.deny or (), platform=args.platform)

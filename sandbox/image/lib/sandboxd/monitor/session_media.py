@@ -1,18 +1,20 @@
+"""Session terminal and screen recordings."""
+
 import json
 import subprocess
 import time
 from pathlib import Path
 
-from .config import (
+from .configuration import (
     PLAYER,
     VIDEO_EXT,
 )
-from .context import say
+from .context import Monitor, say
 from .models import VideoState
-from .usage import Reports
 
 
 def probe_duration(path: str) -> float | None:
+    """Read a video duration."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
@@ -26,8 +28,7 @@ def probe_duration(path: str) -> float | None:
 
 
 def terminal(d: str, store: str, tid: str) -> None:
-    """The task's terminal recordings into the session's terminal/: each message's .cast, the whole task as
-    plain text (<task>.txt) and as a page that plays it in a browser (<task>.html)."""
+    """Render the session terminal recordings."""
     folder = str(Path(store) / "videos" / "terminal")
     try:
         names = sorted(
@@ -63,8 +64,10 @@ def terminal(d: str, store: str, tid: str) -> None:
         text.append(ansi.sub("", "".join(body)).replace("\r\n", "\n"))
     with (Path(out) / f"{tid}.txt").open("w", encoding="utf-8") as f:
         f.write("\n".join(text))
-    players = "".join(f'<h2>{n[:-5]}</h2><div class="p" data-i="{i}"></div>\n' for i, (n, _r) in enumerate(casts))
-    data = json.dumps([r for _n, r in casts]).replace("</", "<\\/")
+    players = "".join(
+        f'<h2>{n[:-5]}</h2><div class="p" data-i="{i}"></div>\n' for i, (n, unused_record) in enumerate(casts)
+    )
+    recordings_json = json.dumps([r for unused_name, r in casts]).replace("</", "<\\/")
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Task {tid}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="{PLAYER}.css">
@@ -72,7 +75,7 @@ def terminal(d: str, store: str, tid: str) -> None:
 h2{{font-size:15px;color:#aaa}}.p{{margin-bottom:28px}}</style></head><body>
 <h1>Task {tid}</h1><p>The agent's work as it happened, one player per message (the same text is in {tid}.txt).</p>
 {players}<script src="{PLAYER}.min.js"></script><script>
-const casts = {data};
+const casts = {recordings_json};
 document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: casts[+el.dataset.i]}}, el,
   {{fit: "width", idleTimeLimit: 2, speed: 2, theme: "monokai"}}));
 </script></body></html>
@@ -82,7 +85,7 @@ document.querySelectorAll(".p").forEach(el => AsciinemaPlayer.create({{data: cas
 
 
 def video(
-    monitor: Reports,
+    monitor: Monitor,
     d: str,
     begin: float,
     end: float,
@@ -90,9 +93,7 @@ def video(
     home: str | None = None,
     name: str = "screen.mp4",
 ) -> VideoState:
-    """screen.mp4 from the continuous recording's segments; "pending" while the segment covering the end
-    is still being written (it becomes readable when it closes), "none" without a recording. A task's
-    container: its store and home, and the video's own name."""
+    """Assemble the session screen recording."""
     folder = str(Path(store or monitor.config.store) / "videos" / "watch")
     segs = []
     try:
@@ -119,10 +120,10 @@ def video(
         if newest:
             src = str(Path(home or monitor.config.src) / "Videos" / "pcctl" / "watch" / Path(path).name)
             if Path(src).exists() and time.time() - Path(src).stat().st_mtime < 30:
-                return VideoState.PENDING  # still being recorded
+                return VideoState.PENDING
         dur = probe_duration(path)
         if dur is None:
-            return VideoState.PENDING  # not copied completely yet: try again later
+            return VideoState.PENDING
         use.append((t0, path, dur))
     if not use:
         return VideoState.NONE

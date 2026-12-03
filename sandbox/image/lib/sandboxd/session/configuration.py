@@ -1,3 +1,5 @@
+"""Frozen configuration snapshots."""
+
 from __future__ import annotations
 
 import os
@@ -8,8 +10,8 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    # Keep externally supplied paths as spelled: some are logged, passed to the
-    # environment, or checked as literal prefixes. File operations use Path.
+    """The program configuration snapshot."""
+
     home: str
     runtime: str
     resolution: str
@@ -29,6 +31,7 @@ class Config:
 
     @classmethod
     def from_env(cls) -> Config:
+        """Read the program configuration from the environment."""
         env = dict(os.environ)
         home = str(Path("~").expanduser())
         runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"

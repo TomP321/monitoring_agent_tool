@@ -1,3 +1,5 @@
+"""Read the image build manifest."""
+
 from __future__ import annotations
 
 import json
@@ -8,6 +10,7 @@ from .common import CliError
 
 
 def checkout() -> Path:
+    """Locate the repository checkout."""
     source = Path(__file__).resolve()
     if not source.is_file():
         raise CliError("this command needs a repository checkout.")
@@ -18,10 +21,12 @@ def checkout() -> Path:
 
 
 def manifest_path() -> Path:
+    """Locate the image build manifest."""
     return checkout() / "sandbox" / "manifest.json"
 
 
 def default_manifest() -> dict[str, object]:
+    """Return the default build inputs."""
     return {
         "ubuntu": "26.04",
         "claude_code": "stable",
@@ -30,15 +35,10 @@ def default_manifest() -> dict[str, object]:
         "blender_sha256": "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
         "freecad": "1.1.4",
         "miniforge": "26.9.4-2",
-        # The CUDA image: NVIDIA's packages for this Ubuntu release (the driver stays on the host). A driver runs
-        # programs built with its own CUDA version or an older one, never a newer one: keep this at or below what the
-        # drivers of the hosts support (`nvidia-smi` prints it as "CUDA Version"; `snapshot` reads it here).
         "cuda": "13.2",
         "with_3d": True,
         "with_firefox": True,
         "agent_sudo": True,
-        # Names that must not appear in the image, as whole words in file names: applications of the workstation
-        # that have no business on a machine for agents. `audit` also looks for the identity of whoever builds.
         "never_include": [
             "steam",
             "steamapps",
@@ -54,6 +54,7 @@ def default_manifest() -> dict[str, object]:
 
 
 def load_manifest() -> dict[str, object]:
+    """Load the build inputs."""
     doc = default_manifest()
     source = Path(__file__).resolve()
     path = (source.parents[2] if source.is_file() else source.parents[1].parent) / "manifest.json"

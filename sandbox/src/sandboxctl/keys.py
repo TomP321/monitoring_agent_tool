@@ -1,20 +1,23 @@
+"""Manage deployment API keys."""
+
 from __future__ import annotations
 
-import os
 import shlex
 import shutil
 from pathlib import Path
 
 from .common import CliError, out
-from .deployment import KEY_RE, NAME_RE, ApiKey, Deployment, new_key
-from .engine import Engine
+from .configuration import Configuration
+from .deployment import KEY_RE, NAME_RE, ApiKey, deployment_from_dir, new_key, read_env, read_keys, write_keys
+from .engine import discover_engine, engine_capture
 from .options import KeyOptions
 
 
-def _reload_proxy(d: Path) -> None:
-    if not shutil.which("docker") and not os.environ.get("SANDBOX_DOCKER"):
+def reload_proxy(configuration: Configuration, d: Path) -> None:
+    """Reload the deployment proxy configuration."""
+    if not shutil.which("docker") and not configuration.environ.get("SANDBOX_DOCKER"):
         return
-    r = Engine.discover().capture("compose", "kill", "-s", "HUP", "proxy", cwd=d)
+    r = engine_capture(discover_engine(configuration), "compose", "kill", "-s", "HUP", "proxy", cwd=d)
     if r.returncode == 0:
         out("  proxy reloaded: the change is in effect")
     else:
@@ -25,14 +28,14 @@ def _reload_proxy(d: Path) -> None:
         )
 
 
-def cmd_key(args: KeyOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_key(configuration: Configuration, args: KeyOptions) -> int:
+    """Dispatch the API key command."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    deployment.env()
-    keys = deployment.read_keys()
+    read_env(deployment)
+    keys = read_keys(deployment)
     if args.action == "sync":
-        # the key of a name (default admin) follows SANDBOX_API_KEY of the environment, e.g. from a .env file
-        value = (os.environ.get("SANDBOX_API_KEY") or "").strip()
+        value = (configuration.environ.get("SANDBOX_API_KEY") or "").strip()
         name = args.name or "admin"
         if not value:
             out("SANDBOX_API_KEY is not set: nothing to do.")
@@ -43,9 +46,9 @@ def cmd_key(args: KeyOptions) -> int:
             out(f"API key '{name}' already matches SANDBOX_API_KEY.")
             return 0
         keys[name] = ApiKey(name, value)
-        deployment.write_keys(keys)
+        write_keys(deployment, keys)
         out(f"API key '{name}' set from SANDBOX_API_KEY.")
-        _reload_proxy(d)
+        reload_proxy(configuration, d)
         return 0
     if args.action == "list":
         if not keys:
@@ -62,13 +65,13 @@ def cmd_key(args: KeyOptions) -> int:
         if not KEY_RE.fullmatch(key):
             raise CliError("a key must be at least 24 characters of letters, digits, - and _")
         keys[args.name] = ApiKey(args.name, key)
-        deployment.write_keys(keys)
+        write_keys(deployment, keys)
         out(f"API key '{args.name}':\n  {key}")
     else:
         if args.name not in keys:
             raise CliError(f"no key named {args.name}")
         del keys[args.name]
-        deployment.write_keys(keys)
+        write_keys(deployment, keys)
         out(f"API key '{args.name}' revoked.")
-    _reload_proxy(d)
+    reload_proxy(configuration, d)
     return 0

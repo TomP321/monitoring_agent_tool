@@ -1,6 +1,7 @@
+"""Container engine invocation."""
+
 from __future__ import annotations
 
-import os
 import re
 import shlex
 import shutil
@@ -11,11 +12,12 @@ from pathlib import Path
 from typing import Literal, overload
 
 from .common import CliError, run
+from .configuration import Configuration
 
 
-def docker() -> list[str]:
-    """The container engine command: $SANDBOX_DOCKER, else docker, else podman."""
-    env = os.environ.get("SANDBOX_DOCKER")
+def docker(configuration: Configuration) -> list[str]:
+    """Discover the container engine command."""
+    env = configuration.environ.get("SANDBOX_DOCKER")
     if env:
         return shlex.split(env)
     for name in ("docker", "podman"):
@@ -29,42 +31,60 @@ def docker() -> list[str]:
 
 @dataclass(frozen=True)
 class Engine:
+    """Container engine command prefix."""
+
     prefix: tuple[str, ...]
 
-    @classmethod
-    def discover(cls) -> Engine:
-        return cls(tuple(docker()))
 
-    def command(self, *args: str) -> list[str]:
-        return [*self.prefix, *args]
+def discover_engine(configuration: Configuration) -> Engine:
+    """Create the container engine command value."""
+    return Engine(tuple(docker(configuration)))
 
-    def capture(
-        self, *args: str, cwd: Path | None = None, timeout: float | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        return run(self.command(*args), cwd=cwd, timeout=timeout)
 
-    def call(self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> int:
-        return subprocess.call(self.command(*args), cwd=cwd, env=env)
+def engine_command(state: Engine, *args: str) -> list[str]:
+    """Build a complete engine command."""
+    return [*state.prefix, *args]
+
+
+def engine_capture(
+    state: Engine, *args: str, cwd: Path | None = None, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Execute an engine command and capture its output."""
+    return run(engine_command(state, *args), cwd=cwd, timeout=timeout)
+
+
+def engine_call(state: Engine, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> int:
+    """Execute an engine command with inherited streams."""
+    return subprocess.call(engine_command(state, *args), cwd=cwd, env=env)
 
 
 @overload
-def compose(d: Path, *args: str, interactive_io: Literal[True]) -> int: ...
+def compose(configuration: Configuration, d: Path, *args: str, interactive_io: Literal[True]) -> int: ...
+
+
 @overload
-def compose(d: Path, *args: str, interactive_io: Literal[False] = False) -> subprocess.CompletedProcess[str]: ...
-def compose(d: Path, *args: str, interactive_io: bool = False) -> int | subprocess.CompletedProcess[str]:
-    engine = Engine.discover()
+def compose(
+    configuration: Configuration, d: Path, *args: str, interactive_io: Literal[False] = False
+) -> subprocess.CompletedProcess[str]: ...
+
+
+def compose(
+    configuration: Configuration, d: Path, *args: str, interactive_io: bool = False
+) -> int | subprocess.CompletedProcess[str]:
+    """Invoke Docker Compose in a deployment directory."""
+    engine = discover_engine(configuration)
     if interactive_io:
-        return engine.call("compose", *args, cwd=d)
-    return engine.capture("compose", *args, cwd=d)
+        return engine_call(engine, "compose", *args, cwd=d)
+    return engine_capture(engine, "compose", *args, cwd=d)
 
 
-def project_dir(name: str) -> Path | None:
-    """The folder of the Docker Compose project of that name on this host, if it has containers; None when it
-    has none or Docker cannot be asked."""
-    if not os.environ.get("SANDBOX_DOCKER") and not (shutil.which("docker") or shutil.which("podman")):
+def project_dir(configuration: Configuration, name: str) -> Path | None:
+    """Find the directory of a running Compose project."""
+    if not configuration.environ.get("SANDBOX_DOCKER") and not (shutil.which("docker") or shutil.which("podman")):
         return None
     try:
-        r = Engine.discover().capture(
+        r = engine_capture(
+            discover_engine(configuration),
             "ps",
             "-a",
             "--filter",
@@ -79,20 +99,22 @@ def project_dir(name: str) -> Path | None:
     return Path(sorted(dirs)[0]) if dirs else None
 
 
-def gpu_mode() -> str | None:
-    """How Docker gives containers the NVIDIA card on this host: "cdi", "nvidia" (the NVIDIA runtime), or None."""
-    info = Engine.discover().capture("info").stdout
-    if "nvidia.com/gpu=all" in info:
+def gpu_mode(configuration: Configuration) -> str | None:
+    """Detect the engine graphics card integration."""
+    engine_report = engine_capture(discover_engine(configuration), "info").stdout
+    if "nvidia.com/gpu=all" in engine_report:
         return "cdi"
-    return "nvidia" if re.search(r"^\s*Runtimes:.*\bnvidia\b", info, re.M) else None
+    return "nvidia" if re.search(r"^\s*Runtimes:.*\bnvidia\b", engine_report, re.M) else None
 
 
-def worker_limits() -> dict[str, str]:
-    """On a small machine (a VPS, Docker Desktop with a few GB) the containers of tasks and sessions get half
-    of Docker's memory each, and as many run at once as fit, plus one. From 24 GB up: the defaults (8g, 6)."""
+def worker_limits(configuration: Configuration) -> dict[str, str]:
+    """Calculate worker resource defaults for the host."""
     try:
-        gb = int(Engine.discover().capture("info", "--format", "{{.MemTotal}}").stdout.strip()) / 2**30
-    except (ValueError, OSError, CliError):  # no engine here: the directory may be prepared for another host
+        gb = (
+            int(engine_capture(discover_engine(configuration), "info", "--format", "{{.MemTotal}}").stdout.strip())
+            / 2**30
+        )
+    except (ValueError, OSError, CliError):
         return {}
     if gb >= 24:
         return {}

@@ -1,24 +1,27 @@
+"""Build and publish images."""
+
 from __future__ import annotations
 
 import importlib
-import os
 import shlex
 import sys
 from typing import cast
 
 from .audit import audit
 from .common import CliError, out, run
-from .engine import Engine
+from .configuration import Configuration
+from .engine import discover_engine, engine_call, engine_command
 from .images import ImageKind, variant_tag
 from .manifest import checkout, load_manifest
 from .options import BuildOptions
-from .snapshot import _fetch
+from .snapshot import fetch_text
 
 
-def cmd_build(args: BuildOptions) -> int:
+def cmd_build(configuration: Configuration, args: BuildOptions) -> int:
+    """Build the requested image variants."""
     repo = checkout()
     doc = load_manifest()
-    eng = Engine.discover()
+    eng = discover_engine(configuration)
     rev = run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"]).stdout.strip() or "unknown"
     if run(["git", "-C", str(repo), "status", "--porcelain"]).stdout.strip():
         rev += "-dirty"
@@ -51,13 +54,13 @@ def cmd_build(args: BuildOptions) -> int:
         raise CliError("the CUDA images are for x86-64 hosts with an NVIDIA card: for other platforms add --only plain")
     flavors = {"desktop": [True], "headless": [False], "all": [True, False]}[args.flavor]
     variants = [(k, desk) for desk in flavors for k in kinds]
-    tags = {v: variant_tag(args.tag, *v) for v in variants}
+    tags = {v: variant_tag(args.tag, v[0], desktop=v[1]) for v in variants}
     if args.tag_exact:
         if len(variants) != 1:
             raise CliError("--tag-exact names one image: give --only plain|cuda and --flavor desktop|headless")
         tags = {variants[0]: args.tag}
-    env = dict(os.environ, DOCKER_BUILDKIT="1")
-    for variant in variants:  # the CUDA image shares every layer below its own with the plain one
+    env = dict(configuration.environ, DOCKER_BUILDKIT="1")
+    for variant in variants:
         cmd = [
             "build",
             "-f",
@@ -71,23 +74,23 @@ def cmd_build(args: BuildOptions) -> int:
         ]
         for k, v in build_args.items():
             cmd += ["--build-arg", f"{k}={v}"]
-        if platforms:  # several at once: one multi-platform image under the tag
+        if platforms:
             cmd += ["--platform", ",".join(platforms)]
         if args.no_cache:
             cmd.append("--no-cache")
         cmd.append(str(repo))
-        out("+ " + " ".join(shlex.quote(c) for c in eng.command(*cmd)))
-        if eng.call(*cmd, env=env) != 0:
+        out("+ " + " ".join(shlex.quote(c) for c in engine_command(eng, *cmd)))
+        if engine_call(eng, *cmd, env=env) != 0:
             raise CliError(f"the build of {tags[variant]} failed")
     if not args.no_audit:
         for variant in variants:
             for platform in platforms or (None,):
                 out("")
-                if audit(tags[variant], platform=platform) != 0:
+                if audit(configuration, tags[variant], platform=platform) != 0:
                     raise CliError("the image did not pass the audit: nothing pushed, do not publish it")
     if args.push:
         for variant in variants:
-            if eng.call("push", tags[variant]) != 0:
+            if engine_call(eng, "push", tags[variant]) != 0:
                 raise CliError(f"push of {tags[variant]} failed")
     out(
         "\nImages ready:"
@@ -104,13 +107,12 @@ def cmd_build(args: BuildOptions) -> int:
 
 
 def cuda_repo(cuda: str, ubuntu: str) -> str:
-    """NVIDIA's package repository that carries this CUDA version: the one of the image's Ubuntu release when
-    it does, else the newest earlier release that does."""
+    """Find the package repository for the CUDA version."""
     want = f"cuda-toolkit-{cuda.replace('.', '-')}_"
     for release in dict.fromkeys([ubuntu, "24.04", "22.04"]):
         rel = "ubuntu" + release.replace(".", "")
         try:
-            if want in _fetch(f"https://developer.download.nvidia.com/compute/cuda/repos/{rel}/x86_64/"):
+            if want in fetch_text(f"https://developer.download.nvidia.com/compute/cuda/repos/{rel}/x86_64/"):
                 if release != ubuntu:
                     out(f"CUDA {cuda} is not packaged for Ubuntu {ubuntu}: taking it from NVIDIA's {rel} repository")
                 return rel

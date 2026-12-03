@@ -1,1 +1,1 @@
-"""Services installed inside the sandbox image."""
+"""The sandboxd package."""

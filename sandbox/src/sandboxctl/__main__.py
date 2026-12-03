@@ -1,3 +1,5 @@
+"""The executable entry point."""
+
 from __future__ import annotations
 
 import os
@@ -7,14 +9,12 @@ from .cli import main
 
 
 def entrypoint() -> None:
-    # `sandboxctl ... | head` must end quietly. Not by restoring SIGPIPE's default action: that would also kill
-    # the program when a server closes a connection it is writing to (a proxy reloading its certificate),
-    # where Python must raise an error the caller handles.
+    """Run the CLI and report its exit status."""
     try:
         code = main(sys.argv[1:])
         sys.stdout.flush()
     except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # nothing more can be written there
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         code = 141
     sys.exit(code)
 

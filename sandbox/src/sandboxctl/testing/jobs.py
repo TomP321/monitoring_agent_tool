@@ -1,3 +1,5 @@
+"""Fixture jobs and their checks."""
+
 from __future__ import annotations
 
 import re
@@ -5,8 +7,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 
-def _sales_csv() -> str:
-    """A year of a small shop's daily sales, with a few things wrong in it for job 8 to find."""
+def sales_csv() -> str:
+    """Generate a deterministic sales fixture."""
     import datetime
     import math
     import random
@@ -19,28 +21,30 @@ def _sales_csv() -> str:
             k = (1 + 0.2 * math.sin((day.timetuple().tm_yday - 60) / 365 * 2 * math.pi)) * (
                 1.35 if day.weekday() >= 5 else 1
             )
-            k *= 1 + 0.15 * (day.timetuple().tm_yday / 365)  # the shop grows during the year
+            k *= 1 + 0.15 * (day.timetuple().tm_yday / 365)
             for cat, (price, base) in cats.items():
                 rows.append(
                     [day.isoformat(), cat, str(max(1, round(base * k * rnd.uniform(0.75, 1.25)))), f"{price:.2f}"]
                 )
         day += datetime.timedelta(days=1)
-    rows[200][2] = "-" + rows[200][2]  # a negative quantity
-    rows[415][3] = "450.00"  # a price a hundred times too high
-    rows[700][2] = ""  # a missing quantity
-    rows[903][0] = "2026-02-30"  # a day that does not exist
-    rows.insert(1100, list(rows[1099]))  # the same row twice
-    rows[1250][2] = "9999"  # an impossible quantity
+    rows[200][2] = "-" + rows[200][2]
+    rows[415][3] = "450.00"
+    rows[700][2] = ""
+    rows[903][0] = "2026-02-30"
+    rows.insert(1100, list(rows[1099]))
+    rows[1250][2] = "9999"
     return "date,category,quantity,unit_price\n" + "".join(",".join(r) + "\n" for r in rows)
 
 
-def _numbers(text: str) -> str:
-    """The answer with decimal commas and typographic minus signs made plain, to look for figures in it."""
+def normalize_numbers(text: str) -> str:
+    """Normalize decimal separators and minus signs."""
     return text.replace(",", ".").replace("−", "-").replace(" ", "").replace(" ", "")
 
 
 @dataclass(frozen=True)
 class Job:
+    """A test job and its expected artifacts."""
+
     name: str
     text: str
     files: tuple[str | tuple[str, int], ...]
@@ -67,7 +71,7 @@ TESTS = (
         check=(
             lambda a: (
                 None
-                if all(x in _numbers(a) for x in ("1.5320888", "0.3472963", "1.8793852"))
+                if all(x in normalize_numbers(a) for x in ("1.5320888", "0.3472963", "1.8793852"))
                 else "the answer does not give the three roots (1.5320888862, 0.3472963553, -1.8793852416)"
             )
         ),
@@ -118,7 +122,9 @@ TESTS = (
         files=("mortgage.xlsx",),
         check=(
             lambda a: (
-                None if re.search(r"990\.\d", _numbers(a)) else "the answer does not give the payment (990.55 a month)"
+                None
+                if re.search(r"990\.\d", normalize_numbers(a))
+                else "the answer does not give the payment (990.55 a month)"
             )
         ),
     ),
@@ -180,7 +186,7 @@ TESTS = (
         "Put in out/: report.md with results and charts, at least three PNG charts, and sales_clean.csv with "
         "the corrected data (say in the report what you corrected or removed).\n"
         "Reply with the five most important things you found.",
-        attach=lambda: [{"name": "sales.csv", "content": _sales_csv()}],
+        attach=lambda: [{"name": "sales.csv", "content": sales_csv()}],
         files=(
             "report.md",
             "sales_clean.csv",

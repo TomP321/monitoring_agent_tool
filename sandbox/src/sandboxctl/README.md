@@ -1,0 +1,65 @@
+# sandboxctl
+
+The standard-library CLI for building, auditing, deploying and testing a sandbox (Python 3.9+).
+It reads command-line arguments, the build manifest and deployment files; it writes images, deployment files and reports.
+
+The checkout [launcher](../../sandboxctl) and the zipapp call `__main__.entrypoint`, which calls
+`cli.main`. Commands call the container engine, the templates, and the [test client](testing/README.md).
+
+## Modules
+
+- `__init__`: release version, shared with the image tags.
+- `__main__`: exit status and broken pipe handling.
+- `cli`: parser, unchanged command help and command dispatch.
+- `configuration`: immutable snapshot of the invoking environment.
+- `options`: typed argparse namespaces for each command.
+- `common`: output, command execution, prompts and file editing.
+- `manifest`: default and checkout build manifest.
+- `snapshot`: installed versions, identities and Blender release metadata.
+- `images`: image variants and release tags.
+- `build`: build matrix and publishing after audit.
+- `audit`: image contents, environment and history checks.
+- `engine`: engine discovery, invocation, Compose and resource defaults.
+- `deployment`: deployment settings, API key records and file operations.
+- `init`: template rendering, ports and initial deployment.
+- `accounts`: login method selection and account application.
+- `keys`: API key changes and proxy reload.
+- `connect`: client instructions and local certificate retrieval.
+- `lifecycle`: start, stop, status, logs, upgrade and removal.
+- `templates`: resources embedded in the zipapp.
+- `testing`: [remote checks and fixture jobs](testing/README.md).
+
+## Settings
+
+| Environment | Default | Meaning |
+| --- | --- | --- |
+| `SANDBOX_DOCKER` | first of `docker`, `podman` on PATH | Shell-split engine command prefix. |
+| `SANDBOX_API_KEY` | unset | Initial/synced API key, or remote test key. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | unset | Account API keys offered during login selection. |
+
+The build subprocess receives `DOCKER_BUILDKIT=1`. The environment is captured in `main`;
+engine availability and remote resources are checked only when the chosen command needs them.
+Deployment settings are rendered from CLI options and defaults; see the [deploy guide](../../docs/deploy/README.md).
+
+## Formats and invariants
+
+- `manifest.json`: pinned software versions, build switches and audit deny-list. CUDA packages must match
+  the selected toolkit; try the image Ubuntu release first, then earlier releases. Hosts must support that
+  toolkit version. The CUDA build shares base layers with the plain image. Multi-platform builds use one tag.
+- Image tags identify the release and kind; the default build tag is `agent-sandbox`; default deployment
+  uses that release's published CPU tag. An unchanged pinned release does not need pulling.
+- The deployment contains `.env`, Compose YAML, nginx configuration and `secrets/accounts.env`. Key-value
+  edits preserve comments and order, append new keys, and leave unrelated values in place.
+- Clear API keys are kept in `secrets/api_keys` (mode 0600) and the nginx authorization map; the gateway
+  receives digests. A launcher token is generated only if missing. `key sync` uses the environment key.
+- The deployment name is the Compose project name: duplicate names would share containers and volumes.
+  Local deployments use loopback and a local CA; preferred ports are 443/80, falling back from 8443/8080.
+  Port probes tolerate unavailable IPv6 and unprivileged low ports. Monitor directories are writable by UID 1000.
+- Worker memory on engines below 24 GiB is half available memory, clamped to 2–8 GiB; the count is the number
+  that fits plus one, clamped to 1–6 for tasks and sessions. Above that threshold (or with no available engine),
+  omit overrides. Removing or upgrading workers preserves their home volumes unless removing the deployment.
+- Subscription and API-key login selections clear conflicting credentials. A changed Codex API key replaces the
+  retained subscription login. Start/recreate the deployment before applying credentials.
+- Private-host Claude Desktop connections use the stdio/HTTP bridge because cloud connectors cannot reach them.
+  For a local CA, Codex receives a bundle of the local and system CAs rather than replacing public trust.
+- A closed stdout pipe ends quietly; SIGPIPE retains Python's exception behavior for other connections.

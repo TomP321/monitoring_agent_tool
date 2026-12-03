@@ -1,3 +1,5 @@
+"""Record build inputs from the host."""
+
 from __future__ import annotations
 
 import json
@@ -14,7 +16,8 @@ from .manifest import load_manifest, manifest_path
 from .options import SnapshotOptions
 
 
-def _first(cmd: list[str], pattern: str) -> str | None:
+def first_match(cmd: list[str], pattern: str) -> str | None:
+    """Return the first matching field in command output."""
     try:
         r = run(cmd, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -23,30 +26,32 @@ def _first(cmd: list[str], pattern: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _flatpak_version(app: str) -> str | None:
-    return _first(["flatpak", "info", app], r"Version:\s*(\S+)") if shutil.which("flatpak") else None
+def flatpak_version(app: str) -> str | None:
+    """Read the installed Flatpak application version."""
+    return first_match(["flatpak", "info", app], r"Version:\s*(\S+)") if shutil.which("flatpak") else None
 
 
-def _fetch(url: str) -> str:
+def fetch_text(url: str) -> str:
+    """Retrieve a text document."""
     req = urllib.request.Request(url, headers={"User-Agent": "sandboxctl"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return bytes(r.read()).decode("utf-8", "replace")
 
 
-def _blender_release(series: str) -> tuple[str | None, str | None]:
-    """Newest patch release of a Blender series and the checksum of its Linux archive, from blender.org."""
-    listing = _fetch(f"https://download.blender.org/release/Blender{series}/")
+def blender_release(series: str) -> tuple[str | None, str | None]:
+    """Find a Blender patch release and archive checksum."""
+    listing = fetch_text(f"https://download.blender.org/release/Blender{series}/")
     patches = sorted({int(p) for p in re.findall(rf"blender-{re.escape(series)}\.(\d+)-linux-x64\.tar\.xz", listing)})
     if not patches:
         return None, None
     version = f"{series}.{patches[-1]}"
-    sums = _fetch(f"https://download.blender.org/release/Blender{series}/blender-{version}.sha256")
+    sums = fetch_text(f"https://download.blender.org/release/Blender{series}/blender-{version}.sha256")
     m = re.search(rf"([0-9a-f]{{64}})\s+blender-{re.escape(version)}-linux-x64\.tar\.xz", sums)
     return version, m.group(1) if m else None
 
 
 def identity() -> list[str]:
-    """Strings that identify whoever builds the image: none of them may be found inside it."""
+    """Collect host identifiers for the image audit."""
     found = set()
     import pwd
 
@@ -66,10 +71,11 @@ def identity() -> list[str]:
         if r and r.stdout.strip():
             found.add(r.stdout.strip())
     generic = ("root", "agent", "user", "ubuntu", "runner", "runneradmin", "admin", "docker", "build", "builder")
-    return sorted(s for s in found if len(s) >= 4 and s not in generic)  # an account every machine has names nobody
+    return sorted(s for s in found if len(s) >= 4 and s not in generic)
 
 
 def cmd_snapshot(args: SnapshotOptions) -> int:
+    """Collect and write the build manifest."""
     manifest = manifest_path()
     doc = load_manifest()
     seen: dict[str, str | None] = {}
@@ -80,22 +86,24 @@ def cmd_snapshot(args: SnapshotOptions) -> int:
             seen["ubuntu"] = rel.get("VERSION_ID", "").strip('"')
     except OSError:
         pass
-    seen["claude_code"] = _first(["claude", "--version"], r"(\d+\.\d+\.\d+)")
-    seen["codex"] = _first(["codex", "--version"], r"(\d+\.\d+\.\d+)")
-    blender = _flatpak_version("org.blender.Blender") or _first(
+    seen["claude_code"] = first_match(["claude", "--version"], r"(\d+\.\d+\.\d+)")
+    seen["codex"] = first_match(["codex", "--version"], r"(\d+\.\d+\.\d+)")
+    blender = flatpak_version("org.blender.Blender") or first_match(
         ["blender", "--version"], r"Blender (\d+\.\d+(?:\.\d+)?)"
     )
     if blender:
         series = ".".join(blender.split(".")[:2])
         try:
-            version, digest = _blender_release(series)
+            version, digest = blender_release(series)
         except OSError as e:
             out(f"  blender.org not reachable ({e}): keeping Blender {doc['blender']}")
             version = digest = None
         if version and digest:
             seen["blender"], seen["blender_sha256"] = version, digest
-    seen["cuda"] = _first(["nvidia-smi"], r"CUDA Version:\s*(\d+\.\d+)") if shutil.which("nvidia-smi") else None
-    seen["freecad"] = _flatpak_version("org.freecad.FreeCAD") or _first(["freecad", "--version"], r"(\d+\.\d+\.\d+)")
+    seen["cuda"] = first_match(["nvidia-smi"], r"CUDA Version:\s*(\d+\.\d+)") if shutil.which("nvidia-smi") else None
+    seen["freecad"] = flatpak_version("org.freecad.FreeCAD") or first_match(
+        ["freecad", "--version"], r"(\d+\.\d+\.\d+)"
+    )
     out("This machine -> the image")
     for key, label in (
         ("ubuntu", "Ubuntu"),

@@ -1,34 +1,40 @@
+"""Frozen configuration snapshots."""
+
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 VIDEO_EXT = (".mp4", ".webm", ".mkv", ".cast")
 PLAYER = "https://cdn.jsdelivr.net/npm/asciinema-player@3.8.0/dist/bundle/asciinema-player"
 SILENT_AFTER = 45
 STABLE_AFTER = 90
-SOURCES = {  # name -> file in the sandbox's home
-    "journal": ".local/state/pcctl/activity.jsonl",
-    "exec": ".local/state/sandbox/exec.jsonl",
-    "usage": ".local/state/sandbox/usage.jsonl",
-    "limits": ".local/state/sandbox/limits.jsonl",
-}
+SOURCES = MappingProxyType(
+    {
+        "journal": ".local/state/pcctl/activity.jsonl",
+        "exec": ".local/state/sandbox/exec.jsonl",
+        "usage": ".local/state/sandbox/usage.jsonl",
+        "limits": ".local/state/sandbox/limits.jsonl",
+    }
+)
 SESSIONS_SRC = ".local/state/pcctl/sessions"
-TASK_ID = __import__("re").compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
-MACHINE_ID = __import__("re").compile(
+TASK_ID = re.compile(r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+MACHINE_ID = re.compile(
     r"t-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 )
-NOT_DESKTOP = {"task", "log", "agents", "files"}
+NOT_DESKTOP = frozenset(("task", "log", "agents", "files"))
 BUSY_MAX = 3 * 3600
 USAGE_SILENT_AFTER = 90
 
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    # Keep externally supplied paths as spelled: some are logged, passed to the
-    # environment, or checked as literal prefixes. File operations use Path.
+    """The program configuration snapshot."""
+
     src: str
     store: str
     listen: str
@@ -46,6 +52,7 @@ class Config:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Config:
+        """Read the program configuration from the environment."""
         env = dict(os.environ if environ is None else environ)
         src = env.get("SANDBOX_MONITOR_SOURCE") or "/sandbox-home"
         store = env.get("SANDBOX_MONITOR_STORE") or "/var/lib/sandbox-monitor"

@@ -1,4 +1,4 @@
-"""Records produced by the monitor; their JSON spelling is part of the on-disk API."""
+"""Typed records and states."""
 
 from dataclasses import dataclass
 from enum import StrEnum
@@ -7,12 +7,16 @@ from ..common import Document
 
 
 class AgentKind(StrEnum):
+    """Agent kind values."""
+
     CLAUDE = "claude"
     CODEX = "codex"
 
 
 @dataclass(frozen=True, slots=True)
 class TokenRecord:
+    """Token use from one model request."""
+
     t: float
     agent: AgentKind
     session: str | None
@@ -27,6 +31,7 @@ class TokenRecord:
     limits: Document | None = None
 
     def document(self) -> Document:
+        """Convert the value to its wire document."""
         doc: Document = {
             "t": self.t,
             "agent": self.agent,
@@ -48,15 +53,20 @@ class TokenRecord:
 
 @dataclass(frozen=True, slots=True)
 class LimitReading:
+    """A subscription limit observation."""
+
     t: float
     agent: str
     windows: Document
 
     def document(self) -> Document:
+        """Convert the value to its wire document."""
         return {"t": self.t, "agent": self.agent, **self.windows}
 
 
 class VideoState(StrEnum):
+    """Video state values."""
+
     NONE = "none"
     PENDING = "pending"
     DONE = "done"

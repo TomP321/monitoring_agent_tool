@@ -1,3 +1,5 @@
+"""Print client connection instructions."""
+
 from __future__ import annotations
 
 import json
@@ -5,19 +7,21 @@ import shlex
 import shutil
 from pathlib import Path
 
-from .common import CliError, _write, out
-from .deployment import Deployment
-from .engine import Engine
+from .common import CliError, out, write_file
+from .configuration import Configuration
+from .deployment import deployment_from_dir, read_env, read_keys
+from .engine import discover_engine, engine_capture
 from .options import ConnectOptions
 
-MCP_REMOTE_VERSION = "0.16.6"  # the stdio <-> HTTP bridge Claude Desktop reaches a private sandbox with
+MCP_REMOTE_VERSION = "0.16.6"
 
 
-def cmd_connect(args: ConnectOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_connect(configuration: Configuration, args: ConnectOptions) -> int:
+    """Print connection instructions."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
-    keys = deployment.read_keys()
+    env = read_env(deployment)
+    keys = read_keys(deployment)
     name = args.key or ("admin" if "admin" in keys else next(iter(sorted(keys)), None))
     if name not in keys:
         raise CliError("no such API key; see `sandboxctl key DIR list`")
@@ -40,9 +44,6 @@ def cmd_connect(args: ConnectOptions) -> int:
         + base
         + "/mcp, header `Authorization: Bearer <key>` or `X-API-Key: <key>`.\n"
     )
-    # Claude Desktop (macOS, Windows): its "custom connectors" are reached from Anthropic's cloud, which cannot see
-    # a sandbox on localhost or on a private network; a local server in its configuration file can, through
-    # mcp-remote (Node.js), which speaks stdio to the app and HTTP to the sandbox.
     server_env = {"SANDBOX_AUTH": f"Bearer {keys[name].value if args.show else '<key>'}"}
     server = {
         "command": shutil.which("npx") or "npx",
@@ -77,11 +78,11 @@ def cmd_connect(args: ConnectOptions) -> int:
     if env.get("USE_LOCAL_CA") == "1":
         ca = d / "local-ca.pem"
         bundle = d / "local-ca-bundle.pem"
-        r = Engine.discover().capture("compose", "exec", "-T", "proxy", "cat", "/etc/local_ca/caCert.pem", cwd=d)
+        r = engine_capture(
+            discover_engine(configuration), "compose", "exec", "-T", "proxy", "cat", "/etc/local_ca/caCert.pem", cwd=d
+        )
         if r.returncode == 0 and "BEGIN CERTIFICATE" in r.stdout:
-            _write(ca, r.stdout)
-            # Codex replaces its trust store with the file it is given: give it the system's CAs plus this one,
-            # or it can reach the sandbox and no longer OpenAI.
+            write_file(ca, r.stdout)
             system = next(
                 (
                     p
@@ -96,7 +97,7 @@ def cmd_connect(args: ConnectOptions) -> int:
             )
             if system:
                 with Path(system).open(encoding="utf-8") as f:
-                    _write(bundle, f.read().rstrip("\n") + "\n" + r.stdout)
+                    write_file(bundle, f.read().rstrip("\n") + "\n" + r.stdout)
         if ca.exists():
             q, qb = shlex.quote(str(ca)), shlex.quote(str(bundle if bundle.exists() else ca))
             out(
@@ -115,17 +116,19 @@ def cmd_connect(args: ConnectOptions) -> int:
 
 
 def base_url(env: dict[str, str]) -> str:
+    """Return the deployment URL."""
     port = env.get("HTTPS_PORT", "443")
     return f"https://{env.get('SANDBOX_DOMAIN', 'localhost')}" + ("" if port == "443" else f":{port}")
 
 
-def local_ca(d: Path, env: dict[str, str]) -> Path | None:
-    """The CA of a test deployment (--local), saved as local-ca.pem; None when the certificate is a public one
-    or the proxy has not made it yet."""
+def local_ca(configuration: Configuration, d: Path, env: dict[str, str]) -> Path | None:
+    """Locate or retrieve the deployment CA certificate."""
     if env.get("USE_LOCAL_CA") != "1":
         return None
     ca = d / "local-ca.pem"
-    r = Engine.discover().capture("compose", "exec", "-T", "proxy", "cat", "/etc/local_ca/caCert.pem", cwd=d)
+    r = engine_capture(
+        discover_engine(configuration), "compose", "exec", "-T", "proxy", "cat", "/etc/local_ca/caCert.pem", cwd=d
+    )
     if r.returncode == 0 and "BEGIN CERTIFICATE" in r.stdout:
-        _write(ca, r.stdout)
+        write_file(ca, r.stdout)
     return ca if ca.exists() else None

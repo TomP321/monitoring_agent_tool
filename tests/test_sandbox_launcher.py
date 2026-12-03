@@ -14,7 +14,10 @@ from urllib.parse import unquote, urlsplit
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "sandbox/image/lib"))
 from sandboxd.launcher import Config, Launcher
+from sandboxd.launcher.containers import gpu_request, inspect, sweep_networks
 from sandboxd.launcher.context import WorkerState
+from sandboxd.launcher.logins import sync_logins
+from sandboxd.launcher.workers import run_turn, start_session, stop
 
 
 class FakeDocker:
@@ -188,10 +191,24 @@ class LauncherTest(unittest.TestCase):
         os.makedirs(os.path.join(self.tasks, tid))
         open(os.path.join(self.tasks, tid, "turn-1.prompt"), "w").write("hi")
 
+    def test_worker_is_marked_starting_before_creation(self):
+        from sandboxd.launcher.containers import create
+
+        tid = "t-20261201-002731-fd9b"
+        self.task(tid)
+
+        def check_phase(state, worker_id, key):
+            self.assertIs(state.running[worker_id], WorkerState.STARTING)
+            create(state, worker_id, key)
+
+        with patch("sandboxd.launcher.workers.create", side_effect=check_phase):
+            run_turn(self.m, tid, 1)
+        self.assertIs(self.m.running[tid], WorkerState.RUNNING)
+
     def test_a_task_gets_its_own_container_home_and_task_folder(self):
         tid = "t-20261201-002731-fd9b"
         self.task(tid)
-        answer = self.m.run_turn(tid, 1)
+        answer = run_turn(self.m, tid, 1)
         self.assertEqual(answer["container"], "sbx-task-20261201-002731-fd9b")
         body = self.state["created"][0]
         mounts = {m["Target"]: m for m in body["HostConfig"]["Mounts"]}
@@ -224,67 +241,67 @@ class LauncherTest(unittest.TestCase):
     def test_no_graphics_card_unless_asked(self):
         tid = "t-20261201-002731-aaaa"
         self.task(tid)
-        self.m.run_turn(tid, 1)
+        run_turn(self.m, tid, 1)
         self.assertNotIn("DeviceRequests", self.state["created"][0]["HostConfig"])
 
     def test_graphics_card_by_cdi_name_or_nvidia_runtime(self):
         self.m = Launcher(replace(self.m.config, gpu="nvidia.com/gpu=all"))
         tid = "t-20261201-002731-bbbb"
         self.task(tid)
-        self.m.run_turn(tid, 1)
+        run_turn(self.m, tid, 1)
         body = self.state["created"][0]
         self.assertEqual(body["HostConfig"]["DeviceRequests"], [{"Driver": "cdi", "DeviceIDs": ["nvidia.com/gpu=all"]}])
         self.assertIn("NVIDIA_DRIVER_CAPABILITIES=all", body["Env"])
-        self.assertEqual(self.m.gpu_request("nvidia"), [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}])
+        self.assertEqual(gpu_request("nvidia"), [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}])
 
     def test_a_sandboxed_runtime_when_asked(self):
         tid = "t-20261201-000009-eeee"
         self.task(tid)
-        self.m.run_turn(tid, 1)
+        run_turn(self.m, tid, 1)
         self.assertNotIn("Runtime", self.state["created"][-1]["HostConfig"])
         self.m = Launcher(replace(self.m.config, runtime="runsc"))
         other = "t-20261201-000010-ffff"
         self.task(other)
-        self.m.run_turn(other, 1)
+        run_turn(self.m, other, 1)
         self.assertEqual(self.state["created"][-1]["HostConfig"]["Runtime"], "runsc")
 
     def test_too_many_tasks_at_once_are_refused(self):
         for i, tid in enumerate(("t-20261201-000001-aaaa", "t-20261201-000002-bbbb", "t-20261201-000003-cccc")):
             self.task(tid)
             if i < 2:
-                self.m.run_turn(tid, 1)
+                run_turn(self.m, tid, 1)
             else:
                 with self.assertRaises(RuntimeError) as e:
-                    self.m.run_turn(tid, 1)
+                    run_turn(self.m, tid, 1)
                 self.assertIn("SANDBOX_MAX_WORKERS=2", str(e.exception))
 
     def test_at_the_limit_a_task_that_has_answered_makes_room(self):
         a, b, c = "t-20261201-000001-aaaa", "t-20261201-000002-bbbb", "t-20261201-000003-cccc"
         for tid in (a, b):
             self.task(tid)
-            self.m.run_turn(tid, 1)
+            run_turn(self.m, tid, 1)
             self.m.running[tid] = WorkerState.RUNNING
         open(os.path.join(self.tasks, a, "turn-1.exit"), "w").write("0")  # a's agent has answered
         self.task(c)
-        self.m.run_turn(c, 1)
-        self.assertIsNone(self.m.inspect(a))
-        self.assertIsNotNone(self.m.inspect(b))  # still working: left alone
-        self.assertIsNotNone(self.m.inspect(c))
+        run_turn(self.m, c, 1)
+        self.assertIsNone(inspect(self.m, a))
+        self.assertIsNotNone(inspect(self.m, b))  # still working: left alone
+        self.assertIsNotNone(inspect(self.m, c))
 
     def test_bad_requests_are_refused(self):
         with self.assertRaises(ValueError):
-            self.m.run_turn("../../etc", 1)
+            run_turn(self.m, "../../etc", 1)
         with self.assertRaises(ValueError):
-            self.m.run_turn("t-20261201-000001-aaaa", 1)  # no such task: no prompt
+            run_turn(self.m, "t-20261201-000001-aaaa", 1)  # no such task: no prompt
 
     def test_a_renewed_login_reaches_the_sandbox_and_the_other_containers(self):
         a, b = "t-20261201-000001-aaaa", "t-20261201-000002-bbbb"
         for tid in (a, b):
             self.task(tid)
-            self.m.run_turn(tid, 1)
+            run_turn(self.m, tid, 1)
         renewed = {"claudeAiOauth": {"expiresAt": 999, "refreshToken": "new"}}
         json.dump(renewed, open(os.path.join(self.workers, a, ".claude", ".credentials.json"), "w"))
-        self.m.sync_logins()
+        sync_logins(self.m)
         for home in (self.home, os.path.join(self.workers, b)):
             self.assertEqual(json.load(open(os.path.join(home, ".claude", ".credentials.json"))), renewed)
 
@@ -296,7 +313,7 @@ if __name__ == "__main__":
 class SessionLauncherTest(LauncherTest):
     def test_a_session_gets_a_container_with_its_own_gateway_and_network(self):
         sid = "aa136373-d463-4ebf-b05a-0d1426fce718"
-        answer = self.m.start_session(sid)
+        answer = start_session(self.m, sid)
         self.assertEqual(answer["container"], "sbx-session-aa136373d463")
         self.assertEqual(answer["url"], "http://sbx-session-aa136373d463:8765")
         self.assertGreaterEqual(len(answer["key"]), 24)
@@ -312,25 +329,25 @@ class SessionLauncherTest(LauncherTest):
         made = [b for p, b in self.state["networks"] if p == "/networks/create"]
         self.assertEqual(made[-1]["Name"], "sbx_s-aa136373d463")
         self.assertIn(("/networks/sbx_s-aa136373d463/connect", {"Container": "main-container"}), self.state["networks"])
-        self.assertEqual(self.m.start_session(sid)["key"], answer["key"])  # the same container again
+        self.assertEqual(start_session(self.m, sid)["key"], answer["key"])  # the same container again
         self.assertEqual(len(self.state["created"]), 1)
         with self.assertRaises(ValueError):
-            self.m.start_session("../x")
+            start_session(self.m, "../x")
 
     def test_tasks_and_sessions_are_capped_separately(self):
         self.m = Launcher(replace(self.m.config, max_sessions=1))
-        self.m.start_session("aa136373-d463-4ebf-b05a-0d1426fce718")
+        start_session(self.m, "aa136373-d463-4ebf-b05a-0d1426fce718")
         tid = "t-20261201-000001-aaaa"
         self.task(tid)
-        self.m.run_turn(tid, 1)  # a task still has room
+        run_turn(self.m, tid, 1)  # a task still has room
         with self.assertRaises(RuntimeError) as e:
-            self.m.start_session("bb136373-d463-4ebf-b05a-0d1426fce718")
+            start_session(self.m, "bb136373-d463-4ebf-b05a-0d1426fce718")
         self.assertIn("SANDBOX_MAX_SESSIONS=1", str(e.exception))
 
 
 class SweepTest(LauncherTest):
     def test_a_session_network_without_its_container_is_removed(self):
-        self.m.sweep_networks()
+        sweep_networks(self.m)
         self.assertIn(
             ("/networks/sbx_s-cc136373d463/disconnect", {"Container": "main-container", "Force": True}),
             self.state["networks"],
@@ -402,9 +419,9 @@ def contract_snapshot(root, launcher, handler):
         "not_found": http("GET", "/missing"),
         "unauthorized": http("GET", "/workers", key=False),
     }
-    launcher.stop(task, "fixture")
-    launcher.stop("s-" + sid, "fixture")
-    launcher.sweep_networks()
+    stop(launcher, task, "fixture")
+    stop(launcher, "s-" + sid, "fixture")
+    sweep_networks(launcher)
     state = {p.name: p.read_text() for p in sorted((root / "workers/.launcher").iterdir())}
     return {"requests": FakeDocker.state["requests"], "http": answers, "state": state}
 

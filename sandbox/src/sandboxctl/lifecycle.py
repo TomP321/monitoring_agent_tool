@@ -1,3 +1,5 @@
+"""Deployment lifecycle commands."""
+
 from __future__ import annotations
 
 import shlex
@@ -6,23 +8,24 @@ import time
 from pathlib import Path
 
 from .common import CliError, ask, interactive, out
+from .configuration import Configuration
 from .connect import base_url
-from .deployment import Deployment
-from .engine import Engine, compose
+from .deployment import deployment_from_dir, edit_env, read_env
+from .engine import compose, discover_engine, engine_call, engine_capture
 from .images import IMAGE_TAG, PUBLIC_IMAGE, PUBLIC_REPO, pick_image
 from .options import DirectoryOptions, LogsOptions, RemoveOptions, UpgradeOptions
 
 
-def start(d: Path, timeout: int = 300) -> bool:
-    """docker compose up -d (pulls the image the first time), then wait for the desktop session."""
+def start(configuration: Configuration, d: Path, timeout: int = 300) -> bool:
+    """Start a deployment and wait for readiness."""
     out("Starting the sandbox (the first time the image is downloaded: a few minutes)...")
-    if compose(d, "up", "-d", interactive_io=True) != 0:
+    if compose(configuration, d, "up", "-d", interactive_io=True) != 0:
         raise CliError(
             f"docker compose up failed; see above. Retry with: cd {shlex.quote(str(d))} && docker compose up -d"
         )
     deadline = time.time() + timeout
     while time.time() < deadline:
-        r = compose(d, "ps", "--format", "{{.Service}} {{.Health}}", "sandbox")
+        r = compose(configuration, d, "ps", "--format", "{{.Service}} {{.Health}}", "sandbox")
         if "healthy" in r.stdout.split() and "unhealthy" not in r.stdout:
             out("The sandbox is up.")
             return True
@@ -31,23 +34,27 @@ def start(d: Path, timeout: int = 300) -> bool:
     return False
 
 
-def show_status(d: Path) -> None:
-    r = compose(d, "exec", "-T", "sandbox", "sandbox-run", "sandbox-accounts", "status")
+def show_status(configuration: Configuration, d: Path) -> None:
+    """Display the deployment status."""
+    r = compose(configuration, d, "exec", "-T", "sandbox", "sandbox-run", "sandbox-accounts", "status")
     if r.returncode == 0:
         out("\nAccounts in the sandbox:\n" + "\n".join("  " + line for line in r.stdout.strip().splitlines()))
 
 
-def worker_containers(env: dict[str, str]) -> list[str]:
-    """The containers of tasks and MCP sessions: started by the launcher, so `docker compose` does not see them."""
+def worker_containers(configuration: Configuration, env: dict[str, str]) -> list[str]:
+    """List the containers owned by the deployment launcher."""
     name = env.get("SANDBOX_NAME", "sandbox")
-    return Engine.discover().capture("ps", "-aq", "--filter", f"label=sandbox.worker.project={name}").stdout.split()
+    return engine_capture(
+        discover_engine(configuration), "ps", "-aq", "--filter", f"label=sandbox.worker.project={name}"
+    ).stdout.split()
 
 
-def cmd_start(args: DirectoryOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_start(configuration: Configuration, args: DirectoryOptions) -> int:
+    """Start the deployment."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
-    if not start(d):
+    env = read_env(deployment)
+    if not start(configuration, d):
         return 1
     out(
         f"Reach it at {base_url(env)}/mcp   (key: sandboxctl key {shlex.quote(args.dir)} list --show;   "
@@ -56,68 +63,67 @@ def cmd_start(args: DirectoryOptions) -> int:
     return 0
 
 
-def cmd_stop(args: DirectoryOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_stop(configuration: Configuration, args: DirectoryOptions) -> int:
+    """Stop the deployment."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
-    workers = worker_containers(env)
+    env = read_env(deployment)
+    workers = worker_containers(configuration, env)
     if workers:
         out(f"Stopping {len(workers)} container(s) of tasks and sessions...")
-        Engine.discover().capture("rm", "-f", *workers)
-    if compose(d, "down", interactive_io=True) != 0:
+        engine_capture(discover_engine(configuration), "rm", "-f", *workers)
+    if compose(configuration, d, "down", interactive_io=True) != 0:
         raise CliError("docker compose down failed; see above")
-    nets = (
-        Engine.discover()
-        .capture(
-            "network",
-            "ls",
-            "-q",
-            "--filter",  # the launcher's: it makes them again
-            f"label=sandbox.worker.project={env.get('SANDBOX_NAME', 'sandbox')}",
-        )
-        .stdout.split()
-    )
+    nets = engine_capture(
+        discover_engine(configuration),
+        "network",
+        "ls",
+        "-q",
+        "--filter",
+        f"label=sandbox.worker.project={env.get('SANDBOX_NAME', 'sandbox')}",
+    ).stdout.split()
     if nets:
-        Engine.discover().capture("network", "rm", *nets)
+        engine_capture(discover_engine(configuration), "network", "rm", *nets)
     out(
         f"Stopped. Files, logins, keys and records are kept; start it again with: sandboxctl start {shlex.quote(args.dir)}"
     )
     return 0
 
 
-def cmd_upgrade(args: UpgradeOptions) -> int:
-    """Move a deployment to the images of this sandboxctl's release (or to --image), keeping its kind."""
-    deployment = Deployment.from_dir(args.dir)
+def cmd_upgrade(configuration: Configuration, args: UpgradeOptions) -> int:
+    """Upgrade the deployment image."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
+    env = read_env(deployment)
     old = env.get("SANDBOX_IMAGE", "")
     tag = old.rpartition(":")[2]
     m = IMAGE_TAG.fullmatch(tag)
     new = args.image or (
-        pick_image(PUBLIC_IMAGE, m.group("kind") == "cuda", bool(m.group("headless")))
+        pick_image(PUBLIC_IMAGE, cuda=m.group("kind") == "cuda", headless=bool(m.group("headless")))
         if m and old.startswith(PUBLIC_REPO + ":")
         else None
     )
     if not new:
         raise CliError(f"{old} is not one of the published images: say which one to move to with --image")
     pinned = IMAGE_TAG.fullmatch(new.rpartition(":")[2])
-    if new == old and pinned and pinned.group("version"):  # a release never changes: nothing to pull
+    if new == old and pinned and pinned.group("version"):
         out(f"Already on {old}.")
         return 0
     out(f"{old} -> {new}")
-    if Engine.discover().call("pull", new) != 0:
+    if engine_call(discover_engine(configuration), "pull", new) != 0:
         raise CliError(f"could not pull {new}")
-    deployment.edit_env({"SANDBOX_IMAGE": new})
-    workers = worker_containers(env)  # they run the old image: the launcher starts new ones
+    edit_env(deployment, {"SANDBOX_IMAGE": new})
+    workers = worker_containers(configuration, env)
     if workers:
-        Engine.discover().capture("rm", "-f", *workers)
-    return 0 if start(d) else 1
+        engine_capture(discover_engine(configuration), "rm", "-f", *workers)
+    return 0 if start(configuration, d) else 1
 
 
-def cmd_remove(args: RemoveOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_remove(configuration: Configuration, args: RemoveOptions) -> int:
+    """Remove the deployment and its volumes."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
+    env = read_env(deployment)
     name = env.get("SANDBOX_NAME", "sandbox")
     if not args.yes:
         if not interactive():
@@ -128,40 +134,47 @@ def cmd_remove(args: RemoveOptions) -> int:
         ):
             out("Nothing removed.")
             return 0
-    workers = worker_containers(env)
+    workers = worker_containers(configuration, env)
     if workers:
-        Engine.discover().capture("rm", "-f", *workers)
-    if compose(d, "down", "-v", "--remove-orphans", interactive_io=True) != 0:
+        engine_capture(discover_engine(configuration), "rm", "-f", *workers)
+    if compose(configuration, d, "down", "-v", "--remove-orphans", interactive_io=True) != 0:
         raise CliError("docker compose down failed; see above. Nothing else was removed.")
-    nets = (
-        Engine.discover()
-        .capture("network", "ls", "-q", "--filter", f"label=sandbox.worker.project={name}")
-        .stdout.split()
-    )
+    nets = engine_capture(
+        discover_engine(configuration), "network", "ls", "-q", "--filter", f"label=sandbox.worker.project={name}"
+    ).stdout.split()
     if nets:
-        Engine.discover().capture("network", "rm", *nets)
+        engine_capture(discover_engine(configuration), "network", "rm", *nets)
     shutil.rmtree(d)
     out(f"Sandbox '{name}' removed: containers, volumes and {d}.")
     return 0
 
 
-def cmd_logs(args: LogsOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_logs(configuration: Configuration, args: LogsOptions) -> int:
+    """Display deployment service logs."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    deployment.env()
+    read_env(deployment)
     return compose(
-        d, "logs", "--tail", str(args.tail), *(["-f"] if args.follow else []), *args.service, interactive_io=True
+        configuration,
+        d,
+        "logs",
+        "--tail",
+        str(args.tail),
+        *(["-f"] if args.follow else []),
+        *args.service,
+        interactive_io=True,
     )
 
 
-def cmd_status(args: DirectoryOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_status(configuration: Configuration, args: DirectoryOptions) -> int:
+    """Display deployment status."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = deployment.env()
+    env = read_env(deployment)
     out(
         f"Sandbox {env.get('SANDBOX_NAME', 'sandbox')} in {d}\n  image {env.get('SANDBOX_IMAGE', '?')}\n  address {base_url(env)}/mcp"
     )
-    r = compose(d, "ps", "-a", "--format", "{{.Service}}\t{{.State}}\t{{.Health}}")
+    r = compose(configuration, d, "ps", "-a", "--format", "{{.Service}}\t{{.State}}\t{{.Health}}")
     rows = [line.split("\t") for line in r.stdout.strip().splitlines() if line.strip()]
     if not rows:
         out(f"  not running: start it with `sandboxctl start {shlex.quote(args.dir)}`")
@@ -169,7 +182,7 @@ def cmd_status(args: DirectoryOptions) -> int:
     for row in rows:
         service, state, health = ([*row, "", ""])[:3]
         out(f"  {service:<9} {state}" + (f" ({health})" if health else ""))
-    out(f"  {len(worker_containers(env))} container(s) of tasks and sessions")
+    out(f"  {len(worker_containers(configuration, env))} container(s) of tasks and sessions")
     if any(row[0] == "sandbox" and row[1] == "running" for row in rows):
-        show_status(d)
+        show_status(configuration, d)
     return 0 if all(row[1] == "running" for row in rows) else 1

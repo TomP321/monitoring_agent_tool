@@ -1,18 +1,32 @@
+"""Incremental record file copying."""
+
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 from ..common import atomic_json
-from .usage import Reports
+from .context import Monitor, event
 
 
+@dataclass(init=False)
 class Tail:
-    """Copies what is appended to a file of the sandbox into daily files of the store. The file being
-    rotated is normal; the file getting shorter, or vanishing while it had content, is recorded as an event."""
+    """Position and open file of a mirrored record."""
 
-    def __init__(self, monitor: Reports, name: str, path: str | Path, store: str | Path | None = None) -> None:
+    monitor: Monitor
+    name: str
+    path: Path
+    dir: Path
+    f: BinaryIO | None
+    ino: int | None
+    pos: int
+    partial: bytes
+    lines: int
+    last: float | None
+
+    def __init__(self, monitor: Monitor, name: str, path: str | Path, store: str | Path | None = None) -> None:
         self.monitor = monitor
         self.name, self.path = name, Path(path)
         self.dir = Path(store or monitor.config.store) / name
@@ -23,69 +37,74 @@ class Tail:
         self.partial = b""
         self.lines = 0
         self.last: float | None = None
-        self.resume()
+        resume_tail(self)
 
-    def resume(self) -> None:
-        """After a restart: go on from where the copy stopped, when the source is still the same file."""
+
+def resume_tail(state: Tail) -> None:
+    """Restore the file position if the source is unchanged."""
+    try:
+        with (state.dir / ".position").open(encoding="utf-8") as f:
+            saved = json.load(f)
+        st = state.path.stat()
+        if saved["ino"] == st.st_ino and saved["pos"] <= st.st_size:
+            state.f = state.path.open("rb")
+            state.ino, state.pos = st.st_ino, saved["pos"]
+            state.f.seek(state.pos)
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def save_tail(state: Tail) -> None:
+    """Persist the source position."""
+    atomic_json(state.dir / ".position", {"ino": state.ino, "pos": state.pos})
+
+
+def write_tail(state: Tail, contents: bytes) -> None:
+    """Append complete lines to the mirrored record."""
+    lines = (state.partial + contents).split(b"\n")
+    state.partial = lines.pop()
+    if not lines:
+        return
+    with (state.dir / time.strftime(f"{state.name}-%Y%m%d.jsonl")).open("ab") as out:
+        out.write(b"\n".join(lines) + b"\n")
+    state.lines += len(lines)
+    state.last = time.time()
+
+
+def poll_tail(state: Tail) -> None:
+    """Copy new source lines and detect rotation."""
+    if state.f is not None:
+        contents = state.f.read()
+        if contents:
+            state.pos += len(contents)
+            write_tail(state, contents)
         try:
-            with (self.dir / ".position").open(encoding="utf-8") as f:
-                saved = json.load(f)
-            st = self.path.stat()
-            if saved["ino"] == st.st_ino and saved["pos"] <= st.st_size:
-                self.f = self.path.open("rb")
-                self.ino, self.pos = st.st_ino, saved["pos"]
-                self.f.seek(self.pos)
-        except (OSError, ValueError, KeyError):
-            pass
-
-    def save(self) -> None:
-        atomic_json(self.dir / ".position", {"ino": self.ino, "pos": self.pos})
-
-    def write(self, data: bytes) -> None:
-        lines = (self.partial + data).split(b"\n")
-        self.partial = lines.pop()
-        if not lines:
-            return
-        with (self.dir / time.strftime(f"{self.name}-%Y%m%d.jsonl")).open("ab") as out:
-            out.write(b"\n".join(lines) + b"\n")
-        self.lines += len(lines)
-        self.last = time.time()
-
-    def poll(self) -> None:
-        if self.f is not None:
-            data = self.f.read()
-            if data:
-                self.pos += len(data)
-                self.write(data)
-            try:
-                size = os.fstat(self.f.fileno()).st_size
-            except OSError:
-                size = self.pos
-            if size < self.pos:  # same file, shorter than what was already copied
-                self.monitor.event("source_truncated", source=self.name, copied_bytes=self.pos, size_now=size)
-                self.f.seek(0)
-                self.pos, self.partial = 0, b""
-        try:
-            st = self.path.stat()
+            size = os.fstat(state.f.fileno()).st_size
         except OSError:
-            st = None
-        if st is None:
-            if self.f is not None and self.pos > 0 and not self.path.with_name(self.path.name + ".1").exists():
-                self.monitor.event(
-                    "source_removed", source=self.name, copied_bytes=self.pos
-                )  # not a rotation: it is gone
-            if self.f is not None:
-                self.f.close()
-                self.f = self.ino = None
-                self.pos = 0
+            size = state.pos
+        if size < state.pos:
+            event(state.monitor, "source_truncated", source=state.name, copied_bytes=state.pos, size_now=size)
+            state.f.seek(0)
+            state.pos, state.partial = 0, b""
+    try:
+        st = state.path.stat()
+    except OSError:
+        st = None
+    if st is None:
+        if state.f is not None and state.pos > 0 and not state.path.with_name(state.path.name + ".1").exists():
+            event(state.monitor, "source_removed", source=state.name, copied_bytes=state.pos)
+        if state.f is not None:
+            state.f.close()
+            state.f = state.ino = None
+            state.pos = 0
+        return
+    if state.f is None or st.st_ino != state.ino:
+        if state.f is not None:
+            state.f.close()
+        try:
+            state.f = state.path.open("rb")
+        except OSError:
+            state.f = None
             return
-        if self.f is None or st.st_ino != self.ino:  # first time, or rotated / replaced: take the new file
-            if self.f is not None:
-                self.f.close()
-            try:
-                self.f = self.path.open("rb")
-            except OSError:
-                self.f = None
-                return
-            self.ino, self.pos, self.partial = os.fstat(self.f.fileno()).st_ino, 0, b""
-        self.save()
+        state.ino, state.pos, state.partial = os.fstat(state.f.fileno()).st_ino, 0, b""
+    save_tail(state)

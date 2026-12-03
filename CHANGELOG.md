@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Apply the repository rules to `sandboxctl` and `sandboxd`: explicit state, free functions, configuration snapshots,
+  package documentation and mechanical rule checks, without changing their interfaces.
+
 - The eight Python programs in the sandbox image share the typed `sandboxd` package; their interfaces and records
   are unchanged.
 - Fixed: the launcher could remove a task or session container between its creation and its start.

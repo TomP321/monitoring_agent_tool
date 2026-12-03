@@ -1,8 +1,4 @@
-"""Internal views of the launcher's and gateway's persistent records.
-
-The raw task document is retained for writes: fields from older versions (including
-unknown fields and absent optional fields) must not be lost or moved.
-"""
+"""Persistent record types and readers."""
 
 from dataclasses import dataclass
 from typing import cast
@@ -12,6 +8,8 @@ from .common import Document
 
 @dataclass(frozen=True, slots=True)
 class TaskState:
+    """Persistent launcher task state."""
+
     document: Document
     starts: list[float] | None
     removed: float | None
@@ -21,14 +19,17 @@ class TaskState:
 
     @classmethod
     def read(cls, doc: Document) -> "TaskState":
+        """Read a record or file."""
         return cls(
             doc, doc.get("starts"), doc.get("removed"), doc.get("container"), doc.get("key"), doc.get("last_turn")
         )
 
     def with_key(self, key: str) -> "TaskState":
+        """Return the record with its session key."""
         return self.read(self.document | {"key": key})
 
     def started(self, at: float, name: str) -> "TaskState":
+        """Return the task state with a container start recorded."""
         doc = self.document.copy()
         doc["starts"].append(at)
         doc.pop("removed", None)
@@ -36,20 +37,25 @@ class TaskState:
         return self.read(doc)
 
     def turn_started(self, n: int, exec_id: str, at: float) -> "TaskState":
+        """Return the task state with a new turn recorded."""
         doc = self.document.copy()
         doc.setdefault("turns", {})[str(n)] = {"exec": exec_id, "started": at}
         doc["last_turn"] = n
         return self.read(doc)
 
     def turn_exec(self, n: int) -> str:
+        """Find the execution identifier of a turn."""
         return cast(str, self.document["turns"][str(n)]["exec"])
 
     def stopped(self, at: float) -> "TaskState":
+        """Return the task state with its removal recorded."""
         return self.read(self.document | {"removed": at})
 
 
 @dataclass(frozen=True, slots=True)
 class SessionRecord:
+    """Persistent gateway session metadata."""
+
     id: str | None
     started: float | None
     last: float | None
@@ -60,6 +66,7 @@ class SessionRecord:
 
     @classmethod
     def read(cls, doc: Document) -> "SessionRecord":
+        """Read a record or file."""
         return cls(
             doc.get("id"),
             doc.get("started"),
@@ -73,6 +80,8 @@ class SessionRecord:
 
 @dataclass(frozen=True, slots=True)
 class UsageSample:
+    """Resource usage recorded for one interval."""
+
     t: float
     dt: float
     cpus: float
@@ -90,6 +99,7 @@ class UsageSample:
     home_free: int | None
 
     def document(self) -> Document:
+        """Convert the value to its wire document."""
         doc: Document = {"t": self.t, "dt": self.dt, "cpus": self.cpus}
         if self.cpu_cores is not None:
             doc.update(cpu_cores=self.cpu_cores, cpu_pct=self.cpu_pct)

@@ -1,4 +1,26 @@
-"""sandboxctl - turn the agents' workstation into a Docker image, check it, and prepare a place to run it.
+"""Command-line parsing and dispatch."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import cast
+
+from . import VERSION, options
+from .accounts import AGENTS, LOGIN_METHODS, cmd_login
+from .audit import cmd_audit
+from .build import cmd_build
+from .common import CliError
+from .configuration import Configuration
+from .connect import cmd_connect
+from .images import DEFAULT_TAG, PUBLIC_IMAGE
+from .init import cmd_init
+from .keys import cmd_key
+from .lifecycle import cmd_logs, cmd_remove, cmd_start, cmd_status, cmd_stop, cmd_upgrade
+from .snapshot import cmd_snapshot
+from .testing.runner import cmd_test
+
+HELP_TEXT = """sandboxctl - turn the agents' workstation into a Docker image, check it, and prepare a place to run it.
 
     sandboxctl snapshot                 read this machine: the versions to reproduce, and what stays out
     sandboxctl build [-t TAG] [--push]  build the image from sandbox/Dockerfile, then audit it
@@ -22,32 +44,15 @@ this machine gets in unless it is named there, which is how the user's applicati
 Standard library only.
 """
 
-from __future__ import annotations
-
-import argparse
-import sys
-from typing import cast
-
-from . import VERSION, options
-from .accounts import AGENTS, LOGIN_METHODS, cmd_login
-from .audit import cmd_audit
-from .build import cmd_build
-from .common import CliError
-from .connect import cmd_connect
-from .images import DEFAULT_TAG, PUBLIC_IMAGE
-from .init import cmd_init
-from .keys import cmd_key
-from .lifecycle import cmd_logs, cmd_remove, cmd_start, cmd_status, cmd_stop, cmd_upgrade
-from .snapshot import cmd_snapshot
-from .testing.runner import cmd_test
-
 
 def main(argv: list[str]) -> int:
+    """Run the command."""
+    configuration = Configuration.from_env()
     p = argparse.ArgumentParser(
         prog="sandboxctl",
-        description=__doc__.split("\n\n")[0],
+        description=HELP_TEXT.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("\n\n", 1)[1],
+        epilog=HELP_TEXT.split("\n\n", 1)[1],
     )
     p.add_argument("--version", action="version", version=f"sandboxctl {VERSION}")
     sub = p.add_subparsers(dest="cmd", metavar="command")
@@ -242,27 +247,27 @@ def main(argv: list[str]) -> int:
         if args.cmd == "snapshot":
             return cmd_snapshot(cast(options.SnapshotOptions, args))
         if args.cmd == "build":
-            return cmd_build(cast(options.BuildOptions, args))
+            return cmd_build(configuration, cast(options.BuildOptions, args))
         if args.cmd == "audit":
-            return cmd_audit(cast(options.AuditOptions, args))
+            return cmd_audit(configuration, cast(options.AuditOptions, args))
         if args.cmd == "init":
-            return cmd_init(cast(options.InitOptions, args))
+            return cmd_init(configuration, cast(options.InitOptions, args))
         if args.cmd == "login":
-            return cmd_login(cast(options.LoginOptions, args))
+            return cmd_login(configuration, cast(options.LoginOptions, args))
         if args.cmd == "key":
-            return cmd_key(cast(options.KeyOptions, args))
+            return cmd_key(configuration, cast(options.KeyOptions, args))
         if args.cmd == "connect":
-            return cmd_connect(cast(options.ConnectOptions, args))
+            return cmd_connect(configuration, cast(options.ConnectOptions, args))
         if args.cmd == "upgrade":
-            return cmd_upgrade(cast(options.UpgradeOptions, args))
+            return cmd_upgrade(configuration, cast(options.UpgradeOptions, args))
         if args.cmd == "remove":
-            return cmd_remove(cast(options.RemoveOptions, args))
+            return cmd_remove(configuration, cast(options.RemoveOptions, args))
         if args.cmd == "logs":
-            return cmd_logs(cast(options.LogsOptions, args))
+            return cmd_logs(configuration, cast(options.LogsOptions, args))
         if args.cmd == "test":
-            return cmd_test(cast(options.TestOptions, args))
+            return cmd_test(configuration, cast(options.TestOptions, args))
         lifecycle = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status}
-        return lifecycle[args.cmd](cast(options.DirectoryOptions, args))
+        return lifecycle[args.cmd](configuration, cast(options.DirectoryOptions, args))
     except CliError as error:
         print(f"sandboxctl: {error}", file=sys.stderr)
         return error.code

@@ -1,242 +1,268 @@
+"""Container and network operations."""
+
 import contextlib
 import json
 from typing import cast
 
 from ..common import Document, size
-from .context import Context, say
+from .context import Launcher, say
 from .docker import DockerError
 from .models import Worker
 
 HOME_IN = "/home/agent"
 
 
-class Containers(Context):
-    def ensure_network(self) -> None:
-        """The tasks' own network: out to the internet, not to the sandbox's services (another bridge), and with
-        no traffic between the containers on it."""
-        try:
-            self.docker("GET", f"/networks/{self.config.network}")
-        except DockerError as e:
-            if e.status != 404:
-                raise
-            self.docker(
-                "POST",
-                "/networks/create",
-                {
-                    "Name": self.config.network,
-                    "Driver": "bridge",  # tasks do not see each other
-                    "Options": {"com.docker.network.bridge.enable_icc": "false"},
-                    "Labels": {"sandbox.worker.project": self.config.project},
-                },
-            )
-            say(f"network {self.config.network} created")
-
-    @staticmethod
-    def is_session(wid: str) -> bool:
-        return wid.startswith("s-")
-
-    def name_of(self, wid: str) -> str:
-        """t-20261201-002731-fd9b -> <project>-task-20261201-002731-fd9b; s-<uuid> -> <project>-session-<12 hex>"""
-        if self.is_session(wid):
-            return f"{self.config.project}-session-{wid[2:].replace('-', '')[:12]}"
-        return f"{self.config.project}-task-{wid[2:]}"
-
-    def session_network(self, wid: str) -> str:
-        return f"{self.config.project}_s-{wid[2:].replace('-', '')[:12]}"
-
-    def main_container(self) -> str | None:
-        from urllib.parse import quote
-
-        found = cast(
-            list[Document] | None,
-            self.docker(
-                "GET",
-                "/containers/json?filters="
-                + quote(
-                    json.dumps(
-                        {
-                            "label": [
-                                f"com.docker.compose.project={self.config.project}",
-                                f"com.docker.compose.service={self.config.main_service}",
-                            ]
-                        }
-                    )
-                ),
-            ),
-        )
-        return found[0]["Id"] if found else None
-
-    def inspect(self, tid: str) -> Document | None:
-        try:
-            return cast(Document | None, self.docker("GET", f"/containers/{self.name_of(tid)}/json"))
-        except DockerError as e:
-            if e.status == 404:
-                return None
+def ensure_network(state: Launcher) -> None:
+    """Ensure the worker network exists."""
+    try:
+        state.docker("GET", f"/networks/{state.config.network}")
+    except DockerError as e:
+        if e.status != 404:
             raise
-
-    def workers(self) -> dict[str | None, Worker]:
-        from urllib.parse import quote
-
-        found = cast(
-            list[Document] | None,
-            self.docker(
-                "GET",
-                "/containers/json?all=1&filters="
-                + quote(json.dumps({"label": [f"sandbox.worker.project={self.config.project}"]})),
-            ),
+        state.docker(
+            "POST",
+            "/networks/create",
+            {
+                "Name": state.config.network,
+                "Driver": "bridge",
+                "Options": {"com.docker.network.bridge.enable_icc": "false"},
+                "Labels": {"sandbox.worker.project": state.config.project},
+            },
         )
-        return {w.task: w for c in found or [] if c.get("Labels") for w in (Worker.read(c),)}
+        say(f"network {state.config.network} created")
 
-    @staticmethod
-    def gpu_request(gpu: str) -> list[Document]:
-        """The DeviceRequests that give a worker the graphics card: a CDI name (vendor/class=device) as it is,
-        anything else means every NVIDIA card through the NVIDIA runtime."""
-        if "/" in gpu and "=" in gpu:
-            return [{"Driver": "cdi", "DeviceIDs": [gpu]}]
-        return [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}]
 
-    def create(self, tid: str, key: str | None = None) -> None:
-        env = list(self.config.pass_env)
-        mounts = [
+def is_session(wid: str) -> bool:
+    """Check whether the worker belongs to an MCP session."""
+    return wid.startswith("s-")
+
+
+def name_of(state: Launcher, wid: str) -> str:
+    """Return the worker container name."""
+    if is_session(wid):
+        return f"{state.config.project}-session-{wid[2:].replace('-', '')[:12]}"
+    return f"{state.config.project}-task-{wid[2:]}"
+
+
+def session_network(state: Launcher, wid: str) -> str:
+    """Return the session network name."""
+    return f"{state.config.project}_s-{wid[2:].replace('-', '')[:12]}"
+
+
+def main_container(state: Launcher) -> str | None:
+    """Find the main sandbox container."""
+    from urllib.parse import quote
+
+    found = cast(
+        list[Document] | None,
+        state.docker(
+            "GET",
+            "/containers/json?filters="
+            + quote(
+                json.dumps(
+                    {
+                        "label": [
+                            f"com.docker.compose.project={state.config.project}",
+                            f"com.docker.compose.service={state.config.main_service}",
+                        ]
+                    }
+                )
+            ),
+        ),
+    )
+    return found[0]["Id"] if found else None
+
+
+def inspect(state: Launcher, tid: str) -> Document | None:
+    """Inspect a worker container if present."""
+    try:
+        return cast(Document | None, state.docker("GET", f"/containers/{name_of(state, tid)}/json"))
+    except DockerError as e:
+        if e.status == 404:
+            return None
+        raise
+
+
+def workers(state: Launcher) -> dict[str | None, Worker]:
+    """List the project worker containers."""
+    from urllib.parse import quote
+
+    found = cast(
+        list[Document] | None,
+        state.docker(
+            "GET",
+            "/containers/json?all=1&filters="
+            + quote(json.dumps({"label": [f"sandbox.worker.project={state.config.project}"]})),
+        ),
+    )
+    return {w.task: w for c in found or [] if c.get("Labels") for w in (Worker.read(c),)}
+
+
+def gpu_request(gpu: str) -> list[Document]:
+    """Build the requested graphics device configuration."""
+    if "/" in gpu and "=" in gpu:
+        return [{"Driver": "cdi", "DeviceIDs": [gpu]}]
+    return [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}]
+
+
+def create(state: Launcher, tid: str, key: str | None = None) -> None:
+    """Create the worker container."""
+    env = list(state.config.pass_env)
+    mounts = [
+        {
+            "Type": "volume",
+            "Source": state.config.workers_volume,
+            "Target": HOME_IN,
+            "VolumeOptions": {"Subpath": tid},
+        }
+    ]
+    if is_session(tid):
+        env += [
+            f"SANDBOX_NAME={name_of(state, tid)}",
+            "SANDBOX_MCP_LISTEN=0.0.0.0:8765",
+            f"PCCTL_GATEWAY_KEY=session:{key}",
+            f"SANDBOX_WORKER={tid}",
+        ]
+        health = ["CMD-SHELL", "curl -fsS http://127.0.0.1:8765/healthz >/dev/null"]
+    else:
+        env += [f"SANDBOX_NAME={name_of(state, tid)}", "SANDBOX_MCP_LISTEN=", f"SANDBOX_WORKER={tid}"]
+        mounts.append(
             {
                 "Type": "volume",
-                "Source": self.config.workers_volume,
-                "Target": HOME_IN,
+                "Source": state.config.tasks_volume,
+                "Target": f"{HOME_IN}/work/tasks/{tid}",
                 "VolumeOptions": {"Subpath": tid},
             }
-        ]
-        if self.is_session(tid):  # its own gateway, opened by its own key, for the sandbox's gateway
-            env += [
-                f"SANDBOX_NAME={self.name_of(tid)}",
-                "SANDBOX_MCP_LISTEN=0.0.0.0:8765",
-                f"PCCTL_GATEWAY_KEY=session:{key}",
-                f"SANDBOX_WORKER={tid}",
-            ]
-            health = ["CMD-SHELL", "curl -fsS http://127.0.0.1:8765/healthz >/dev/null"]
-        else:
-            env += [f"SANDBOX_NAME={self.name_of(tid)}", "SANDBOX_MCP_LISTEN=", f"SANDBOX_WORKER={tid}"]
-            mounts.append(
-                {
-                    "Type": "volume",
-                    "Source": self.config.tasks_volume,
-                    "Target": f"{HOME_IN}/work/tasks/{tid}",
-                    "VolumeOptions": {"Subpath": tid},
-                }
-            )
-            health = ["CMD-SHELL", "test -S /run/user/1000/pcctl/daemon.sock"]
-        host: Document = {
-            "Mounts": mounts,
-            "Tmpfs": {"/run/user/1000": "uid=1000,gid=1000,mode=0700", "/tmp": "mode=1777"},
-            "ShmSize": size(self.config.shm),
-            "NetworkMode": self.session_network(tid) if self.is_session(tid) else self.config.network,
-            "RestartPolicy": {"Name": "no"},
-            "Init": False,
-        }
-        if self.config.cpus > 0:
-            host["NanoCpus"] = int(self.config.cpus * 1e9)
-        if size(self.config.memory):
-            host["Memory"] = size(self.config.memory)
-        if self.config.runtime:  # a sandboxed runtime: the containers do not share the host's kernel
-            host["Runtime"] = self.config.runtime
-        if self.config.gpu:
-            host["DeviceRequests"] = self.gpu_request(self.config.gpu)
-            env += ["NVIDIA_VISIBLE_DEVICES=all", "NVIDIA_DRIVER_CAPABILITIES=all"]
-        body = {
-            "Image": self.config.image,
-            "Hostname": (f"session-{tid[2:6]}" if self.is_session(tid) else f"task-{tid[-4:]}"),
-            "Env": env,
-            "User": "agent",
-            "Labels": {"sandbox.worker.project": self.config.project, "sandbox.worker.task": tid},
-            "Healthcheck": {"Test": health, "Interval": 30 * 10**9, "Timeout": 5 * 10**9, "StartPeriod": 120 * 10**9},
-            "HostConfig": host,
-        }
-        self.docker("POST", f"/containers/create?name={self.name_of(tid)}", body)
-
-    def exec_in(
-        self, tid: str, argv: list[str], detach: bool = True, timeout: float = 30
-    ) -> tuple[str, Document | None]:
-        ex = cast(
-            Document,
-            self.docker(
-                "POST",
-                f"/containers/{self.name_of(tid)}/exec",
-                {
-                    "Cmd": argv,
-                    "User": "agent",
-                    "AttachStdout": not detach,
-                    "AttachStderr": not detach,
-                    "WorkingDir": HOME_IN,
-                },
-            ),
         )
-        if detach:
-            self.docker("POST", f"/exec/{ex['Id']}/start", {"Detach": True})
-            return ex["Id"], None
-        self.docker("POST", f"/exec/{ex['Id']}/start", {"Detach": False}, timeout=timeout, raw=True)
-        return ex["Id"], cast(Document | None, self.docker("GET", f"/exec/{ex['Id']}/json"))
+        health = ["CMD-SHELL", "test -S /run/user/1000/pcctl/daemon.sock"]
+    host: Document = {
+        "Mounts": mounts,
+        "Tmpfs": {"/run/user/1000": "uid=1000,gid=1000,mode=0700", "/tmp": "mode=1777"},
+        "ShmSize": size(state.config.shm),
+        "NetworkMode": session_network(state, tid) if is_session(tid) else state.config.network,
+        "RestartPolicy": {"Name": "no"},
+        "Init": False,
+    }
+    if state.config.cpus > 0:
+        host["NanoCpus"] = int(state.config.cpus * 1e9)
+    if size(state.config.memory):
+        host["Memory"] = size(state.config.memory)
+    if state.config.runtime:
+        host["Runtime"] = state.config.runtime
+    if state.config.gpu:
+        host["DeviceRequests"] = gpu_request(state.config.gpu)
+        env += ["NVIDIA_VISIBLE_DEVICES=all", "NVIDIA_DRIVER_CAPABILITIES=all"]
+    body = {
+        "Image": state.config.image,
+        "Hostname": (f"session-{tid[2:6]}" if is_session(tid) else f"task-{tid[-4:]}"),
+        "Env": env,
+        "User": "agent",
+        "Labels": {"sandbox.worker.project": state.config.project, "sandbox.worker.task": tid},
+        "Healthcheck": {"Test": health, "Interval": 30 * 10**9, "Timeout": 5 * 10**9, "StartPeriod": 120 * 10**9},
+        "HostConfig": host,
+    }
+    state.docker("POST", f"/containers/create?name={name_of(state, tid)}", body)
 
-    def ready(self, tid: str) -> bool | Document | None:
-        test = (
-            ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"]
-            if self.is_session(tid)
-            else ["test", "-S", "/run/user/1000/pcctl/daemon.sock"]
+
+def exec_in(
+    state: Launcher, tid: str, argv: list[str], *, detach: bool = True, timeout: float = 30
+) -> tuple[str, Document | None]:
+    """Execute a command inside a worker.
+
+    Args:
+        detach: Start in the background without inspecting the exit status.
+
+    Returns:
+        Execution identifier and, for a synchronous command, its inspection record.
+    """
+    ex = cast(
+        Document,
+        state.docker(
+            "POST",
+            f"/containers/{name_of(state, tid)}/exec",
+            {
+                "Cmd": argv,
+                "User": "agent",
+                "AttachStdout": not detach,
+                "AttachStderr": not detach,
+                "WorkingDir": HOME_IN,
+            },
+        ),
+    )
+    if detach:
+        state.docker("POST", f"/exec/{ex['Id']}/start", {"Detach": True})
+        return ex["Id"], None
+    state.docker("POST", f"/exec/{ex['Id']}/start", {"Detach": False}, timeout=timeout, raw=True)
+    return ex["Id"], cast(Document | None, state.docker("GET", f"/exec/{ex['Id']}/json"))
+
+
+def ready(state: Launcher, tid: str) -> bool | Document | None:
+    """Check worker readiness."""
+    test = (
+        ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"]
+        if is_session(tid)
+        else ["test", "-S", "/run/user/1000/pcctl/daemon.sock"]
+    )
+    try:
+        unused_exec_id, execution = exec_in(state, tid, test, detach=False, timeout=10)
+        return cast(bool | Document | None, execution and execution.get("ExitCode") == 0)
+    except DockerError:
+        return False
+
+
+def ensure_session_network(state: Launcher, wid: str) -> None:
+    """Ensure the session network exists."""
+    net = session_network(state, wid)
+    try:
+        state.docker("GET", f"/networks/{net}")
+    except DockerError as e:
+        if e.status != 404:
+            raise
+        state.docker(
+            "POST",
+            "/networks/create",
+            {
+                "Name": net,
+                "Driver": "bridge",
+                "Labels": {"sandbox.worker.project": state.config.project, "sandbox.worker.task": wid},
+            },
         )
+    main = main_container(state)
+    if main:
         try:
-            _id, info = self.exec_in(tid, test, detach=False, timeout=10)
-            return cast(bool | Document | None, info and info.get("ExitCode") == 0)
-        except DockerError:
-            return False
-
-    def ensure_session_network(self, wid: str) -> None:
-        """A network for this session's container alone, joined by the sandbox's gateway, which talks to it."""
-        net = self.session_network(wid)
-        try:
-            self.docker("GET", f"/networks/{net}")
+            state.docker("POST", f"/networks/{net}/connect", {"Container": main})
         except DockerError as e:
-            if e.status != 404:
+            if e.status not in (403, 409) and "already exists" not in str(e):
                 raise
-            self.docker(
-                "POST",
-                "/networks/create",
-                {
-                    "Name": net,
-                    "Driver": "bridge",
-                    "Labels": {"sandbox.worker.project": self.config.project, "sandbox.worker.task": wid},
-                },
-            )
-        main = self.main_container()
+
+
+def drop_session_network(state: Launcher, wid: str) -> None:
+    """Remove the session network."""
+    net = session_network(state, wid)
+    main = main_container(state)
+    try:
         if main:
-            try:
-                self.docker("POST", f"/networks/{net}/connect", {"Container": main})
-            except DockerError as e:
-                if e.status not in (403, 409) and "already exists" not in str(e):
-                    raise
+            state.docker("POST", f"/networks/{net}/disconnect", {"Container": main, "Force": True})
+    except DockerError:
+        pass
+    with contextlib.suppress(DockerError):
+        state.docker("DELETE", f"/networks/{net}")
 
-    def drop_session_network(self, wid: str) -> None:
-        net = self.session_network(wid)
-        main = self.main_container()
-        try:
-            if main:
-                self.docker("POST", f"/networks/{net}/disconnect", {"Container": main, "Force": True})
-        except DockerError:
-            pass
-        with contextlib.suppress(DockerError):
-            self.docker("DELETE", f"/networks/{net}")
 
-    def sweep_networks(self) -> None:
-        """Session networks left without their container (a start that failed, a crash) are removed."""
-        from urllib.parse import quote
+def sweep_networks(state: Launcher) -> None:
+    """Remove session networks without containers."""
+    from urllib.parse import quote
 
-        nets = cast(
-            list[Document] | None,
-            self.docker(
-                "GET",
-                "/networks?filters=" + quote(json.dumps({"label": [f"sandbox.worker.project={self.config.project}"]})),
-            ),
-        )
-        alive = set(self.workers())
-        for n in nets or []:
-            wid = (n.get("Labels") or {}).get("sandbox.worker.task")
-            if wid and self.is_session(wid) and wid not in alive and self.running.get(wid) is None:
-                self.drop_session_network(wid)
-                say(f"network {n.get('Name')} removed: its session container is gone")
+    nets = cast(
+        list[Document] | None,
+        state.docker(
+            "GET",
+            "/networks?filters=" + quote(json.dumps({"label": [f"sandbox.worker.project={state.config.project}"]})),
+        ),
+    )
+    alive = set(workers(state))
+    for n in nets or []:
+        wid = (n.get("Labels") or {}).get("sandbox.worker.task")
+        if wid and is_session(wid) and wid not in alive and state.running.get(wid) is None:
+            drop_session_network(state, wid)
+            say(f"network {n.get('Name')} removed: its session container is gone")

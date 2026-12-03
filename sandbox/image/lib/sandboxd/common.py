@@ -1,4 +1,4 @@
-"""Shared boundaries for the image's JSON records and file formats."""
+"""Shared I/O primitives."""
 
 import json
 import os
@@ -7,12 +7,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-# External JSON documents are open-ended (including legacy and vendor-specific fields).
-# Keep that flexibility at the I/O boundary; internal records have their own types.
 type Document = dict[str, Any]
 
 
 def documents(lines: Iterable[str | bytes]) -> Iterator[Document]:
+    """Yield valid JSON documents from lines."""
     for line in lines:
         try:
             entry = json.loads(line)
@@ -31,28 +30,27 @@ def atomic_json(
     newline: bool = False,
     mode: int | None = None,
 ) -> None:
-    """Commit a JSON document with the historic .tmp name and formatting.
-
-    The caller is responsible for creating the parent and for serializing concurrent writes.
-    """
-    tmp = path.with_name(path.name + ".tmp")
+    """Replace a JSON file atomically."""
+    temporary_path = path.with_name(path.name + ".tmp")
     if mode is None:
-        f = tmp.open("w", encoding="utf-8")
+        f = temporary_path.open("w", encoding="utf-8")
     else:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        fd = os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         f = os.fdopen(fd, "w", encoding="utf-8")
     with f:
         json.dump(doc, f, indent=indent, ensure_ascii=ascii)
         if newline:
             f.write("\n")
-    tmp.replace(path)
+    temporary_path.replace(path)
 
 
 def iso_timestamp(stamp: object) -> float:
+    """Parse an ISO timestamp."""
     return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
 
 
 def size(text: object) -> int:
+    """Parse a human-readable byte size."""
     text = str(text or "").strip().lower()
     if not text or text == "0":
         return 0

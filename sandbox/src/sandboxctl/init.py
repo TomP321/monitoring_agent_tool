@@ -1,3 +1,5 @@
+"""Render and initialize a deployment directory."""
+
 from __future__ import annotations
 
 import errno
@@ -9,8 +11,20 @@ from importlib import resources
 from pathlib import Path
 
 from .accounts import AGENTS, apply_accounts, choose_login
-from .common import CliError, _write, ask, ask_text, interactive, out
-from .deployment import KEY_RE, ApiKey, Deployment, DeploymentSettings, new_key
+from .common import CliError, ask, ask_text, interactive, out, write_file
+from .configuration import Configuration
+from .deployment import (
+    KEY_RE,
+    ApiKey,
+    DeploymentSettings,
+    deployment_from_dir,
+    launcher_token,
+    new_key,
+    read_env,
+    read_keys,
+    write_env,
+    write_keys,
+)
 from .engine import gpu_mode, project_dir, worker_limits
 from .images import pick_image
 from .options import InitOptions
@@ -19,11 +33,12 @@ PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
 
 
 def template(name: str) -> str:
+    """Read a packaged deployment template."""
     return resources.files("sandboxctl.templates").joinpath(name).read_text(encoding="utf-8")
 
 
 def host_tz() -> str:
-    """This machine's time zone name (Europe/Rome), so that the sandbox's clock and file times match."""
+    """Find the host time zone."""
     try:
         with Path("/etc/timezone").open(encoding="utf-8") as f:
             tz = f.read().strip()
@@ -36,10 +51,11 @@ def host_tz() -> str:
 
 
 def port_free(port: int, host: str = "127.0.0.1") -> bool:
-    for _fam, addr in ((socket.AF_INET, host), (socket.AF_INET6, "::1")):
+    """Check whether the host port is available."""
+    for unused_family, addr in ((socket.AF_INET, host), (socket.AF_INET6, "::1")):
         try:
             with socket.create_connection((addr, port), timeout=0.5):
-                return False  # something answers there
+                return False
         except OSError:
             pass
     for fam, addr in ((socket.AF_INET, host), (socket.AF_INET6, "::1")):
@@ -50,24 +66,25 @@ def port_free(port: int, host: str = "127.0.0.1") -> bool:
         except OSError as e:
             if e.errno == errno.EADDRINUSE:
                 return False
-            continue  # no IPv6 here, or a port below 1024: Docker binds it as root
+            continue
         finally:
             s.close()
     return True
 
 
 def pick_port(preferred: int, fallback: int, taken: tuple[int, ...] = ()) -> int:
-    """The preferred port when nothing listens on it, else the first free one from fallback on."""
+    """Find an available port starting with the preferred port."""
     for p in [preferred, *list(range(fallback, fallback + 100))]:
         if p not in taken and port_free(p):
             return p
     raise CliError(f"no free port found near {fallback}")
 
 
-def cmd_init(args: InitOptions) -> int:
-    deployment = Deployment.from_dir(args.dir)
+def cmd_init(configuration: Configuration, args: InitOptions) -> int:
+    """Initialize the deployment directory."""
+    deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    args.image = pick_image(args.image, args.cuda, args.headless)
+    args.image = pick_image(args.image, cuda=args.cuda, headless=args.headless)
     args.gpu = args.gpu or args.cuda
     if (d / "compose.yaml").exists() and not args.force:
         raise CliError(f"{d} already holds a deployment (use --force to rewrite its files; keys and accounts are kept)")
@@ -89,8 +106,6 @@ def cmd_init(args: InitOptions) -> int:
             if not args.email and not args.local_ca:
                 args.email = ask_text("E-mail for Let's Encrypt", check=r"[^@\s]+@[^@\s]+\.[^@\s]+")
     if args.local:
-        # A sandbox to try things on this machine: https://localhost, certificate from a local CA, reachable
-        # from this machine only, on 443/80 or, when those are taken, on the first free ports from 8443/8080.
         args.domain = args.domain or "localhost"
         args.local_ca = True
         args.bind = args.bind or "127.0.0.1"
@@ -113,14 +128,12 @@ def cmd_init(args: InitOptions) -> int:
             "--email is required: Let's Encrypt wants a contact address (or use --local-ca for a test without "
             "a public name)"
         )
-    # The name is also the Docker Compose project: two deployments with one name would share containers and
-    # volumes (and `down -v` in one would wipe the other). Default: the folder's name.
     name = args.name or (re.sub(r"[^a-z0-9_-]+", "-", d.name.lower()).strip("-_") or "sandbox")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", name):
         raise CliError(
             "--name: lower-case letters, digits, dashes and underscores only (it names the Docker Compose project)"
         )
-    other = project_dir(name)
+    other = project_dir(configuration, name)
     if other and other.resolve() != d.resolve():
         raise CliError(f"the name '{name}' is already used by the sandbox in {other}: give this one another --name")
     d.mkdir(parents=True, exist_ok=True)
@@ -138,25 +151,25 @@ def cmd_init(args: InitOptions) -> int:
         https_port=args.https_port,
         gpu=args.gpu,
     )
-    deployment.write_env(settings, worker_limits())
-    _write(d / "compose.yaml", template("compose.yaml") % {"proxy_image": PROXY_IMAGE})
+    write_env(deployment, settings, worker_limits(configuration))
+    write_file(d / "compose.yaml", template("compose.yaml") % {"proxy_image": PROXY_IMAGE})
     if args.gpu:
-        mode = gpu_mode()
+        mode = gpu_mode(configuration)
         if mode is None:
             out(
                 "Note: --gpu, but Docker shows no NVIDIA card (no NVIDIA runtime, no CDI device): install the NVIDIA "
                 "Container Toolkit, then start the sandbox."
             )
-        _write(d / "compose.gpu.yaml", template("compose.gpu-cdi.yaml" if mode == "cdi" else "compose.gpu.yaml"))
-    _write(
+        write_file(d / "compose.gpu.yaml", template("compose.gpu-cdi.yaml" if mode == "cdi" else "compose.gpu.yaml"))
+    write_file(
         d / "nginx" / "user_conf.d" / "sandbox.conf", template("sandbox.conf") % {"domain": args.domain, "cert": name}
     )
     accounts = d / "secrets" / "accounts.env"
     if not accounts.exists():
-        _write(accounts, template("accounts.env"), 0o600)
-    keys = deployment.read_keys()
+        write_file(accounts, template("accounts.env"), 0o600)
+    keys = read_keys(deployment)
     created = None
-    env_key = (os.environ.get("SANDBOX_API_KEY") or "").strip()
+    env_key = (configuration.environ.get("SANDBOX_API_KEY") or "").strip()
     if env_key:
         if not KEY_RE.fullmatch(env_key):
             raise CliError("SANDBOX_API_KEY: at least 24 characters of letters, digits, - and _")
@@ -166,10 +179,10 @@ def cmd_init(args: InitOptions) -> int:
     elif not keys:
         created = new_key()
         keys["admin"] = ApiKey("admin", created)
-    deployment.write_keys(keys)
-    deployment.launcher_token()
-    _write(d / ".gitignore", "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\ntest-results/\n")
-    for sub in ("records", "sessions"):  # written by the monitor container, which runs as uid 1000
+    write_keys(deployment, keys)
+    launcher_token(deployment)
+    write_file(d / ".gitignore", "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\ntest-results/\n")
+    for sub in ("records", "sessions"):
         path = d / sub
         path.mkdir(parents=True, exist_ok=True)
         if os.getuid() == 0:
@@ -177,7 +190,12 @@ def cmd_init(args: InitOptions) -> int:
         elif os.getuid() != 1000:
             (path).chmod(0o777)
     pending = [
-        p for p in (choose_login(deployment, "claude", args.claude), choose_login(deployment, "codex", args.codex)) if p
+        p
+        for p in (
+            choose_login(configuration, deployment, "claude", args.claude),
+            choose_login(configuration, deployment, "codex", args.codex),
+        )
+        if p
     ]
     if not args.gpu:
         out(
@@ -199,7 +217,7 @@ def cmd_init(args: InitOptions) -> int:
         f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/,\n"
         f"  records/ (the monitor's copies, videos included) and sessions/ (one folder per MCP session)\n"
     )
-    env_now = deployment.env()
+    env_now = read_env(deployment)
     logins = {ag: env_now.get(AGENTS[ag].env, "") for ag in AGENTS}
     if any(logins.values()):
         out(
@@ -244,5 +262,5 @@ def cmd_init(args: InitOptions) -> int:
         and not args.no_start
         and ask("\nStart the sandbox now?", ["yes" + (" and log in" if pending else ""), "no, later"]) == 0
     ):
-        apply_accounts(d, pending)
+        apply_accounts(configuration, d, pending)
     return 0

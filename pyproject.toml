@@ -5,8 +5,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dynamic = ["version"]
-# No dependencies on purpose: pcctl runs on the desktop's own Python with PyGObject, sandboxctl on the standard
-# library alone. Installed by install.sh and `pcctl ensure`, not by pip.
+# Dependencies remain those of the desktop or image; sandboxctl uses the standard library.
 
 [tool.ruff]
 line-length = 120
@@ -23,6 +22,7 @@ extend-exclude = ["sandbox/image/bin/sandbox-run"]      # a shell script among t
 quote-style = "double"
 
 [tool.ruff.lint]
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?)|unused_[a-z][a-z0-9_]*)$"
 select = [
     "E", "F", "W",   # pycodestyle, pyflakes
     "I",             # import order
@@ -33,18 +33,22 @@ select = [
     "RET", "PIE",    # returns, small redundancies
     "RUF",           # ruff's own
     "ANN",           # every function annotated
+    "D", "FBT", "COM",
 ]
 ignore = [
+    "D417", "D105", "D107", "COM812",
     "E501",          # the formatter owns line length; long strings stay whole
     "RUF001", "RUF002", "RUF003",  # typographic characters in texts are deliberate (×, −, …)
 ]
 
-# The migration ledger: files not yet rewritten are held to pyflakes only. A file leaves this list when it
-# passes the full rule set and the type checker.
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# The migration ledger leaves files not yet rewritten under pyflakes only.
 [tool.ruff.lint.per-file-ignores]
-"pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
-"bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
-"tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
+"pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
+"tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN", "D", "FBT", "COM"]
 
 [tool.mypy]
 python_version = "3.9"

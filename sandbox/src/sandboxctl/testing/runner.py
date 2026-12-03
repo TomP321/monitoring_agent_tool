@@ -1,3 +1,5 @@
+"""Coordinate the sandbox tests."""
+
 from __future__ import annotations
 
 import os
@@ -7,9 +9,10 @@ import time
 from pathlib import Path
 
 from ..accounts import AGENTS
-from ..common import CliError, _write, die, out
+from ..common import CliError, die, out, write_file
+from ..configuration import Configuration
 from ..connect import base_url, local_ca
-from ..deployment import Deployment
+from ..deployment import deployment_from_dir, read_env, read_keys
 from ..options import TestOptions
 from .jobs import TESTS
 from .preflight import preflight
@@ -17,7 +20,8 @@ from .remote import Remote
 from .results import TestResult, run_test, test_message
 
 
-def cmd_test(args: TestOptions) -> int:
+def cmd_test(configuration: Configuration, args: TestOptions) -> int:
+    """Run the requested sandbox checks and jobs."""
     if args.list:
         out("The ten jobs of `sandboxctl test` (pick some with --only 1,4,9):")
         for i, t in enumerate(TESTS, 1):
@@ -32,16 +36,16 @@ def cmd_test(args: TestOptions) -> int:
         base: str = args.url.rstrip("/")
         cafile: str | Path | None = args.cacert
         base = base[:-4] if base.endswith("/mcp") else base
-        key: str | None = os.environ.get("SANDBOX_API_KEY") or die(
+        key: str | None = configuration.environ.get("SANDBOX_API_KEY") or die(
             "put the sandbox's API key in the environment: export SANDBOX_API_KEY=..."
         )
         where = Path.cwd() / "sandbox-test-results"
     elif args.dir:
-        deployment = Deployment.from_dir(args.dir)
+        deployment = deployment_from_dir(args.dir)
         d = deployment.path
-        env = deployment.env()
-        keys = deployment.read_keys()
-        env_key = os.environ.get("SANDBOX_API_KEY")
+        env = read_env(deployment)
+        keys = read_keys(deployment)
+        env_key = configuration.environ.get("SANDBOX_API_KEY")
         key = env_key if env_key is not None and env_key in (entry.value for entry in keys.values()) else None
         key = (
             key
@@ -49,12 +53,12 @@ def cmd_test(args: TestOptions) -> int:
             or next((entry.value for entry in keys.values()), None)
             or die(f"no API key in {d}: make one with `sandboxctl key {shlex.quote(args.dir)} add laptop`")
         )
-        base, cafile = base_url(env), args.cacert or local_ca(d, env)
-        for _ in range(20):  # a proxy just started has not made its CA yet
+        base, cafile = base_url(env), args.cacert or local_ca(configuration, d, env)
+        for unused_attempt in range(20):  # a proxy just started has not made its CA yet
             if cafile or env.get("USE_LOCAL_CA") != "1":
                 break
             time.sleep(3)
-            cafile = local_ca(d, env)
+            cafile = local_ca(configuration, d, env)
         where = d / "test-results"
     else:
         raise CliError(
@@ -107,9 +111,10 @@ def cmd_test(args: TestOptions) -> int:
     t0 = time.time()
 
     def one(i: int) -> tuple[int, TestResult]:
+        """Execute one selected job."""
         test = TESTS[i - 1]
         out(f"  [{i:>2}] {test.name}: started")
-        res = run_test(remote, test, agent, args.model, desktop, args.timeout * 60)
+        res = run_test(remote, test, agent, args.model, desktop=desktop, timeout_s=args.timeout * 60)
         cost = re.search(r"~\$[\d.]+", res.head)
         out(
             f"  [{i:>2}] {test.name}: " + ("ok  " if res.ok else "FAIL") + f"  {res.minutes:.1f} min, "
@@ -117,14 +122,14 @@ def cmd_test(args: TestOptions) -> int:
             + (f", {cost.group(0)} at API prices" if cost else "")
             + "".join(f"\n         - {p}" for p in res.problems)
         )
-        _write(
+        write_file(
             folder / f"{i:02d}-{test.name}.md",
             f"# {i}. {test.name}: {'ok' if res.ok else 'FAILED'}\n\n"
             f"- agent {agent}, model {args.model or 'default'}, {res.minutes:.1f} minutes\n"
             f"- MCP session `{res.session}`, task `{res.task}`\n"
             + "".join(f"- problem: {p}\n" for p in res.problems)
             + "\n## Asked\n\n"
-            + test_message(test, desktop)
+            + test_message(test, desktop=desktop)
             + "\n\n## Answer\n\n"
             + (res.answer or "(none)")
             + "\n\n## Files in out/\n\n"
@@ -155,7 +160,7 @@ def cmd_test(args: TestOptions) -> int:
         f"{len(r.files)} | `{r.session}` |"
         for i, r in sorted(results.items())
     ]
-    _write(folder / "summary.md", "\n".join(lines) + "\n")
+    write_file(folder / "summary.md", "\n".join(lines) + "\n")
     out(
         f"\n{passed} of {len(results)} job(s) passed in {total:.0f} minutes"
         + (f"; {failures} check(s) without an agent failed" if failures else "")

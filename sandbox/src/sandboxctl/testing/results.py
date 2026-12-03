@@ -1,3 +1,5 @@
+"""Execute a fixture job and validate its result."""
+
 from __future__ import annotations
 
 import re
@@ -6,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .jobs import Job
-from .remote import Remote
+from .remote import Remote, call_tool, close_session, open_session, start_session
 
 TASK_ID = re.compile(r"\bt-\d{8}-\d{6}-[0-9a-f]{4}\b")
 
@@ -14,12 +16,17 @@ TASK_ID = re.compile(r"\bt-\d{8}-\d{6}-[0-9a-f]{4}\b")
 FILE_LINE = re.compile(r"^  (\S.*?)  ([\d.]+ (?:bytes|KB|MB|GB))  \S+$")
 
 
-def test_message(test: Job, desktop: bool) -> str:
+def test_message(test: Job, *, desktop: bool) -> str:
+    """Render the test job prompt."""
     return "\n".join(p for p in (test.text, test.desktop if desktop else test.headless, test.end) if p)
 
 
 def check_result(test: Job, text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
-    """What a finished task returned -> (answer, [(file, size)], [what is wrong])."""
+    """Extract and validate the answer and output files.
+
+    Returns:
+        Answer text, (file, size) pairs and problems found.
+    """
     import fnmatch
 
     lines = text.splitlines()
@@ -53,12 +60,16 @@ def check_result(test: Job, text: str) -> tuple[str, list[tuple[str, str]], list
 
 
 class ResultStatus(Enum):
+    """Result status values."""
+
     OK = "ok"
     FAILED = "FAILED"
 
 
 @dataclass
 class TestResult:
+    """The observed result of a test job."""
+
     name: str
     status: ResultStatus = ResultStatus.FAILED
     problems: list[str] = field(default_factory=list)
@@ -71,22 +82,23 @@ class TestResult:
 
     @property
     def ok(self) -> bool:
+        """Return whether the test passed."""
         return self.status is ResultStatus.OK
 
 
 def run_test(
-    remote: Remote, test: Job, agent: str, model: str | None, desktop: bool, timeout_s: int, wait_s: int = 300
+    remote: Remote, test: Job, agent: str, model: str | None, *, desktop: bool, timeout_s: int, wait_s: int = 300
 ) -> TestResult:
-    """One job in one MCP session. Returns what happened."""
+    """Execute and check a job in an MCP session."""
     res = TestResult(test.name)
-    t0, s = time.time(), remote.session()
+    t0, s = time.time(), open_session(remote)
     try:
-        s.start()
+        start_session(s)
         res.session = s.id
         args: dict[str, object] = {
             "action": "start",
             "agent": agent,
-            "message": test_message(test, desktop),
+            "message": test_message(test, desktop=desktop),
             "wait_s": wait_s,
             "files_inline": False,
         }
@@ -95,10 +107,10 @@ def run_test(
         if test.attach:
             args["files"] = test.attach()
         while True:
-            text, _, err = s.tool("task", timeout=wait_s + 120, **args)
+            text, unused_images, err = call_tool(s, "task", timeout=wait_s + 120, **args)
             if not (err and "wait until one is done" in text and time.time() - t0 < timeout_s):
                 break
-            time.sleep(20)  # every container is taken: one frees up when its job is done
+            time.sleep(20)
         m = TASK_ID.search(text)
         res.task = m.group(0) if m else None
         errors = 0
@@ -109,8 +121,8 @@ def run_test(
                 )
                 break
             try:
-                text, _, err = s.tool(
-                    "task", timeout=wait_s + 120, action="result", id=res.task, wait_s=wait_s, files_inline=False
+                text, unused_images, err = call_tool(
+                    s, "task", timeout=wait_s + 120, action="result", id=res.task, wait_s=wait_s, files_inline=False
                 )
                 errors = 0
             except (OSError, ValueError):  # a dropped connection: the task goes on, ask again
@@ -125,7 +137,7 @@ def run_test(
             res.answer, res.files, res.problems = check_result(test, text)
     except Exception as e:
         res.problems.append(f"{type(e).__name__}: {e}")
-    s.close()
+    close_session(s)
     res.minutes = (time.time() - t0) / 60
     res.status = ResultStatus.FAILED if res.problems else ResultStatus.OK
     return res

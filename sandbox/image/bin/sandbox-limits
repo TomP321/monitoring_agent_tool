@@ -1,4 +1,6 @@
 #!/usr/bin/python3
+"""Entry point for sandbox-limits."""
+
 import sys
 
 sys.path.insert(0, "/opt/sandbox/lib")
