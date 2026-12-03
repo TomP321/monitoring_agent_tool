@@ -12,7 +12,7 @@ desktop, with a journal of everything they do. Needs only the Python 3 of the de
 ## Install on this desktop
 
 ```
-curl -fsSL https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/install.sh | bash
+curl -fsSL https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/install.sh | bash
 ```
 
 [`install.sh`](install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
@@ -40,8 +40,8 @@ Agents get the same features as the MCP server `pc`. `pcctl --help` lists everyt
 The same as a Docker machine for agents, with its own commands ([sandbox/](sandbox/README.md)):
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/sandboxctl
-curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/deploy.sh
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh
 python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
 bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org      # a VPS without a graphics card
 ```

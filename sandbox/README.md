@@ -6,8 +6,8 @@ A Docker machine where Claude Code and Codex work freely and everything they do 
 Needs Docker and Python 3.
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/sandboxctl
-curl -fsSLO https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox/deploy.sh     # only for a VPS
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh     # only for a VPS
 ```
 
 Create it, in the version for your machine ([details](docs/machines/README.md)):
