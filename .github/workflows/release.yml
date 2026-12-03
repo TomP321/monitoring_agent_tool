@@ -3,7 +3,7 @@ name: Release
 # A tag vX.Y.Z builds the four images for that version, natively on each architecture, audits them, publishes
 # them as X.Y.Z-cpu, X.Y.Z-cuda, X.Y.Z-cpu-headless, X.Y.Z-cuda-headless (and moves cpu, cuda, cpu-headless,
 # cuda-headless to them), checks the published sandbox, then makes the GitHub release with sandboxctl,
-# deploy.sh and install.sh as its files.
+# deploy.sh, setup.sh and install.sh as its files.
 on:
   push:
     tags: ["v*"]
@@ -101,7 +101,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" '$0 ~ "^## " { on = index($0, v) == 1 } on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/sandboxctl sandbox/deploy.sh install.sh \
+          gh release create "$GITHUB_REF_NAME" dist/sandboxctl scripts/deploy.sh scripts/setup.sh scripts/install.sh \
             --title "$GITHUB_REF_NAME" --notes-file notes.md
 
   # Signed statements, kept by GitHub and next to each image, that the image was built by this workflow from

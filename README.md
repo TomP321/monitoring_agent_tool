@@ -15,7 +15,7 @@ desktop, with a journal of everything they do. Needs only the Python 3 of the de
 curl -fsSL https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/install.sh | bash
 ```
 
-[`install.sh`](install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
+[`install.sh`](scripts/install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
 `pcctl uninstall` takes it out again.
 
 ```

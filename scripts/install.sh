@@ -3,7 +3,7 @@
 # (command, daemon, registration in Claude Code and Codex). No root, no pip.
 #
 #   curl -fsSL https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/install.sh | bash
-#   bash install.sh            # from a checkout: installs that checkout
+#   bash scripts/install.sh    # from a checkout: installs that checkout
 #
 # PCCTL_DIR chooses where the sources go (default ~/.local/share/pcctl).
 set -euo pipefail
@@ -28,8 +28,8 @@ case "${XDG_CURRENT_DESKTOP:-}:${XDG_SESSION_TYPE:-}" in
     *) echo "install.sh: this is not a GNOME session on Wayland: pcctl will install, but screen and input need one" >&2 ;;
 esac
 
-if [ -n "$SRC" ] && [ -x "$(dirname "$SRC")/bin/pcctl" ]; then
-    DIR="$(cd "$(dirname "$SRC")" && pwd)"                 # run from a checkout: install that one
+if [ -n "$SRC" ] && [ -x "$(dirname "$SRC")/../bin/pcctl" ]; then
+    DIR="$(cd "$(dirname "$SRC")/.." && pwd)"              # run from a checkout: install that one
 elif [ -d "$DIR/.git" ]; then
     git -C "$DIR" pull --ff-only
 else

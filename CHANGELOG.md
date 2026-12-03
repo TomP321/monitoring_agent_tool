@@ -8,6 +8,9 @@
 - Fixed: `sandboxctl test` right after `start` could report the screen recording as stopped before the monitor
   had seen its first file.
 - `CLAUDE.md` (and `AGENTS.md`): the rules for the code of this repository.
+- `scripts/`: `install.sh` moves here; new `setup.sh` prepares a Debian or Ubuntu VPS as root (Docker, a user
+  `sandbox`, the firewall); `deploy.sh` runs it when started as root, deploys as that user, checks the sandbox and
+  ends with a summary (exit 1 when a check failed). `bash deploy.sh root@VPS ...` stays one command.
 - `sandboxctl` is a package of typed modules (`sandbox/src/sandboxctl`), still distributed as one file that runs
   on Python 3.9; its behaviour and the files it writes are unchanged.
 - One formatter and rule set for all the code (`pyproject.toml`).

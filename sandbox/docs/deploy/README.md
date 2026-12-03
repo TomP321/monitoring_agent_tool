@@ -3,7 +3,7 @@
 [Quick start](../../README.md) · [guides](../README.md)
 
 ```
-bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org    # a VPS: Docker, sandboxctl, init, start
+bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org    # a VPS: setup.sh, init, start, checks
 bash deploy.sh root@VPS                                                          # no domain: its IP and a local CA
 sandboxctl init DIR --domain sandbox.example.org --email you@example.org --start # by hand, on the server
 sandboxctl init DIR --local                                                      # this computer only, https://localhost
@@ -11,6 +11,11 @@ sandboxctl init DIR --local                                                     
 
 A public domain needs: the name pointing to the host, ports 80 and 443 reachable (Let's Encrypt).
 Options of `init`: `--cuda`, `--headless`, `--image`, `--name`, `--https-port`, `--bind`, `--claude`, `--codex` (`--help`).
+
+As `root@VPS`, [`deploy.sh`](../../../scripts/deploy.sh) first runs [`setup.sh`](../../../scripts/setup.sh) (Docker, a
+user `sandbox` with root's SSH keys, the firewall open to SSH, 80 and 443), then deploys as that user in
+`/home/sandbox/sandbox`. Run it again to start the sandbox and repeat the checks; it ends with a summary and exits
+1 when a check failed. Its options: `bash deploy.sh --help` ([scripts](../../../scripts/README.md)).
 
 ## The folder
 

@@ -4,7 +4,8 @@ Operating rules for the code of this repository. Not general advice: invariants 
 **must** respect. `AGENTS.md` is the same file.
 
 > **Infrastructure** (the image, the Compose template, the install and deploy scripts): see
-> [`sandbox/docs/build`](sandbox/docs/build/README.md) and [`sandbox/docs/deploy`](sandbox/docs/deploy/README.md).
+> [`sandbox/docs/build`](sandbox/docs/build/README.md), [`sandbox/docs/deploy`](sandbox/docs/deploy/README.md) and
+> [`scripts`](scripts/README.md).
 > This file is about the Python code.
 
 > **The reason behind most rules**: two kinds of program live here. Short ones that start on every tool call of
@@ -21,7 +22,7 @@ pcctl/                       the desktop tool: daemon, MCP server, journal, pane
 sandbox/src/sandboxctl/      the command that builds, deploys and tests a sandbox (Python 3.9+, standard library)
 sandbox/image/lib/sandboxd/  the programs that run inside the image: session, launcher, monitor (Python 3.12+)
 sandbox/image/bin/           launchers of a few lines for the programs above, and the shell scripts
-install.sh, sandbox/deploy.sh  the install script of pcctl and the deploy script of a sandbox
+scripts/                     install.sh (pcctl on a desktop), setup.sh and deploy.sh (a sandbox on a VPS)
 tests/                       unittest, one file per package or concern; golden files in tests/golden/
 docs/, sandbox/docs/         guides; every package also has its own README.md (§7)
 ```

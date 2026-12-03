@@ -1,6 +1,6 @@
 # Development tasks. `make check` is what CI runs. ruff and mypy: `pipx install ruff; pipx install mypy==1.18.2`, or any environment
 # that has them on the PATH.
-SHELL_SCRIPTS = install.sh sandbox/deploy.sh sandbox/image/bin/sandbox-run sandbox/image/bin/systemd-run sandbox/image/bin/codex
+SHELL_SCRIPTS = scripts/install.sh scripts/setup.sh scripts/deploy.sh sandbox/image/bin/sandbox-run sandbox/image/bin/systemd-run sandbox/image/bin/codex
 
 .PHONY: check test test-ensure lint format types images sandboxctl
 check: lint types test
