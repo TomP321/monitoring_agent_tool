@@ -72,12 +72,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
 ARG BLENDER_VERSION=5.3.0
 ARG BLENDER_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
 # Blender publishes Linux builds for x86-64 only: on ARM64 (Apple Silicon Macs, ARM servers) Ubuntu's package.
+# blender.org sometimes refuses a download (403 from shared build machines): its mirrors carry the same file,
+# and the checksum below is the same whoever serves it.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ] && [ "$(uname -m)" != x86_64 ]; then \
         apt-get update && apt-get install -y --no-install-recommends blender; blender --version | head -1; \
     elif [ "$WITH_3D" = "1" ] && [ -n "$BLENDER_VERSION" ]; then set -eux; \
         series="${BLENDER_VERSION%.*}"; f="blender-${BLENDER_VERSION}-linux-x64.tar.xz"; \
-        curl -fsSL -o "/tmp/$f" "https://download.blender.org/release/Blender${series}/$f"; \
+        for site in https://download.blender.org https://ftp.nluug.nl/pub/graphics/blender \
+                    https://mirror.clarkson.edu/blender; do \
+            if curl -fsSL --retry 3 --retry-delay 5 -o "/tmp/$f" "$site/release/Blender${series}/$f"; then break; fi; \
+        done; test -s "/tmp/$f"; \
         if [ -n "$BLENDER_SHA256" ]; then echo "$BLENDER_SHA256  /tmp/$f" | sha256sum -c -; fi; \
         mkdir -p /opt/blender && tar -xJf "/tmp/$f" -C /opt/blender --strip-components=1 && rm "/tmp/$f"; \
         ln -s /opt/blender/blender /usr/local/bin/blender; \
