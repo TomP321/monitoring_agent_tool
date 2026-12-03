@@ -119,8 +119,8 @@ checks() {
     sec "Checks"
     local port code=000
     port="$(sed -n 's/^HTTPS_PORT=//p' "$DIR/.env")"
-    # the proxy makes its certificate on its first start
-    for ((try = 0; try < 30; try++)); do
+    # the proxy makes its Diffie-Hellman parameters and certificate on its first start
+    for ((try = 0; try < 150; try++)); do
         code="$(curl -ks -o /dev/null -w '%{http_code}' --max-time 5 "https://127.0.0.1:$port/healthz" || true)"
         [[ "$code" == 200 ]] && break
         sleep 2

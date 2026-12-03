@@ -22,7 +22,8 @@ HTTP status zero means the server was not reached. Output is the per-job report 
 
 ## Invariants
 
-- A new proxy may still be making its certificate: retry health and local CA checks.
+- A new proxy may still be making its certificate: on its first start it makes Diffie-Hellman parameters (up to a
+  few minutes) before its local CA, so the runner waits up to 300 s for the CA, then retries the health check.
 - The monitor may not yet have the recorder's first segment. Preflight waits for its recording status to become
   alive before judging it, and separately waits for the shell marker to appear in the outside journal.
 - Each job has its own MCP session. When workers are occupied, retry until a slot opens; after a dropped
