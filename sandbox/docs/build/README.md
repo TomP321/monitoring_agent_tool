@@ -16,6 +16,9 @@ sandbox/sandboxctl audit IMAGE [--platform linux/arm64]
 - [`manifest.json`](../../manifest.json): versions (Ubuntu, Claude Code, Codex, Blender, FreeCAD, Miniforge, CUDA)
   and switches (`with_3d`, `with_firefox`, `agent_sudo`).
 - The CUDA version must not be newer than the hosts' drivers support.
+- Releases are built by the [release workflow](../../../.github/workflows/release.yml) from a tag `vX.Y.Z`:
+  natively on each architecture, audited, published as `X.Y.Z-cpu`, ... with a build attestation
+  (`gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/monitoring_agent_tool`).
 
 ## What gets into the image, and what cannot
 

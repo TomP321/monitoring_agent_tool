@@ -12,7 +12,9 @@
 | Blender | 5.0 (Ubuntu's: blender.org has no Linux ARM64 build) | 5.3 | 5.3 |
 | CUDA toolkit, cuDNN | no | no | yes (13.2) |
 
-`init` without `--image` picks the image from these options; Docker pulls the right architecture by itself.
+`init` without `--image` picks the image from these options, in the release of the `sandboxctl` you run
+(`tomp32/agent-sandbox:1.4.0-cpu`, ...: a release's images never change); Docker pulls the right
+architecture by itself. The tags without a version (`cpu`, `cuda`, ...) follow the latest release.
 
 ## MacBook with Apple Silicon
 

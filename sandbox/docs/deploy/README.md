@@ -24,7 +24,7 @@ Options of `init`: `--cuda`, `--headless`, `--image`, `--name`, `--https-port`, 
 | `test-results/` | what `sandboxctl test` got |
 | `local-ca.pem` | `--local` only: the CA clients must trust (`connect` saves it) |
 
-Delete everything: `sandboxctl stop DIR`, `cd DIR && docker compose down -v`, remove the folder.
+Newer images: `sandboxctl upgrade DIR`. Delete everything: `sandboxctl remove DIR`.
 
 ## Accounts
 
@@ -61,5 +61,6 @@ checks it again against SHA-256 digests, so agents inside cannot read the keys. 
 | `SANDBOX_MAX_WORKERS`, `SANDBOX_MAX_SESSIONS` | 6, 6: at once |
 | `SANDBOX_WORKER_IDLE_S`, `SANDBOX_SESSION_IDLE_S` | 300, 1800: seconds before an idle one is removed |
 | `SANDBOX_RESOLUTION` | 1920x1080 |
+| `SANDBOX_WORKER_RUNTIME` | Docker's default. `runsc` runs tasks and sessions under gVisor, away from the host's kernel (the runtime must be installed on the host; not tried with the desktop images yet) |
 
 When Docker has less than 24 GB, `init` writes smaller memory and counts.

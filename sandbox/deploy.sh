@@ -13,7 +13,7 @@
 # Ports 80 and 443 must reach the VPS (also in the provider's firewall). Keys for the agents, if you use API
 # keys instead of subscriptions: export ANTHROPIC_API_KEY / OPENAI_API_KEY before running this.
 set -euo pipefail
-RAW=https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/sandbox
+RELEASE=https://github.com/TomP321/monitoring_agent_tool/releases/latest/download
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [[ "${1:-}" == *@* ]]; then                     # from your computer: copy this script there and run it
@@ -40,10 +40,10 @@ SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
 command -v python3 >/dev/null && command -v curl >/dev/null || { $SUDO apt-get update -q; $SUDO apt-get install -y -q python3 curl; }
 command -v docker >/dev/null || { echo "Installing Docker..."; curl -fsSL https://get.docker.com | $SUDO sh; }
 docker info >/dev/null 2>&1 || export SANDBOX_DOCKER="sudo docker"     # this user is not in the docker group
-if command -v ufw >/dev/null && $SUDO ufw status | grep -q "Status: active"; then $SUDO ufw allow 80,443/tcp; fi
+if command -v ufw >/dev/null && grep -q "Status: active" <<<"$($SUDO ufw status 2>/dev/null)"; then $SUDO ufw allow 80,443/tcp; fi
 
 CTL="$HERE/sandboxctl"
-[ -f "$CTL" ] || { CTL="$HOME/sandboxctl"; curl -fsSL -o "$CTL" "$RAW/sandboxctl"; }
+[ -f "$CTL" ] || { CTL="$HOME/sandboxctl"; curl -fsSL -o "$CTL" "$RELEASE/sandboxctl"; }
 
 if [ -z "$DOMAIN" ]; then                          # no domain: the public address and a local CA
     DOMAIN="$(curl -4fsS --max-time 10 https://api.ipify.org || hostname -I | cut -d' ' -f1)"

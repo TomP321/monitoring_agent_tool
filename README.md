@@ -1,5 +1,7 @@
 # pcctl
 
+[![CI](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/monitoring_agent_tool)](https://github.com/TomP321/monitoring_agent_tool/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, any MCP client) on a GNOME/Wayland
 desktop, with a journal of everything they do. Needs only the Python 3 of the desktop: no pip, no Node, no root.
 
@@ -58,3 +60,7 @@ bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org    
 | Settings, logs, uninstall, tests | [docs](docs/README.md#settings), [`pcctl/config.py`](pcctl/config.py) |
 | MCP server (stdio and HTTP) | [`pcctl/mcp.py`](pcctl/mcp.py), [`pcctl/gateway.py`](pcctl/gateway.py) |
 | The Docker sandbox | [sandbox/](sandbox/README.md) |
+| Security: what is protected and what is not | [SECURITY.md](SECURITY.md) |
+| Contributing, releases, changes | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) |
+
+License: [Apache-2.0](LICENSE).

@@ -64,6 +64,16 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(pick("tomp32/agent-sandbox:cpu-headless", cuda=True), "tomp32/agent-sandbox:cuda-headless")
         self.assertEqual(pick("registry.example.org:5000/box:1", cuda=True), "registry.example.org:5000/box:1-cuda")
         self.assertEqual(pick("agent-sandbox", headless=True), "agent-sandbox:headless")
+        self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", cuda=True), "tomp32/agent-sandbox:1.4.0-cuda")
+        self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cpu", True, True), "tomp32/agent-sandbox:1.4.0-cuda-headless")
+        self.assertEqual(pick("tomp32/agent-sandbox:1.4.0-cuda", headless=True), "tomp32/agent-sandbox:1.4.0-cuda-headless")
+
+    def test_one_version_for_the_tool_and_the_images(self):
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.dirname(PATH)))
+        from pcctl import __version__
+        self.assertEqual(ctl.VERSION, __version__)
+        self.assertEqual(ctl.PUBLIC_IMAGE, f"tomp32/agent-sandbox:{__version__}-cpu")
 
     def test_sales_file_is_always_the_same(self):
         a, b = ctl._sales_csv(), ctl._sales_csv()

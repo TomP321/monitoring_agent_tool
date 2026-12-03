@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: tests and lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-gstreamer-1.0 gir1.2-gdkpixbuf-2.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad shellcheck
+      - run: make check
+
+  # The published images, started and checked from outside the way a client sees them, on both architectures.
+  sandbox:
+    name: sandbox (${{ matrix.arch }}, ${{ matrix.flavor }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, flavor: desktop, flags: "" }
+          - { arch: amd64, runner: ubuntu-24.04, flavor: headless, flags: "--headless" }
+          - { arch: arm64, runner: ubuntu-24.04-arm, flavor: desktop, flags: "" }
+          - { arch: arm64, runner: ubuntu-24.04-arm, flavor: headless, flags: "--headless" }
+    env:
+      DIR: ${{ github.workspace }}/sandbox-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Create and start
+        run: >
+          python3 sandbox/sandboxctl init "$DIR" --local --image tomp32/agent-sandbox:cpu ${{ matrix.flags }}
+          --claude none --codex none --start
+      - name: Check
+        run: python3 sandbox/sandboxctl test "$DIR" --quick
+      - name: Stop and start again
+        run: |
+          python3 sandbox/sandboxctl stop "$DIR"
+          python3 sandbox/sandboxctl start "$DIR"
+          python3 sandbox/sandboxctl test "$DIR" --quick
+      - name: Logs
+        if: failure()
+        run: python3 sandbox/sandboxctl logs "$DIR" --tail 200

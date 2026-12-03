@@ -14,6 +14,7 @@
     sandboxctl login DIR [claude|codex] choose or change the login of the agents, and log in
     sandboxctl key DIR add|list|revoke  manage the API keys of a deployment (sync: take $SANDBOX_API_KEY)
     sandboxctl start DIR | stop DIR | status DIR      switch a deployment on and off (its data is kept), see it
+    sandboxctl upgrade DIR | logs DIR | remove DIR    newer images, the containers' logs, delete it for good
     sandboxctl connect DIR              how to reach a deployment from Claude Code, Claude Desktop, Codex, curl
     sandboxctl test DIR [--agent claude|codex] [--model M]   check that it works: ten jobs for the agent inside
 
@@ -44,7 +45,9 @@ MANIFEST = os.path.join(HERE, "manifest.json")
 PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
 MCP_REMOTE_VERSION = "0.16.6"         # the stdio <-> HTTP bridge Claude Desktop reaches a private sandbox with
 DEFAULT_TAG = "agent-sandbox"                # what `build` makes when no tag is given
-PUBLIC_IMAGE = "tomp32/agent-sandbox:cpu"    # what `init` runs when no image is given: the published one
+VERSION = "1.4.0"                            # this file's release; the images of the same release carry it in their tags
+PUBLIC_REPO = "tomp32/agent-sandbox"
+PUBLIC_IMAGE = f"{PUBLIC_REPO}:{VERSION}-cpu"   # what `init` runs when no image is given: this release, which never changes
 
 DEFAULT_MANIFEST = {
     "ubuntu": "26.04",
@@ -287,6 +290,10 @@ def cmd_build(args):
     flavors = {"desktop": [True], "headless": [False], "all": [True, False]}[args.flavor]
     variants = [(k, desk) for desk in flavors for k in kinds]
     tags = {v: variant_tag(args.tag, *v) for v in variants}
+    if args.tag_exact:
+        if len(variants) != 1:
+            die("--tag-exact names one image: give --only plain|cuda and --flavor desktop|headless")
+        tags = {variants[0]: args.tag}
     env = dict(os.environ, DOCKER_BUILDKIT="1")
     for variant in variants:                     # the CUDA image shares every layer below its own with the plain one
         cmd = eng + ["build", "-f", os.path.join(HERE, "Dockerfile"), "-t", tags[variant],
@@ -515,6 +522,7 @@ services:
       SANDBOX_WORKER_CPUS: ${SANDBOX_WORKER_CPUS:-0}
       SANDBOX_WORKER_MEMORY: ${SANDBOX_WORKER_MEMORY:-8g}
       SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-}        # "nvidia" or a CDI name such as nvidia.com/gpu=all
+      SANDBOX_WORKER_RUNTIME: ${SANDBOX_WORKER_RUNTIME:-}   # a container runtime of the host, e.g. runsc (gVisor)
       SANDBOX_WORKER_IDLE_S: ${SANDBOX_WORKER_IDLE_S:-300}
       SANDBOX_MAX_SESSIONS: ${SANDBOX_MAX_SESSIONS:-6}
       SANDBOX_SESSION_IDLE_S: ${SANDBOX_SESSION_IDLE_S:-1800}
@@ -1057,14 +1065,22 @@ def worker_limits():
     return {"SANDBOX_WORKER_MEMORY": f"{mem}g", "SANDBOX_MAX_WORKERS": n, "SANDBOX_MAX_SESSIONS": n}
 
 
+IMAGE_TAG = re.compile(r"(?:(?P<version>.+)-)?(?P<kind>cpu|cuda)(?P<headless>-headless)?")
+
+
 def pick_image(image, cuda=False, headless=False):
     """The versions of an image: plain (PCs and Apple Silicon Macs) or with CUDA (--cuda), each also without
-    the desktop (--headless). tomp32/agent-sandbox:cpu -> :cuda, :cpu-headless, :cuda-headless."""
+    the desktop (--headless). NAME:1.4.0-cpu -> :1.4.0-cuda, :1.4.0-cpu-headless, :1.4.0-cuda-headless; the
+    same for NAME:cpu; any other tag gets the suffixes `build` gives it (NAME:1 -> NAME:1-cuda-headless)."""
     if not (cuda or headless):
         return image
-    tag = image.rpartition(":")[2] if ":" in image.rpartition("/")[2] else ""
-    base = re.sub(r"[:-](cpu|cuda)?(-headless)?$", lambda m: ":cpu" if m.group(1) else "", image) or image
-    return variant_tag(base, "cuda" if cuda or "cuda" in tag else "plain", not (headless or tag.endswith("headless")))
+    name, sep, tag = image.rpartition(":")
+    m = IMAGE_TAG.fullmatch(tag) if sep and "/" not in tag else None
+    if not m:
+        return variant_tag(image, "cuda" if cuda else "plain", not headless)
+    kind = "cuda" if cuda or m.group("kind") == "cuda" else "cpu"
+    return (f"{name}:" + (f"{m.group('version')}-" if m.group("version") else "") + kind
+            + ("-headless" if headless or m.group("headless") else ""))
 
 
 def cmd_init(args):
@@ -1373,6 +1389,61 @@ def cmd_stop(args):
         run(docker() + ["network", "rm", *nets])
     out(f"Stopped. Files, logins, keys and records are kept; start it again with: sandboxctl start {shlex.quote(args.dir)}")
     return 0
+
+
+def cmd_upgrade(args):
+    """Move a deployment to the images of this sandboxctl's release (or to --image), keeping its kind."""
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    old = env.get("SANDBOX_IMAGE", "")
+    tag = old.rpartition(":")[2]
+    m = IMAGE_TAG.fullmatch(tag)
+    new = args.image or (pick_image(PUBLIC_IMAGE, m.group("kind") == "cuda", bool(m.group("headless")))
+                         if m and old.startswith(PUBLIC_REPO + ":") else None)
+    if not new:
+        die(f"{old} is not one of the published images: say which one to move to with --image")
+    pinned = IMAGE_TAG.fullmatch(new.rpartition(":")[2])
+    if new == old and pinned and pinned.group("version"):          # a release never changes: nothing to pull
+        out(f"Already on {old}.")
+        return 0
+    out(f"{old} -> {new}")
+    if subprocess.call(docker() + ["pull", new]) != 0:
+        die(f"could not pull {new}")
+    _edit_lines(os.path.join(d, ".env"), {"SANDBOX_IMAGE": new}, 0o644)
+    workers = worker_containers(env)                 # they run the old image: the launcher starts new ones
+    if workers:
+        run(docker() + ["rm", "-f", *workers])
+    return 0 if start(d) else 1
+
+
+def cmd_remove(args):
+    d = os.path.abspath(args.dir)
+    env = _env(d)
+    name = env.get("SANDBOX_NAME", "sandbox")
+    if not args.yes:
+        if not interactive():
+            die("this deletes the sandbox with its logins, files and records: confirm with --yes")
+        if ask(f"Delete sandbox '{name}' in {d}, with its logins, files, keys and records?", ["no", "yes, delete it"]) != 1:
+            out("Nothing removed.")
+            return 0
+    workers = worker_containers(env)
+    if workers:
+        run(docker() + ["rm", "-f", *workers])
+    if compose(d, "down", "-v", "--remove-orphans", interactive_io=True) != 0:
+        die("docker compose down failed; see above. Nothing else was removed.")
+    nets = run(docker() + ["network", "ls", "-q", "--filter", f"label=sandbox.worker.project={name}"]).stdout.split()
+    if nets:
+        run(docker() + ["network", "rm", *nets])
+    shutil.rmtree(d)
+    out(f"Sandbox '{name}' removed: containers, volumes and {d}.")
+    return 0
+
+
+def cmd_logs(args):
+    d = os.path.abspath(args.dir)
+    _env(d)
+    return compose(d, "logs", "--tail", str(args.tail), *(["-f"] if args.follow else []), *args.service,
+                   interactive_io=True)
 
 
 def cmd_status(args):
@@ -1846,6 +1917,7 @@ def main(argv):
     p = argparse.ArgumentParser(prog="sandboxctl", description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog=__doc__.split("\n\n", 1)[1])
+    p.add_argument("--version", action="version", version=f"sandboxctl {VERSION}")
     sub = p.add_subparsers(dest="cmd", metavar="command")
     s = sub.add_parser("snapshot", help="read this machine: versions to reproduce, and what stays out")
     s.add_argument("--dry-run", action="store_true", help="show, do not write manifest.json")
@@ -1853,6 +1925,8 @@ def main(argv):
     s.add_argument("-t", "--tag", default=DEFAULT_TAG, help=f"image name (default {DEFAULT_TAG}); use "
                                                               "registry/user/name:tag to push it")
     s.add_argument("--push", action="store_true", help="push the image after a successful audit")
+    s.add_argument("--tag-exact", action="store_true", help="tag the one image selected by --only and --flavor exactly "
+                                                            "as -t says (what the release workflow does per architecture)")
     s.add_argument("--only", choices=["both", "plain", "cuda"], default="both",
                    help="which image to build: plain (TAG), cuda (TAG-cuda), or both (default)")
     s.add_argument("--flavor", choices=["desktop", "headless", "all"], default="desktop",
@@ -1923,6 +1997,17 @@ def main(argv):
                        ("status", "what is running, at which address, with which accounts")):
         s = sub.add_parser(name, help=text)
         s.add_argument("dir")
+    s = sub.add_parser("upgrade", help="move a deployment to the images of this sandboxctl's release; data is kept")
+    s.add_argument("dir")
+    s.add_argument("--image", help="the image to move to instead (any tag)")
+    s = sub.add_parser("remove", help="delete a deployment for good: containers, volumes, its folder")
+    s.add_argument("dir")
+    s.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    s = sub.add_parser("logs", help="the containers' logs (docker compose logs)")
+    s.add_argument("dir")
+    s.add_argument("service", nargs="*", help="sandbox, monitor, launcher, proxy (default: all)")
+    s.add_argument("-f", "--follow", action="store_true")
+    s.add_argument("--tail", type=int, default=100)
     s = sub.add_parser("test", help="check that a sandbox works: proxy, key, MCP, monitor, then ten jobs for its agent",
                        description="Checks a running sandbox from outside, as a client would. First what needs no "
                        "agent (address, API key, MCP tools, a shell command, the screen, the monitor's record); then "
@@ -1951,7 +2036,7 @@ def main(argv):
         return 0
     return {"snapshot": cmd_snapshot, "build": cmd_build, "audit": cmd_audit, "init": cmd_init, "login": cmd_login, "key": cmd_key,
             "connect": cmd_connect, "start": cmd_start, "stop": cmd_stop, "status": cmd_status,
-            "test": cmd_test}[args.cmd](args)
+            "test": cmd_test, "upgrade": cmd_upgrade, "remove": cmd_remove, "logs": cmd_logs}[args.cmd](args)
 
 
 if __name__ == "__main__":

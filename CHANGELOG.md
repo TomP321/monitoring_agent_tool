@@ -1,0 +1,31 @@
+# Changelog
+
+## 1.4.0
+
+Sandbox
+
+- Images for Apple Silicon: `cpu` and `cpu-headless` are built for x86_64 and ARM64.
+- Headless images (`cpu-headless`, `cuda-headless`): no desktop; tasks are recorded as terminal sessions.
+- Every release has its own image tags that never change (`1.4.0-cpu`, ...); `sandboxctl init` uses them.
+- `sandboxctl start`, `stop`, `status`, `logs`, `upgrade`, `remove`.
+- `sandboxctl test`: checks a sandbox from outside, then gives ten jobs to the agent inside.
+- `sandboxctl init --cuda` and `--headless` choose the image; `--gpu` works with CDI devices.
+- `deploy.sh`: one command for a VPS.
+- At the limit, the container idle the longest makes room for a new task or session.
+- `SANDBOX_WORKER_RUNTIME`: a sandboxed container runtime (gVisor) for tasks and sessions.
+- `sandboxctl connect` prints the configuration for Claude Desktop.
+
+pcctl
+
+- `install.sh`: install or update on a GNOME/Wayland desktop with one command.
+- `pcctl task-run` keeps its own start-up errors next to the turn.
+- The daemon no longer aborts where a GSettings schema is missing.
+
+Repository
+
+- Apache-2.0 license, security policy, CI on both architectures, releases built by GitHub Actions with build
+  attestations.
+
+## 1.3.1
+
+- Every MCP session and every task of the sandbox in a container of its own.

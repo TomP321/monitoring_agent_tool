@@ -4,6 +4,7 @@
 # Without arguments it opens a shell there.
 env_file="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sandbox.env"
 if [ -r "$env_file" ]; then
+    # shellcheck source=/dev/null
     . "$env_file"
 else
     echo "sandbox-run: the desktop session is not running yet ($env_file is missing)" >&2

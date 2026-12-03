@@ -75,6 +75,7 @@ IDLE_S = int(os.environ.get("SANDBOX_WORKER_IDLE_S") or 300)
 CPUS = float(os.environ.get("SANDBOX_WORKER_CPUS") or 0)               # 0 = no limit
 MEMORY = os.environ.get("SANDBOX_WORKER_MEMORY") or "8g"               # "" or 0 = no limit
 SHM = os.environ.get("SANDBOX_WORKER_SHM") or "2g"
+RUNTIME = (os.environ.get("SANDBOX_WORKER_RUNTIME") or "").strip()       # "" = Docker's default; "runsc" = gVisor
 GPU = (os.environ.get("SANDBOX_WORKER_GPU") or "").strip()               # "", "nvidia" or a CDI device name
 START_TIMEOUT = int(os.environ.get("SANDBOX_WORKER_START_S") or 180)
 HOME_IN = "/home/agent"
@@ -354,6 +355,8 @@ def create(tid, key=None):
         host["NanoCpus"] = int(CPUS * 1e9)
     if size(MEMORY):
         host["Memory"] = size(MEMORY)
+    if RUNTIME:                              # a sandboxed runtime: the containers do not share the host's kernel
+        host["Runtime"] = RUNTIME
     if GPU:
         host["DeviceRequests"] = gpu_request(GPU)
         env += ["NVIDIA_VISIBLE_DEVICES=all", "NVIDIA_DRIVER_CAPABILITIES=all"]

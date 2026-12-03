@@ -1,5 +1,7 @@
 # Agent sandbox
 
+[![CI](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/monitoring_agent_tool)](https://github.com/TomP321/monitoring_agent_tool/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](../LICENSE)
+
 A Docker machine where Claude Code and Codex work freely and everything they do is recorded outside their reach.
 Needs Docker and Python 3.
 
@@ -23,6 +25,9 @@ Add `--headless` to any of them for the version without the desktop. Then:
 python3 sandboxctl stop ~/sandbox               # switch off (data is kept)
 python3 sandboxctl start ~/sandbox              # switch on
 python3 sandboxctl status ~/sandbox
+python3 sandboxctl logs ~/sandbox               # what the containers say
+python3 sandboxctl upgrade ~/sandbox            # move it to this sandboxctl's release (data is kept)
+python3 sandboxctl remove ~/sandbox             # delete it for good
 
 python3 sandboxctl key ~/sandbox list --show    # the sandbox's API key
 python3 sandboxctl connect ~/sandbox --show     # where that key goes: the lines for Claude Code, Codex, Claude Desktop
@@ -88,3 +93,4 @@ Codex, the tools and `task`: [docs/clients](docs/clients/README.md).
 | Domains, accounts, models, API keys | [docs/deploy](docs/deploy/README.md), [`sandboxctl`](sandboxctl) |
 | The ten test jobs | [docs/tests](docs/tests/README.md) |
 | What gets into the image, building it | [docs/build](docs/build/README.md#what-gets-into-the-image-and-what-cannot) |
+| Security: what is protected and what is not | [SECURITY.md](../SECURITY.md) |

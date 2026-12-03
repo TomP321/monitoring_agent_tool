@@ -195,6 +195,17 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("NVIDIA_DRIVER_CAPABILITIES=all", body["Env"])
         self.assertEqual(self.m.gpu_request("nvidia"), [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}])
 
+    def test_a_sandboxed_runtime_when_asked(self):
+        tid = "t-20261201-000009-eeee"
+        self.task(tid)
+        self.m.run_turn(tid, 1)
+        self.assertNotIn("Runtime", self.state["created"][-1]["HostConfig"])
+        self.m.RUNTIME = "runsc"
+        other = "t-20261201-000010-ffff"
+        self.task(other)
+        self.m.run_turn(other, 1)
+        self.assertEqual(self.state["created"][-1]["HostConfig"]["Runtime"], "runsc")
+
     def test_too_many_tasks_at_once_are_refused(self):
         for i, tid in enumerate(("t-20261201-000001-aaaa", "t-20261201-000002-bbbb", "t-20261201-000003-cccc")):
             self.task(tid)

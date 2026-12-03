@@ -1,0 +1,128 @@
+name: Release
+
+# A tag vX.Y.Z builds the four images for that version, natively on each architecture, audits them, publishes
+# them as X.Y.Z-cpu, X.Y.Z-cuda, X.Y.Z-cpu-headless, X.Y.Z-cuda-headless (and moves cpu, cuda, cpu-headless,
+# cuda-headless to them), checks the published sandbox, then makes the GitHub release with sandboxctl,
+# deploy.sh and install.sh as its files.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  REPO: tomp32/agent-sandbox
+
+jobs:
+  build:
+    name: build ${{ matrix.kind }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: cpu, only: plain, flavor: desktop, arch: amd64, runner: ubuntu-24.04 }
+          - { kind: cpu, only: plain, flavor: desktop, arch: arm64, runner: ubuntu-24.04-arm }
+          - { kind: cpu-headless, only: plain, flavor: headless, arch: amd64, runner: ubuntu-24.04 }
+          - { kind: cpu-headless, only: plain, flavor: headless, arch: arm64, runner: ubuntu-24.04-arm }
+          - { kind: cuda, only: cuda, flavor: desktop, arch: amd64, runner: ubuntu-24.04 }
+          - { kind: cuda-headless, only: cuda, flavor: headless, arch: amd64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: The tag is the version in the sources
+        run: test "v$(python3 sandbox/sandboxctl --version | cut -d' ' -f2)" = "$GITHUB_REF_NAME"
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build, audit, push
+        run: >
+          python3 sandbox/sandboxctl build --tag-exact
+          -t "$REPO:build-$GITHUB_RUN_ID-${{ matrix.kind }}-${{ matrix.arch }}"
+          --only ${{ matrix.only }} --flavor ${{ matrix.flavor }} --push
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      cpu: ${{ steps.tags.outputs.cpu }}
+      cpu_headless: ${{ steps.tags.outputs.cpu_headless }}
+      cuda: ${{ steps.tags.outputs.cuda }}
+      cuda_headless: ${{ steps.tags.outputs.cuda_headless }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: One tag per image for every architecture
+        id: tags
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for kind in cpu cpu-headless cuda cuda-headless; do
+            sources="$REPO:build-$GITHUB_RUN_ID-$kind-amd64"
+            case "$kind" in cpu*) sources="$sources $REPO:build-$GITHUB_RUN_ID-$kind-arm64" ;; esac
+            # shellcheck disable=SC2086
+            docker buildx imagetools create -t "$REPO:$version-$kind" -t "$REPO:$kind" $sources
+            digest="$(docker buildx imagetools inspect "$REPO:$version-$kind" --format '{{.Manifest.Digest}}')"
+            echo "$kind $digest"
+            echo "${kind//-/_}=$digest" >> "$GITHUB_OUTPUT"
+          done
+      - name: Remove the per-architecture tags
+        continue-on-error: true
+        env:
+          HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          jwt="$(curl -fsS -H 'Content-Type: application/json' https://hub.docker.com/v2/users/login \
+                 -d "{\"username\": \"$HUB_USER\", \"password\": \"$HUB_TOKEN\"}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+          for kind in cpu cpu-headless cuda cuda-headless; do
+            for arch in amd64 arm64; do
+              curl -sS -o /dev/null -w "build-$GITHUB_RUN_ID-$kind-$arch: %{http_code}\n" -X DELETE \
+                -H "Authorization: JWT $jwt" "https://hub.docker.com/v2/repositories/$REPO/tags/build-$GITHUB_RUN_ID-$kind-$arch/"
+            done
+          done
+      - name: Check the published sandbox
+        run: |
+          python3 sandbox/sandboxctl init "$GITHUB_WORKSPACE/sandbox-ci" --local --headless --claude none --codex none --start
+          python3 sandbox/sandboxctl test "$GITHUB_WORKSPACE/sandbox-ci" --quick
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0 ~ "^## " { on = index($0, v) == 1 } on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" sandbox/sandboxctl sandbox/deploy.sh install.sh \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md
+
+  # Signed statements, kept by GitHub and next to each image, that the image was built by this workflow from
+  # this commit: `gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/monitoring_agent_tool`.
+  attest:
+    name: attest ${{ matrix.key }}
+    needs: publish
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        key: [cpu, cpu_headless, cuda, cuda_headless]
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: index.docker.io/tomp32/agent-sandbox
+          subject-digest: ${{ needs.publish.outputs[matrix.key] }}
+          push-to-registry: true
