@@ -18,6 +18,7 @@ Sandbox
 pcctl
 
 - `install.sh`: install or update on a GNOME/Wayland desktop with one command.
+- `pcctl uninstall`: the reverse of `ensure`; other people's hooks, permissions and notes are left alone.
 - `pcctl task-run` keeps its own start-up errors next to the turn.
 - The daemon no longer aborts where a GSettings schema is missing.
 

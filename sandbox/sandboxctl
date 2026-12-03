@@ -170,7 +170,8 @@ def identity():
         r = run(["git", "config", "--global", key]) if shutil.which("git") else None
         if r and r.stdout.strip():
             found.add(r.stdout.strip())
-    return sorted(s for s in found if len(s) >= 4 and s not in ("root", "agent", "user", "ubuntu"))
+    generic = ("root", "agent", "user", "ubuntu", "runner", "runneradmin", "admin", "docker", "build", "builder")
+    return sorted(s for s in found if len(s) >= 4 and s not in generic)     # an account every machine has names nobody
 
 
 def cmd_snapshot(args):

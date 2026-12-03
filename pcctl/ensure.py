@@ -599,6 +599,123 @@ def main(quiet=False, check=False):
     return 1 if rep.problems else 0
 
 
+# ---------------------------------------------------------------------------- uninstall
+def _ours(hook):
+    return isinstance(hook, dict) and "pcctl" in str(hook.get("command", "")) and " hook " in str(hook.get("command", ""))
+
+
+def _drop_hooks(doc):
+    """Take our hooks out of a Claude/Codex style hooks mapping, leaving everybody else's. True if any was there."""
+    hooks = doc.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    changed = False
+    for event, groups in list(hooks.items()):
+        if not isinstance(groups, list):
+            continue
+        for g in list(groups):
+            inner = g.get("hooks") if isinstance(g, dict) else None
+            if not isinstance(inner, list) or not any(_ours(h) for h in inner):
+                continue
+            changed = True
+            g["hooks"] = [h for h in inner if not _ours(h)]
+            if not g["hooks"]:
+                groups.remove(g)
+        if not groups:
+            del hooks[event]
+    if changed and not hooks:
+        del doc["hooks"]
+    return changed
+
+
+def _drop_json(path, rep, label, edit):
+    """Apply `edit(doc) -> changed` to a JSON file; a file that is not valid JSON is left alone."""
+    raw = _read(path)
+    if not raw or not raw.strip():
+        return
+    try:
+        doc = json.loads(raw)
+        if not isinstance(doc, dict):
+            raise ValueError("not an object")
+    except ValueError as e:
+        rep.problem(f"{label}: {path} is not valid JSON ({e}); left untouched")
+        return
+    if edit(doc):
+        rep.change(f"{label}: pcctl entries removed from {path}")
+        if not rep.check:
+            _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+
+
+def _drop_note(path, rep, label):
+    text = _read(path)
+    if text and MD_BEGIN in text and MD_END in text:
+        rep.change(f"{label}: note removed from {path}")
+        if not rep.check:
+            new = re.sub(r"\n*" + re.escape(MD_BEGIN) + r".*?" + re.escape(MD_END) + r"\n?", "\n", text, flags=re.S)
+            _write(path, new.lstrip("\n"))
+
+
+def uninstall(rep):
+    """The reverse of ensure: everything it registered, and nothing else. The sources, the journal and the
+    settings (~/.config/pcctl, ~/.local/state/pcctl) stay; the summary says where they are."""
+    units = ("pcctld.service", "pcctl-ensure.path", "pcctl-ensure.timer", "pcctl-ensure.service")
+    present = [u for u in units if os.path.exists(os.path.join(SYSTEMD_DIR, u))]
+    if present:
+        rep.change("systemd: daemon, watcher and timer stopped and removed")
+        if not rep.check:
+            if _which("systemctl"):
+                _run(["systemctl", "--user", "disable", "--now", "pcctld.service", "pcctl-ensure.path", "pcctl-ensure.timer"])
+            for u in present:
+                os.remove(os.path.join(SYSTEMD_DIR, u))
+            if _which("systemctl"):
+                _run(["systemctl", "--user", "daemon-reload"])
+
+    def claude_json(doc):
+        servers = doc.get("mcpServers")
+        return isinstance(servers, dict) and servers.pop(SERVER, None) is not None
+
+    def claude_settings(doc):
+        changed = _drop_hooks(doc)
+        perms = doc.get("permissions")
+        if isinstance(perms, dict) and isinstance(perms.get("allow"), list) and f"mcp__{SERVER}" in perms["allow"]:
+            perms["allow"].remove(f"mcp__{SERVER}")
+            changed = True
+        return changed
+
+    _drop_json(CLAUDE_JSON, rep, "Claude Code", claude_json)
+    _drop_json(CLAUDE_SETTINGS, rep, "Claude Code", claude_settings)
+    _drop_note(CLAUDE_MD, rep, "Claude Code")
+
+    text = _read(CODEX_TOML)
+    if text and TOML_BEGIN in text and TOML_END in text:
+        rep.change(f"Codex: MCP server `{SERVER}` removed from {CODEX_TOML}")
+        if not rep.check:
+            _write(CODEX_TOML, re.sub(r"\n?" + re.escape(TOML_BEGIN) + r".*?" + re.escape(TOML_END) + r"\n?", "\n",
+                                      text, flags=re.S).lstrip("\n"))
+    _drop_json(CODEX_HOOKS, rep, "Codex", _drop_hooks)
+    _drop_note(CODEX_MD, rep, "Codex")
+
+    link = os.path.join(HOME, ".local", "bin", "pcctl")
+    for label, path in (("panel: launcher", LAUNCHER), ("extension: link", EXT_DIR), ("command: ~/.local/bin/pcctl", link)):
+        if os.path.islink(path) or os.path.isfile(path):
+            rep.change(f"{label} removed")
+            if not rep.check:
+                os.remove(path)
+    return rep
+
+
+def uninstall_main(check=False):
+    rep = uninstall(Report(check=check))
+    for kind, what in rep.lines:
+        print(f"[{'removed' if kind == 'fixed' else 'would remove' if kind == 'would fix' else kind}] {what}")
+    if not rep.changed:
+        print("Nothing of pcctl is installed here.")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    print(f"Left in place: the sources ({root}), the settings (~/.config/pcctl) and the journal "
+          "(~/.local/state/pcctl). Delete them by hand if you want them gone.")
+    return 1 if rep.problems else 0
+
+
 def doctor():
     """Human-readable health check of every layer, including a live capture."""
     print(f"pcctl {__version__} — {config.ROOT}")

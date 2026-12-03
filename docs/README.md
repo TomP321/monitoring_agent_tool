@@ -109,19 +109,18 @@ Apply with `systemctl --user restart pcctld`.
 
 ```
 journalctl --user -u pcctld -f            pcctl session close | release          systemctl --user stop pcctld
-
-systemctl --user disable --now pcctld.service pcctl-ensure.path pcctl-ensure.timer
-rm ~/.config/systemd/user/pcctl* ~/.local/bin/pcctl ~/.local/share/gnome-shell/extensions/pcctl@local
-rm ~/.local/share/applications/local.pcctl.Panel.desktop
-claude mcp remove pc -s user ; codex mcp remove pc
+pcctl uninstall --check                   # what would be removed
+pcctl uninstall                           # the reverse of ensure
 ```
 
-Then delete the `pcctl` entries from `~/.claude/settings.json`, `~/.codex/hooks.json`, `CLAUDE.md` and `AGENTS.md`.
+`uninstall` removes the daemon, the registration, hooks and notes in Claude Code and Codex, the extension link,
+the panel launcher and the command, and nothing else in those files. The sources, `~/.config/pcctl` and the
+journal in `~/.local/state/pcctl` stay.
 
 ## Tests
 
 ```
-python3 -m unittest discover -s tests                    # everything that needs no desktop
-python3 tests/isolated_ensure_test.py "$(mktemp -d)"     # registration against a throw-away HOME
+make check                                               # what CI runs: lint and the unit tests (no desktop needed)
+make test-ensure                                         # registration against a throw-away HOME
 pcctl selftest                                           # live end-to-end checks
 ```

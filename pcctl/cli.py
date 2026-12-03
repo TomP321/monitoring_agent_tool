@@ -173,6 +173,8 @@ def build_parser():
     s.add_argument("action", choices=["open", "close", "release", "status"])
     s = sub.add_parser("doctor", help="check the whole installation and print what is wrong")
     s = sub.add_parser("ensure", help="install/repair: daemon, MCP registration, hooks, extension")
+    u = sub.add_parser("uninstall", help="remove what ensure installed: daemon, MCP registration, hooks, notes, extension link, command (sources, settings and journal stay)")
+    u.add_argument("--check", action="store_true", help="only say what would be removed")
     s.add_argument("-q", "--quiet", action="store_true"), s.add_argument("--check", action="store_true",
                                                                          help="report only, change nothing")
     s = sub.add_parser("selftest", help="end-to-end test with a temporary full-screen window")
@@ -276,6 +278,9 @@ def main(argv):
     if cmd == "doctor":
         from .ensure import doctor
         return doctor()
+    if cmd == "uninstall":
+        from .ensure import uninstall_main
+        return uninstall_main(check=args.check)
     if cmd == "log":
         from . import journal
         try:

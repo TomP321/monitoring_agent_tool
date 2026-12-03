@@ -16,6 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/TomP321/monitoring_agent_tool/main/
 ```
 
 [`install.sh`](install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
+`pcctl uninstall` takes it out again.
 
 ```
 pcctl doctor                              # health of every layer

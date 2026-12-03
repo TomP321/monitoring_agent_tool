@@ -72,7 +72,7 @@ jobs:
             case "$kind" in cpu*) sources="$sources $REPO:build-$GITHUB_RUN_ID-$kind-arm64" ;; esac
             # shellcheck disable=SC2086
             docker buildx imagetools create -t "$REPO:$version-$kind" -t "$REPO:$kind" $sources
-            digest="$(docker buildx imagetools inspect "$REPO:$version-$kind" --format '{{.Manifest.Digest}}')"
+            digest="$(docker buildx imagetools inspect "$REPO:$version-$kind" | awk '/^Digest:/ { print $2; exit }')"
             echo "$kind $digest"
             echo "${kind//-/_}=$digest" >> "$GITHUB_OUTPUT"
           done
