@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `sandboxctl` is a package of typed modules (`sandbox/src/sandboxctl`), still distributed as one file that runs
+  on Python 3.9; its behaviour and the files it writes are unchanged.
+- One formatter and rule set for all the code (`pyproject.toml`).
+- `sandboxctl init --no-start` works on a machine without Docker again.
+
 ## 1.4.0
 
 Sandbox

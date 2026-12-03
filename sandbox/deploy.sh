@@ -19,7 +19,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 if [[ "${1:-}" == *@* ]]; then                     # from your computer: copy this script there and run it
     target="$1"; shift
     scp -q "$0" "$target:deploy.sh"
-    [ -f "$HERE/sandboxctl" ] && scp -q "$HERE/sandboxctl" "$target:sandboxctl"
+    # A checkout launcher depends on src/ and cannot be copied on its own.
+    if [ -f "$HERE/sandboxctl" ] && python3 -c 'import sys, zipfile; sys.exit(not zipfile.is_zipfile(sys.argv[1]))' "$HERE/sandboxctl"; then
+        scp -q "$HERE/sandboxctl" "$target:sandboxctl"
+    fi
     exec ssh -t "$target" "ANTHROPIC_API_KEY=$(printf %q "${ANTHROPIC_API_KEY:-}") OPENAI_API_KEY=$(printf %q "${OPENAI_API_KEY:-}")" \
         "bash deploy.sh $(printf '%q ' "$@")"
 fi

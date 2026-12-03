@@ -20,6 +20,10 @@ sandbox/sandboxctl audit IMAGE [--platform linux/arm64]
   natively on each architecture, audited, published as `X.Y.Z-cpu`, ... with a build attestation
   (`gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/monitoring_agent_tool`).
 
+The CLI sources live in [sandbox/src/sandboxctl](../../src/sandboxctl); the checkout launcher needs no build.
+`make sandboxctl` from the repository root makes the executable single-file release in `dist/sandboxctl`.
+`build` and `snapshot` still need a checkout.
+
 ## What gets into the image, and what cannot
 
 The image is built from a list, not copied from a disk: the [`Dockerfile`](../../Dockerfile) names every package

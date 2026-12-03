@@ -90,17 +90,18 @@ jobs:
                 -H "Authorization: JWT $jwt" "https://hub.docker.com/v2/repositories/$REPO/tags/build-$GITHUB_RUN_ID-$kind-$arch/"
             done
           done
+      - run: make sandboxctl
       - name: Check the published sandbox
         run: |
-          python3 sandbox/sandboxctl init "$GITHUB_WORKSPACE/sandbox-ci" --local --headless --claude none --codex none --start
-          python3 sandbox/sandboxctl test "$GITHUB_WORKSPACE/sandbox-ci" --quick
+          python3 dist/sandboxctl init "$GITHUB_WORKSPACE/sandbox-ci" --local --headless --claude none --codex none --start
+          python3 dist/sandboxctl test "$GITHUB_WORKSPACE/sandbox-ci" --quick
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" '$0 ~ "^## " { on = index($0, v) == 1 } on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" sandbox/sandboxctl sandbox/deploy.sh install.sh \
+          gh release create "$GITHUB_REF_NAME" dist/sandboxctl sandbox/deploy.sh install.sh \
             --title "$GITHUB_REF_NAME" --notes-file notes.md
 
   # Signed statements, kept by GitHub and next to each image, that the image was built by this workflow from

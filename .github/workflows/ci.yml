@@ -22,8 +22,17 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-gstreamer-1.0 gir1.2-gdkpixbuf-2.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad shellcheck
-      - run: pipx install ruff && pipx install mypy
+      - run: pipx install ruff && pipx install mypy==1.18.2
       - run: make check
+      - name: Single-file CLI on Python 3.9
+        run: |
+          make sandboxctl
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.9-slim sh -ec '
+            export SANDBOX_DOCKER=/bin/false SANDBOX_API_KEY=sbx_ci_fixture_12345678901234567890
+            python3 /dist/sandboxctl --version
+            python3 /dist/sandboxctl test --list
+            python3 /dist/sandboxctl init /tmp/sbx --domain example.org --email a@example.org --claude none --codex none --no-start
+          '
 
   # The published images, started and checked from outside the way a client sees them, on both architectures.
   sandbox:
@@ -45,17 +54,18 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
+      - run: make sandboxctl
       - name: Create and start
         run: >
-          python3 sandbox/sandboxctl init "$DIR" --local --image tomp32/agent-sandbox:cpu ${{ matrix.flags }}
+          python3 dist/sandboxctl init "$DIR" --local --image tomp32/agent-sandbox:cpu ${{ matrix.flags }}
           --claude none --codex none --start
       - name: Check
-        run: python3 sandbox/sandboxctl test "$DIR" --quick
+        run: python3 dist/sandboxctl test "$DIR" --quick
       - name: Stop and start again
         run: |
-          python3 sandbox/sandboxctl stop "$DIR"
-          python3 sandbox/sandboxctl start "$DIR"
-          python3 sandbox/sandboxctl test "$DIR" --quick
+          python3 dist/sandboxctl stop "$DIR"
+          python3 dist/sandboxctl start "$DIR"
+          python3 dist/sandboxctl test "$DIR" --quick
       - name: Logs
         if: failure()
-        run: python3 sandbox/sandboxctl logs "$DIR" --tail 200
+        run: python3 dist/sandboxctl logs "$DIR" --tail 200

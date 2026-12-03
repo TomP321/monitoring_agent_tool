@@ -1,14 +1,24 @@
 """sandboxctl: the parts of `test` that need no sandbox."""
 
-import importlib.machinery
-import importlib.util
+import hashlib
 import os
+import stat
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sandbox", "sandboxctl")
-_loader = importlib.machinery.SourceFileLoader("sandboxctl", PATH)
-ctl = importlib.util.module_from_spec(importlib.util.spec_from_loader("sandboxctl", _loader))
-_loader.exec_module(ctl)
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "sandbox" / "src"))
+
+from sandboxctl import VERSION
+from sandboxctl.deployment import ApiKey, Deployment
+from sandboxctl.engine import worker_limits
+from sandboxctl.images import PUBLIC_IMAGE, ImageKind, pick_image, variant_tag
+from sandboxctl.testing.jobs import TESTS, _sales_csv
+from sandboxctl.testing.results import ResultStatus, check_result, run_test, test_message
 
 
 def result(answer, files, head="Task t-20261202-150345-2b97 · claude · message 1 · answer · ~$0.12 at API prices"):
@@ -20,20 +30,20 @@ def result(answer, files, head="Task t-20261202-150345-2b97 · claude · message
 
 class TestJobs(unittest.TestCase):
     def test_ten_jobs_each_with_files_to_check(self):
-        self.assertEqual(len(ctl.TESTS), 10)
-        self.assertEqual(len({t["name"] for t in ctl.TESTS}), 10)
-        for t in ctl.TESTS:
-            self.assertTrue(t["files"], t["name"])
-            self.assertIn("out/", ctl.test_message(t, True))
+        self.assertEqual(len(TESTS), 10)
+        self.assertEqual(len({t.name for t in TESTS}), 10)
+        for t in TESTS:
+            self.assertTrue(t.files, t.name)
+            self.assertIn("out/", test_message(t, True))
 
     def test_headless_message_does_not_ask_for_the_desktop(self):
-        for t in ctl.TESTS:
-            self.assertNotIn("on the desktop", ctl.test_message(t, False), t["name"])
-        self.assertIn("on the desktop", ctl.test_message(ctl.TESTS[3], True))
+        for t in TESTS:
+            self.assertNotIn("on the desktop", test_message(t, False), t.name)
+        self.assertIn("on the desktop", test_message(TESTS[3], True))
 
     def test_answer_and_files_pass(self):
-        t = ctl.TESTS[0]
-        answer, files, problems = ctl.check_result(
+        t = TESTS[0]
+        answer, files, problems = check_result(
             t,
             result(
                 "The roots are −1,8793852416, 0,3472963553 and 1,5320888862.",
@@ -45,16 +55,16 @@ class TestJobs(unittest.TestCase):
         self.assertTrue(answer.startswith("The roots"))
 
     def test_missing_empty_and_counted_files(self):
-        t = ctl.TESTS[7]
-        _, _, problems = ctl.check_result(
+        t = TESTS[7]
+        _, _, problems = check_result(
             t,
             result(
                 "done", [("report.md", "2.0 KB"), ("a.png", "1.0 KB"), ("charts/b.png", "3.0 KB"), ("c.png", "0 bytes")]
             ),
         )
         self.assertEqual(problems, ["out/sales_clean.csv: missing or empty", "out/*.png: 2 of 3 files"])
-        _, _, problems = ctl.check_result(
-            ctl.TESTS[8],
+        _, _, problems = check_result(
+            TESTS[8],
             result(
                 "ok",
                 [
@@ -69,21 +79,41 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_no_answer_and_wrong_figure(self):
-        _, _, problems = ctl.check_result(
-            ctl.TESTS[9], result("", [], head="Task t-1 · claude · message 1 · exit code 1")
-        )
+        _, _, problems = check_result(TESTS[9], result("", [], head="Task t-1 · claude · message 1 · exit code 1"))
         self.assertIn("the agent did not answer: exit code 1", problems)
-        _, _, problems = ctl.check_result(
-            ctl.TESTS[3], result("The payment is 1,023.40 a month.", [("mortgage.xlsx", "30.0 KB")])
+        _, _, problems = check_result(
+            TESTS[3], result("The payment is 1,023.40 a month.", [("mortgage.xlsx", "30.0 KB")])
         )
         self.assertEqual(len(problems), 1)
-        _, _, problems = ctl.check_result(
-            ctl.TESTS[3], result("Rata 990,55 €, interessi 97.164 €.", [("mortgage.xlsx", "30.0 KB")])
+        _, _, problems = check_result(
+            TESTS[3], result("Rata 990,55 €, interessi 97.164 €.", [("mortgage.xlsx", "30.0 KB")])
         )
         self.assertEqual(problems, [])
 
+    def test_finished_task_result(self):
+        session = Mock(id="fixed-session")
+        session.tool.return_value = (
+            result(
+                "The roots are −1,8793852416, 0,3472963553 and 1,5320888862.",
+                [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")],
+            ),
+            0,
+            False,
+        )
+        remote = Mock()
+        remote.session.return_value = session
+        completed = run_test(remote, TESTS[0], "claude", None, True, 60)
+        self.assertIs(completed.status, ResultStatus.OK)
+        self.assertEqual(completed.task, "t-20261202-150345-2b97")
+        self.assertEqual(completed.session, "fixed-session")
+        self.assertEqual(completed.problems, [])
+        self.assertEqual(completed.files, [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")])
+        self.assertIn("~$0.12", completed.head)
+        self.assertTrue(completed.answer.startswith("The roots"))
+        session.close.assert_called_once_with()
+
     def test_the_versions_of_an_image(self):
-        pick = ctl.pick_image
+        pick = pick_image
         self.assertEqual(pick("tomp32/agent-sandbox:cpu"), "tomp32/agent-sandbox:cpu")
         self.assertEqual(pick("tomp32/agent-sandbox:cpu", cuda=True), "tomp32/agent-sandbox:cuda")
         self.assertEqual(pick("tomp32/agent-sandbox:cpu", headless=True), "tomp32/agent-sandbox:cpu-headless")
@@ -101,17 +131,221 @@ class TestJobs(unittest.TestCase):
     def test_one_version_for_the_tool_and_the_images(self):
         import sys
 
-        sys.path.insert(0, os.path.dirname(os.path.dirname(PATH)))
+        sys.path.insert(0, str(ROOT))
         from pcctl import __version__
 
-        self.assertEqual(ctl.VERSION, __version__)
-        self.assertEqual(ctl.PUBLIC_IMAGE, f"tomp32/agent-sandbox:{__version__}-cpu")
+        self.assertEqual(VERSION, __version__)
+        self.assertEqual(PUBLIC_IMAGE, f"tomp32/agent-sandbox:{__version__}-cpu")
 
     def test_sales_file_is_always_the_same(self):
-        a, b = ctl._sales_csv(), ctl._sales_csv()
+        a, b = _sales_csv(), _sales_csv()
         self.assertEqual(a, b)
         self.assertEqual(a.splitlines()[0], "date,category,quantity,unit_price")
         self.assertGreater(len(a.splitlines()), 1400)
+
+
+class TestImageTags(unittest.TestCase):
+    def test_variant_tags(self):
+        for tag, expected in (
+            ("box", ("box", "box:cuda", "box:headless", "box:cuda-headless")),
+            ("box:cpu", ("box:cpu", "box:cuda", "box:cpu-headless", "box:cuda-headless")),
+            ("box:1", ("box:1", "box:1-cuda", "box:1-headless", "box:1-cuda-headless")),
+            (
+                "registry.example.org:5000/box",
+                (
+                    "registry.example.org:5000/box",
+                    "registry.example.org:5000/box:cuda",
+                    "registry.example.org:5000/box:headless",
+                    "registry.example.org:5000/box:cuda-headless",
+                ),
+            ),
+        ):
+            self.assertEqual(
+                tuple(variant_tag(tag, kind, desktop) for desktop in (True, False) for kind in ImageKind), expected
+            )
+
+
+class TestDeployment(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.deployment = Deployment(Path(self.tmp.name))
+        self.path = self.deployment.path
+
+    def test_env_editing(self):
+        env = self.path / ".env"
+        env.write_text("# comment\n X = old\nY=unchanged=too\n#X=commented\n")
+        self.deployment.edit_env({"X": "new", "Z": "added"})
+        self.assertEqual(env.read_text(), "# comment\nX=new\nY=unchanged=too\n#X=commented\nZ=added\n")
+        self.assertEqual(self.deployment.env(), {"X": "new", "Y": "unchanged=too", "Z": "added"})
+        self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o644)
+
+    def test_three_views_of_keys(self):
+        keys = {name: ApiKey(name, value) for name, value in (("z", "synthetic_z"), ("a", "synthetic_a"))}
+        self.deployment.write_keys(keys)
+        self.assertEqual(self.deployment.read_keys(), keys)
+        self.assertEqual(
+            self.deployment.keys_path().read_text(),
+            "# name:key, managed by `sandboxctl key`. These keys open the sandbox: keep them private.\na:synthetic_a\nz:synthetic_z\n",
+        )
+        self.assertEqual(
+            (self.path / "nginx/keys/api_keys.map").read_text(),
+            '# Written by sandboxctl: do not edit.\n"synthetic_a" "a";\n"synthetic_z" "z";\n',
+        )
+        self.assertEqual(
+            (self.path / "secrets/gateway/api_keys").read_text(),
+            "# Written by sandboxctl: do not edit.\n"
+            + "".join(
+                f"{name}:sha256:{hashlib.sha256(keys[name].value.encode()).hexdigest()}\n" for name in sorted(keys)
+            ),
+        )
+        for path, mode in (
+            ("secrets/api_keys", 0o600),
+            ("nginx/keys/api_keys.map", 0o600),
+            ("secrets/gateway/api_keys", 0o644),
+        ):
+            self.assertEqual(stat.S_IMODE((self.path / path).stat().st_mode), mode)
+        self.deployment.launcher_token()
+        token = self.path / "secrets/launcher/token"
+        before = token.read_bytes()
+        self.deployment.launcher_token()
+        self.assertEqual(token.read_bytes(), before)
+
+    def test_worker_limits(self):
+        for gb, expected in (
+            (1, ("2g", "1")),
+            (8, ("4g", "3")),
+            (16, ("8g", "3")),
+            (23, ("8g", "3")),
+            (24, None),
+            (64, None),
+            (None, None),
+        ):
+            with self.subTest(gb=gb), patch.dict(os.environ, {"SANDBOX_DOCKER": "/bin/false"}):
+                with patch(
+                    "sandboxctl.engine.run",
+                    return_value=subprocess.CompletedProcess([], 0, str(gb * 2**30) if gb else "", ""),
+                ):
+                    want = (
+                        {}
+                        if expected is None
+                        else {
+                            "SANDBOX_WORKER_MEMORY": expected[0],
+                            "SANDBOX_MAX_WORKERS": expected[1],
+                            "SANDBOX_MAX_SESSIONS": expected[1],
+                        }
+                    )
+                    self.assertEqual(worker_limits(), want)
+
+    def test_rendering_against_old_implementation(self):
+        fake = self.path / "engine"
+        fake.write_text('#!/bin/sh\ncase "$*" in info) echo nvidia.com/gpu=all;; *) exit 1;; esac\n')
+        fake.chmod(0o755)
+        for case, flags in (
+            ("public", []),
+            ("local", ["--local", "--https-port", "9443", "--http-port", "9080"]),
+            ("cuda", ["--cuda", "--headless"]),
+            ("gpu", ["--gpu"]),
+            ("cdi", ["--gpu"]),
+        ):
+            with self.subTest(case=case):
+                target = self.path / case
+                env = dict(
+                    os.environ,
+                    SANDBOX_DOCKER=str(fake) if case == "cdi" else "/bin/false",
+                    SANDBOX_API_KEY="sbx_fixture_12345678901234567890",
+                )
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "sandbox/sandboxctl"),
+                        "init",
+                        str(target),
+                        "--name",
+                        "fixture",
+                        "--tz",
+                        "UTC",
+                        "--domain",
+                        "example.org",
+                        "--email",
+                        "a@example.org",
+                        "--claude",
+                        "none",
+                        "--codex",
+                        "none",
+                        "--no-start",
+                        *flags,
+                    ],
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+                golden = ROOT / "tests/golden" / case
+                for expected in golden.rglob("*"):
+                    if expected.is_file():
+                        self.assertEqual(
+                            (target / expected.relative_to(golden)).read_bytes(),
+                            expected.read_bytes(),
+                            str(expected.relative_to(golden)),
+                        )
+
+
+class TestZipapp(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.archive = ROOT / "dist/sandboxctl"
+        if not cls.archive.is_file():
+            subprocess.run(["make", "sandboxctl"], cwd=ROOT, check=True)
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(self.archive), *args],
+            env=dict(os.environ, SANDBOX_DOCKER="/bin/false", SANDBOX_API_KEY="sbx_fixture_12345678901234567890"),
+            capture_output=True,
+            text=True,
+        )
+
+    def test_version(self):
+        result = self.run_cli("--version")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "sandboxctl 1.4.0\n", ""))
+
+    def test_list(self):
+        result = self.run_cli("test", "--list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 11)
+        for job in TESTS:
+            self.assertIn(job.name, result.stdout)
+
+    def test_init(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixture"
+            result = self.run_cli(
+                "init",
+                str(target),
+                "--domain",
+                "example.org",
+                "--email",
+                "a@example.org",
+                "--tz",
+                "UTC",
+                "--claude",
+                "none",
+                "--codex",
+                "none",
+                "--no-start",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            golden = ROOT / "tests/golden/public"
+            for expected in golden.rglob("*"):
+                if expected.is_file():
+                    self.assertEqual((target / expected.relative_to(golden)).read_bytes(), expected.read_bytes())
+
+    def test_checkout_required(self):
+        for cmd in ("build", "snapshot"):
+            result = self.run_cli(cmd)
+            self.assertEqual(
+                (result.returncode, result.stderr), (1, "sandboxctl: this command needs a repository checkout.\n")
+            )
 
 
 if __name__ == "__main__":

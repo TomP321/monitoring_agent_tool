@@ -20,7 +20,7 @@ Four services, three of them from the same image:
 | `sandbox` | GNOME desktop without a screen, pcctl, Claude Code, Codex, Blender, FreeCAD, Firefox, LibreOffice, conda; the MCP gateway | [`sandbox-session`](../image/bin/sandbox-session), [`gateway.py`](../../pcctl/gateway.py) |
 | `launcher` | starts one container per MCP session and per task; the only one that talks to Docker | [`sandbox-launcher`](../image/bin/sandbox-launcher) |
 | `monitor` | copies journal, program starts, usage, tokens and video where agents cannot reach | [`sandbox-monitor`](../image/bin/sandbox-monitor) |
-| `proxy` | nginx-certbot: TLS (Let's Encrypt or a local CA), API-key check | `NGINX_CONF` in [`sandboxctl`](../sandboxctl) |
+| `proxy` | nginx-certbot: TLS (Let's Encrypt or a local CA), API-key check | [`sandbox.conf`](../src/sandboxctl/templates/sandbox.conf) |
 
 ```
 client ── HTTPS, API key ──► proxy ──► gateway (sandbox) ──► launcher ──► a container per session / per task

@@ -1,12 +1,12 @@
-# Development tasks. `make check` is what CI runs. ruff and mypy: `pipx install ruff mypy`, or any environment
+# Development tasks. `make check` is what CI runs. ruff and mypy: `pipx install ruff; pipx install mypy==1.18.2`, or any environment
 # that has them on the PATH.
 SHELL_SCRIPTS = install.sh sandbox/deploy.sh sandbox/image/bin/sandbox-run sandbox/image/bin/systemd-run sandbox/image/bin/codex
 
-.PHONY: check test test-ensure lint format types images
-check: lint test
+.PHONY: check test test-ensure lint format types images sandboxctl
+check: lint types test
 
 # Unit tests: no desktop and no Docker needed.
-test:
+test: sandboxctl
 	python3 -m unittest discover -s tests
 
 # The registration in Claude Code and Codex against a throw-away HOME (both must be installed).
@@ -18,15 +18,22 @@ lint:
 	ruff format --check .
 	ruff check .
 	shellcheck -S warning $(SHELL_SCRIPTS)
-	python3 -c "import ast; ast.parse(open('sandbox/sandboxctl').read(), feature_version=(3, 9))"
+	python3 -c "import ast; from pathlib import Path; [ast.parse(p.read_text(), filename=str(p), feature_version=(3, 9)) for p in [Path('sandbox/sandboxctl'), *Path('sandbox/src').rglob('*.py')]]"
 
 format:
 	ruff format .
 	ruff check --fix .
 
-# The packages already rewritten with types (the list is `files` under [tool.mypy] in pyproject.toml).
+# mypy 1.18 supports Python 3.9. Newer versions may only support 3.10+; use MYPY_PYTHON=3.10
+# for a local fallback when an older mypy is unavailable. CI always checks 3.9.
+MYPY_PYTHON ?= 3.9
 types:
-	mypy
+	mypy --strict --python-version $(MYPY_PYTHON) sandbox/src/sandboxctl
+
+# Package the sources and resources, not caches, as an executable standard-library zipapp.
+sandboxctl:
+	mkdir -p dist
+	python3 -c "import zipapp; zipapp.create_archive('sandbox/src', 'dist/sandboxctl', interpreter='/usr/bin/env python3', main='sandboxctl.__main__:entrypoint', filter=lambda p: '__pycache__' not in p.parts and p.suffix != '.pyc')"
 
 # Build and audit the four images locally (see sandbox/docs/build).
 images:

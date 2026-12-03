@@ -44,13 +44,12 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "pcctl/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 "bin/pcctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
-"sandbox/sandboxctl" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 "sandbox/image/bin/*" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 "tests/*.py" = ["E", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RET", "PIE", "RUF", "ANN"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.9"
 strict = true
 warn_unreachable = true
 # Checked packages are added here as they are rewritten (see the ledger above).
-files = []
+files = ["sandbox/src/sandboxctl"]

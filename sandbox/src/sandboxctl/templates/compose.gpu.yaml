@@ -1,0 +1,17 @@
+# Added to compose.yaml when the host has an NVIDIA card and the NVIDIA Container Toolkit (COMPOSE_FILE in
+# .env lists both files). The card is used for computing: Cycles (OptiX/CUDA), CUDA programs, video encoding.
+services:
+  sandbox:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+  launcher:
+    environment:
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-nvidia}   # the tasks' and sessions' containers get the card too

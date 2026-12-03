@@ -1,0 +1,6 @@
+secrets/
+nginx/keys/
+local-ca*.pem
+records/
+sessions/
+test-results/

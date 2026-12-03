@@ -1,0 +1,123 @@
+# Written by sandboxctl init. Start with:  docker compose up -d      Logs:  docker compose logs -f sandbox
+name: ${SANDBOX_NAME:-sandbox}
+
+services:
+  sandbox:
+    image: ${SANDBOX_IMAGE}
+    hostname: ${SANDBOX_NAME:-sandbox}
+    restart: unless-stopped
+    env_file:
+      - ./secrets/accounts.env          # the Claude / OpenAI account of this sandbox (see the file)
+    environment:
+      SANDBOX_NAME: ${SANDBOX_NAME:-sandbox}
+      SANDBOX_RESOLUTION: ${SANDBOX_RESOLUTION:-1920x1080}
+      PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
+      PCCTL_TASK_LAUNCHER: http://launcher:8767     # every task in a container of its own (see `launcher`)
+      PCCTL_TASK_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
+      PCCTL_SESSION_CONTAINERS: "1"     # every MCP session works in a container of its own, too
+      TZ: ${TZ:-UTC}
+    volumes:
+      - home:/home/agent                # logins made inside, journal, screen recordings
+      - tasks:/home/agent/work/tasks    # every task's folder (each task's container sees only its own)
+      - ./secrets/gateway:/etc/sandbox/keys:ro
+      - ./secrets/launcher:/etc/sandbox/launcher:ro
+    tmpfs:
+      - /run/user/1000:uid=1000,gid=1000,mode=0700
+      - /tmp:mode=1777
+    shm_size: 2gb                       # browsers and 3D applications use shared memory
+    expose:
+      - "8765"                          # the MCP gateway: reachable through the proxy only
+    networks: [inside]
+
+  # The record nobody inside the sandbox can touch: a second container that sees the sandbox's home read-only
+  # and keeps its own copy of the journal, of every program started and of the screen recordings.
+  monitor:
+    image: ${SANDBOX_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "/usr/local/bin/sandbox-monitor"]
+    environment:
+      PCCTL_GATEWAY_KEYS: /etc/sandbox/keys/api_keys
+      SANDBOX_MONITOR_KEEP_GB: ${SANDBOX_MONITOR_KEEP_GB:-50}
+      SANDBOX_MONITOR_SESSIONS: /var/lib/sandbox-sessions
+      TZ: ${TZ:-UTC}
+    volumes:
+      - home:/sandbox-home:ro
+      - workers:/workers:ro                   # the homes of the tasks' containers
+      - ./records:/var/lib/sandbox-monitor    # the copies: journal/, exec/, usage/, agents/, videos/ (MP4s)
+      - ./sessions:/var/lib/sandbox-sessions  # one folder per MCP session: sessions/<uuid4>/
+      - ./secrets/gateway:/etc/sandbox/keys:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8766/healthz"]
+      interval: 30s
+      timeout: 5s
+    expose:
+      - "8766"
+    networks: [inside]
+
+  # The only service that may talk to Docker: it starts one container per task and one per MCP session, from
+  # the same image, with a fixed configuration (its own desktop, home and network; see sandbox-launcher), and
+  # removes it when idle (SANDBOX_WORKER_IDLE_S, SANDBOX_SESSION_IDLE_S). The agents cannot reach it.
+  launcher:
+    image: ${SANDBOX_IMAGE}
+    restart: unless-stopped
+    user: root
+    entrypoint: ["tini", "--", "/usr/local/bin/sandbox-launcher"]
+    env_file:
+      - ./secrets/accounts.env          # handed on to the tasks' containers
+    environment:
+      SANDBOX_PROJECT: ${SANDBOX_NAME:-sandbox}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE}
+      SANDBOX_RESOLUTION: ${SANDBOX_RESOLUTION:-1920x1080}
+      SANDBOX_MAX_WORKERS: ${SANDBOX_MAX_WORKERS:-6}
+      SANDBOX_WORKER_CPUS: ${SANDBOX_WORKER_CPUS:-0}
+      SANDBOX_WORKER_MEMORY: ${SANDBOX_WORKER_MEMORY:-8g}
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-}        # "nvidia" or a CDI name such as nvidia.com/gpu=all
+      SANDBOX_WORKER_RUNTIME: ${SANDBOX_WORKER_RUNTIME:-}   # a container runtime of the host, e.g. runsc (gVisor)
+      SANDBOX_WORKER_IDLE_S: ${SANDBOX_WORKER_IDLE_S:-300}
+      SANDBOX_MAX_SESSIONS: ${SANDBOX_MAX_SESSIONS:-6}
+      SANDBOX_SESSION_IDLE_S: ${SANDBOX_SESSION_IDLE_S:-1800}
+      SANDBOX_LAUNCHER_TOKEN_FILE: /etc/sandbox/launcher/token
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - home:/sandbox-home              # the logins: copied into each task's container, renewed ones back
+      - tasks:/tasks                    # made the agent's when new; a turn needs its prompt there
+      - workers:/workers                # one sub-folder per task: the home of its container
+      - ./secrets/launcher:/etc/sandbox/launcher:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8767/healthz"]
+      interval: 30s
+      timeout: 5s
+    expose:
+      - "8767"
+    networks: [inside]
+
+  proxy:
+    image: jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine
+    restart: unless-stopped
+    depends_on: [sandbox, monitor]
+    environment:
+      CERTBOT_EMAIL: ${CERTBOT_EMAIL}
+      STAGING: ${STAGING:-0}
+      USE_LOCAL_CA: ${USE_LOCAL_CA:-0}
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80"     # Let's Encrypt challenge and redirect to HTTPS
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - local_ca:/etc/local_ca          # the test CA of --local / --local-ca, kept so that clients keep trusting it
+      - ./nginx/user_conf.d:/etc/nginx/user_conf.d:ro
+      - ./nginx/keys:/etc/nginx/sandbox_keys:ro
+    networks: [inside]
+
+volumes:
+  home:
+  tasks:                                # the tasks' folders
+  workers:                              # the homes of the tasks' containers
+  letsencrypt:
+  local_ca:
+
+networks:
+  inside:
+# The tasks' containers are on a network of their own, <name>_workers, made by the launcher: the internet,
+# not the services above.

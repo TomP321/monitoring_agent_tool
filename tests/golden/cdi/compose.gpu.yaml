@@ -1,0 +1,9 @@
+# Added to compose.yaml when the host has an NVIDIA card that Docker hands out as a CDI device (COMPOSE_FILE
+# in .env lists both files). The card is used for computing: Cycles (OptiX/CUDA), CUDA programs, video encoding.
+services:
+  sandbox:
+    devices:
+      - nvidia.com/gpu=all
+  launcher:
+    environment:
+      SANDBOX_WORKER_GPU: ${SANDBOX_WORKER_GPU:-nvidia.com/gpu=all}   # the tasks' and sessions' containers too

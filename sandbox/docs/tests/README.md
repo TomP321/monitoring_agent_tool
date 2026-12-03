@@ -46,4 +46,4 @@ Cost: the jobs run on the sandbox's account. Measured: 8 minutes and about $2 at
 | a job waits before starting | every container is working: use a smaller `-j` |
 | a file is missing | read the job's answer in `DIR/test-results/` |
 
-Source: `TESTS` and `cmd_test` in [`sandboxctl`](../../sandboxctl).
+Source: [`jobs.py`](../../src/sandboxctl/testing/jobs.py) and [`runner.py`](../../src/sandboxctl/testing/runner.py).
