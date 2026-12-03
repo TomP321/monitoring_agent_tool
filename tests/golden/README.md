@@ -54,9 +54,10 @@ home and fake executables on PATH, including gsettings and gdbus. It records com
 statuses, file contents, modes and symlink targets before and after install, repeat install and uninstall.
 Only fixture home and checkout paths are normalized. No real daemon or desktop is contacted.
 
-`pcctl_help_py312.json` retains the Python 3.12 wording and option formatting from the unchanged
-implementation; the main desktop capture uses Python 3.14's argparse formatting. Both were replayed
-under their respective interpreters. The fixtures set 80 columns and UTC and fix the seed file modes
+The help text in `pcctl_desktop.json` was captured with Python 3.14's argparse and is compared only on
+Python 3.14, since argparse formats the same parser differently on each version (3.12.3 on CI wraps and
+spells options otherwise). On every version the test compares `parser`: each command's arguments, defaults,
+choices and help strings as data, generated after the 3.14 help text matched the old code. The fixtures set 80 columns and UTC and fix the seed file modes
 to make installation comparisons independent of the runner's umask. `pcctl_cli.json` was captured
 from the original CLI source at HEAD and covers 30 client-backed invocations, their requests,
 stdout, stderr, exit status and written frame bytes. It uses a fake client only.

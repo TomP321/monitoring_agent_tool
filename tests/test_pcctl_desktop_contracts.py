@@ -37,6 +37,37 @@ def help_output():
     return result
 
 
+def parser_structure():
+    """Every command's arguments as data: the contract argparse renders differently on each Python."""
+
+    def describe(parser):
+        actions = []
+        for action in parser._actions:
+            if action.dest == "cmd":
+                continue
+            actions.append(
+                {
+                    "options": list(action.option_strings),
+                    "dest": action.dest,
+                    "kind": type(action).__name__,
+                    "nargs": action.nargs,
+                    "const": repr(action.const),
+                    "default": repr(action.default),
+                    "type": getattr(action.type, "__name__", repr(action.type)),
+                    "choices": list(action.choices) if action.choices is not None else None,
+                    "required": action.required if action.option_strings else None,
+                    "help": action.help,
+                    "metavar": action.metavar,
+                    "version": getattr(action, "version", None),
+                }
+            )
+        return {"prog": parser.prog, "description": parser.description, "epilog": parser.epilog, "actions": actions}
+
+    parser = cli.build_parser()
+    commands = next(action.choices for action in parser._actions if action.dest == "cmd")
+    return {"": describe(parser), **{name: describe(sub) for name, sub in commands.items()}}
+
+
 def telemetry():
     sensors = FakeSensors()
     sampler = perf.PerfSampler(reader=sensors, clock=sensors.clock)
@@ -309,6 +340,7 @@ def capture():
             time.tzset()
             return {
                 "help": help_output(),
+                "parser": parser_structure(),
                 "perf": telemetry(),
                 "panel": panel_logic(),
                 "overlay": overlay_logic(),
@@ -324,9 +356,12 @@ def capture():
 class DesktopContracts(unittest.TestCase):
     def test_legacy_desktop_contracts(self):
         expected = json.loads(GOLDEN.read_text())
-        if sys.version_info[:2] < (3, 14):
-            expected["help"] = json.loads(GOLDEN.with_name("pcctl_help_py312.json").read_text())
+        actual = capture()
+        # the help text was captured on Python 3.14; argparse formats it differently elsewhere, the parser is the same
+        if sys.version_info[:2] != (3, 14):
+            expected.pop("help")
+            actual.pop("help")
         self.assertEqual(
-            json.dumps(capture(), ensure_ascii=False, indent=2) + "\n",
+            json.dumps(actual, ensure_ascii=False, indent=2) + "\n",
             json.dumps(expected, ensure_ascii=False, indent=2) + "\n",
         )

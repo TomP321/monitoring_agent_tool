@@ -171,6 +171,2683 @@
       ""
     ]
   },
+  "parser": {
+    "": {
+      "prog": "pcctl",
+      "description": "Desktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).",
+      "epilog": "examples:\n  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)\n  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half\n  pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution\n  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0\n  pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors\n  pcctl type 'ciao è €' --enter              type text in the active layout\n  pcctl key ctrl+shift+t alt+1               press shortcuts in sequence\n  pcctl scroll down 5 --at 800 600\n  pcctl drag 100 100 600 400\n  pcctl windows                              list windows (needs the GNOME extension, active after re-login)\n  pcctl windows focus --match firefox\n  pcctl clipboard get | pcctl clipboard set 'text'\n  pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes\n  pcctl overlay show codex -s 8              preview the \"agent at work\" band (orange Claude, grey Codex,\n                                             blue any other agent)\n  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)\n  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what\n  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load\n  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use\n  pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex\n  pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension\n\nCoordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, \"default_monitor\"\nin the configuration, normally the second one) unless --global is given.\nMCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,\nactions, clipboard, windows and perf (server name: pc).",
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--version"
+          ],
+          "dest": "version",
+          "kind": "_VersionAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show program's version number and exit",
+          "metavar": null,
+          "version": "pcctl 1.4.0"
+        }
+      ]
+    },
+    "screenshot": {
+      "prog": "pcctl screenshot",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-o",
+            "--output"
+          ],
+          "dest": "output",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "file to write (default: a new file in the runtime dir)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-r",
+            "--region"
+          ],
+          "dest": "region",
+          "kind": "_StoreAction",
+          "nargs": 4,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": false,
+          "help": "capture only this pixel region of the monitor",
+          "metavar": [
+            "X",
+            "Y",
+            "W",
+            "H"
+          ],
+          "version": null
+        },
+        {
+          "options": [
+            "--native"
+          ],
+          "dest": "native",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "do not downscale",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--max-side"
+          ],
+          "dest": "max_side",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-f",
+            "--format"
+          ],
+          "dest": "format",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "auto",
+            "png",
+            "jpeg"
+          ],
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-w",
+            "--wait"
+          ],
+          "dest": "wait",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "wait MS, then until the screen is still, before capturing",
+          "metavar": "MS",
+          "version": null
+        }
+      ]
+    },
+    "shot": {
+      "prog": "pcctl screenshot",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-o",
+            "--output"
+          ],
+          "dest": "output",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "file to write (default: a new file in the runtime dir)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-r",
+            "--region"
+          ],
+          "dest": "region",
+          "kind": "_StoreAction",
+          "nargs": 4,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": false,
+          "help": "capture only this pixel region of the monitor",
+          "metavar": [
+            "X",
+            "Y",
+            "W",
+            "H"
+          ],
+          "version": null
+        },
+        {
+          "options": [
+            "--native"
+          ],
+          "dest": "native",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "do not downscale",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--max-side"
+          ],
+          "dest": "max_side",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-f",
+            "--format"
+          ],
+          "dest": "format",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "auto",
+            "png",
+            "jpeg"
+          ],
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-w",
+            "--wait"
+          ],
+          "dest": "wait",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "wait MS, then until the screen is still, before capturing",
+          "metavar": "MS",
+          "version": null
+        }
+      ]
+    },
+    "click": {
+      "prog": "pcctl click",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "x",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "y",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-b",
+            "--button"
+          ],
+          "dest": "button",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "'left'",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-c",
+            "--count"
+          ],
+          "dest": "count",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--mods"
+          ],
+          "dest": "mods",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "modifiers to hold, e.g. ctrl+shift",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "monitor index or connector (default: the agents' one)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--global"
+          ],
+          "dest": "glob",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "x/y are desktop coordinates",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "move": {
+      "prog": "pcctl move",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "x",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "y",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-d",
+            "--duration"
+          ],
+          "dest": "duration",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "0",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "glide there in MS milliseconds instead of jumping, so that it can be followed",
+          "metavar": "MS",
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "monitor index or connector (default: the agents' one)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--global"
+          ],
+          "dest": "glob",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "x/y are desktop coordinates",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "drag": {
+      "prog": "pcctl drag",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "x1",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "y1",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "x2",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "y2",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-b",
+            "--button"
+          ],
+          "dest": "button",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "'left'",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--duration"
+          ],
+          "dest": "duration",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "500",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--mods"
+          ],
+          "dest": "mods",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "monitor index or connector (default: the agents' one)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--global"
+          ],
+          "dest": "glob",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "x/y are desktop coordinates",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "scroll": {
+      "prog": "pcctl scroll",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "direction",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "amount",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "3",
+          "type": "int",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--at"
+          ],
+          "dest": "at",
+          "kind": "_StoreAction",
+          "nargs": 2,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": [
+            "X",
+            "Y"
+          ],
+          "version": null
+        },
+        {
+          "options": [
+            "--mods"
+          ],
+          "dest": "mods",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "monitor index or connector (default: the agents' one)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--global"
+          ],
+          "dest": "glob",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "x/y are desktop coordinates",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "type": {
+      "prog": "pcctl type",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "text",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": "text (read from stdin when omitted)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--enter"
+          ],
+          "dest": "enter",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--paste"
+          ],
+          "dest": "paste",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--paste-keys"
+          ],
+          "dest": "paste_keys",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "'ctrl+v'",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--delay"
+          ],
+          "dest": "delay",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "key": {
+      "prog": "pcctl key",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "keys",
+          "kind": "_StoreAction",
+          "nargs": "+",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-n",
+            "--repeat"
+          ],
+          "dest": "repeat",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "clipboard": {
+      "prog": "pcctl clipboard",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "get",
+            "set"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "text",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-o",
+            "--output"
+          ],
+          "dest": "output",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "write an image clipboard to this file",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "clip": {
+      "prog": "pcctl clipboard",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "get",
+            "set"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "text",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-o",
+            "--output"
+          ],
+          "dest": "output",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "write an image clipboard to this file",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "windows": {
+      "prog": "pcctl windows",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "'list'",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--id"
+          ],
+          "dest": "id",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--match"
+          ],
+          "dest": "match",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--x"
+          ],
+          "dest": "x",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--y"
+          ],
+          "dest": "y",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--width"
+          ],
+          "dest": "width",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--height"
+          ],
+          "dest": "height",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--json"
+          ],
+          "dest": "json",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "win": {
+      "prog": "pcctl windows",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "'list'",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--id"
+          ],
+          "dest": "id",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--match"
+          ],
+          "dest": "match",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--x"
+          ],
+          "dest": "x",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--y"
+          ],
+          "dest": "y",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--width"
+          ],
+          "dest": "width",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--height"
+          ],
+          "dest": "height",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "-1",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--json"
+          ],
+          "dest": "json",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "perf": {
+      "prog": "pcctl perf",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--json"
+          ],
+          "dest": "json",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--watch"
+          ],
+          "dest": "watch",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--history"
+          ],
+          "dest": "history",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": "SECONDS",
+          "version": null
+        },
+        {
+          "options": [
+            "--events"
+          ],
+          "dest": "events",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--top"
+          ],
+          "dest": "top",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "5",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "record": {
+      "prog": "pcctl record",
+      "description": null,
+      "epilog": "examples:\n  pcctl record start                    record the agents' monitor until `pcctl record stop` (or the time limit)\n  pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready\n  pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video\n  pcctl record start -o demo.mp4        MP4 (H.264) instead of WebM: plays everywhere, easy to share\n  pcctl record start --mp4 -t 20        the same, in the default folder\n  pcctl record stop                     end it: prints the file, its duration and size\n  pcctl record status                   what is being recorded, what was recorded lately, where files go\n  pcctl record list                     the recordings on disk: when, by which agent session, how long\n  pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files\n\nFiles are WebM (VP8) or MP4 (H.264, encoded by the graphics card when it can), by default in <Videos>/pcctl;\n\"record_format\": \"mp4\" in ~/.config/pcctl/config.json makes MP4 the default. Only what changes on screen is\nencoded, so a still screen costs almost nothing. A recording nobody stops ends by itself after \"record_max_s\"\n(default 1800 s).",
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "start",
+            "stop",
+            "status",
+            "list",
+            "frames"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "target",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": "stop: recording id (default: the one running); frames: video file or recording id (default: the latest)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "monitor index or connector (default: the agents' one)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-t",
+            "--seconds"
+          ],
+          "dest": "seconds",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "float",
+          "choices": null,
+          "required": false,
+          "help": "stop by itself after this many seconds",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--fps"
+          ],
+          "dest": "fps",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "frames per second at most (default 30)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--max-side"
+          ],
+          "dest": "max_side",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "longest side in pixels: of the video for start (default native), of the stills for frames",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-o",
+            "--output"
+          ],
+          "dest": "output",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "start: video file to write (.webm or .mp4); frames: folder for the stills",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--mp4"
+          ],
+          "dest": "format",
+          "kind": "_StoreConstAction",
+          "nargs": 0,
+          "const": "'mp4'",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "start: record MP4 (H.264) instead of the default format",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--webm"
+          ],
+          "dest": "format",
+          "kind": "_StoreConstAction",
+          "nargs": 0,
+          "const": "'webm'",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "start: record WebM (VP8)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-n",
+            "--frames"
+          ],
+          "dest": "frames",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "frames: how many stills (default 6)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--wait"
+          ],
+          "dest": "wait",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "start: return only when the recording has ended (Ctrl+C stops it)",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "monitors": {
+      "prog": "pcctl monitors",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "status": {
+      "prog": "pcctl status",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "session": {
+      "prog": "pcctl session",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": [
+            "open",
+            "close",
+            "release",
+            "status"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "doctor": {
+      "prog": "pcctl doctor",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "ensure": {
+      "prog": "pcctl ensure",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-q",
+            "--quiet"
+          ],
+          "dest": "quiet",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--check"
+          ],
+          "dest": "check",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "report only, change nothing",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "uninstall": {
+      "prog": "pcctl uninstall",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--check"
+          ],
+          "dest": "check",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only say what would be removed",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "selftest": {
+      "prog": "pcctl selftest",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "mcp": {
+      "prog": "pcctl mcp",
+      "description": "Without options: the MCP server on stdio. With --http: the same server over HTTP (POST /mcp), plus the tools a remote client needs (shell, files, log, agents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS (a file, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; without keys only loopback clients are served. Put a TLS reverse proxy in front of it (see sandbox/).",
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--http"
+          ],
+          "dest": "http",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "serve MCP over HTTP on this address, e.g. 127.0.0.1:8765",
+          "metavar": "HOST:PORT",
+          "version": null
+        },
+        {
+          "options": [
+            "--no-auth"
+          ],
+          "dest": "no_auth",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "with --http: do not ask for an API key (only behind a proxy that authenticates)",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "daemon": {
+      "prog": "pcctl daemon",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "stop": {
+      "prog": "pcctl stop",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "overlay": {
+      "prog": "pcctl overlay",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "action",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "'status'",
+          "type": "None",
+          "choices": [
+            "show",
+            "hide",
+            "status"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "kind",
+          "kind": "_StoreAction",
+          "nargs": "?",
+          "const": "None",
+          "default": "'claude'",
+          "type": "None",
+          "choices": [
+            "claude",
+            "codex",
+            "other"
+          ],
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-s",
+            "--seconds"
+          ],
+          "dest": "seconds",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "5.0",
+          "type": "float",
+          "choices": null,
+          "required": false,
+          "help": "how long to show it (default 5)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-m",
+            "--monitor"
+          ],
+          "dest": "monitor",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only on this monitor (default: every monitor)",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "hook": {
+      "prog": "pcctl hook",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "agents": {
+      "prog": "pcctl agents",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--json"
+          ],
+          "dest": "json",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-w",
+            "--watch"
+          ],
+          "dest": "watch",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "refresh every second (Ctrl+C to stop)",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "task-view": {
+      "prog": "pcctl task-view",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "rest",
+          "kind": "_StoreAction",
+          "nargs": "...",
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "task-run": {
+      "prog": "pcctl task-run",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "dir",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [],
+          "dest": "n",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": null,
+          "help": null,
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "panel": {
+      "prog": "pcctl panel",
+      "description": null,
+      "epilog": null,
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--demo"
+          ],
+          "dest": "demo",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show made-up agents and activity instead of the real ones",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    },
+    "log": {
+      "prog": "pcctl log",
+      "description": "Show the activity journal: every shell command, file change, read and search an agent made, the prompts it received, and every screenshot, click, key press, typed text, clipboard access and window action that went through pcctl, with the agent behind it and the window it landed in.",
+      "epilog": "examples:\n  pcctl log                          the latest 40 operations\n  pcctl log -f                       watch live what agents are doing\n  pcctl log -a --since today         everything that changed something today (no screenshots, reads, prompts)\n  pcctl log -k shell,file --since 2h commands run and files changed in the last two hours\n  pcctl log --summary --since 7d     sessions of the last week: who, when, how much, in which applications\n  pcctl log --agent codex -e         operations by Codex that failed\n  pcctl log -g firefox --since 2h    whatever touched Firefox in the last two hours\n  pcctl log --json --since 1h | jq 'select(.op == \"type\") | .d.text'\n\nEach line: time, who (agent:pid of the agent process, or \"manual\" for a command no agent ran), what, the\nfocused window, and the error if it failed. Desktop use is recorded by the daemon, everything else (shell\ncommands, file changes, reads, searches, prompts, end of turns) is reported by the agents' hooks.\nSettings in ~/.config/pcctl/config.json: \"journal_text\": false keeps only the length of typed text, commands\nand prompts; \"journal_tools\": false records desktop use only; \"journal\": false switches the journal off.",
+      "actions": [
+        {
+          "options": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "kind": "_HelpAction",
+          "nargs": 0,
+          "const": "None",
+          "default": "'==SUPPRESS=='",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-n",
+            "--lines"
+          ],
+          "dest": "lines",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "int",
+          "choices": null,
+          "required": false,
+          "help": "show the newest N operations (default 40; everything when a period is given; 0 = all)",
+          "metavar": "N",
+          "version": null
+        },
+        {
+          "options": [
+            "-f",
+            "--follow"
+          ],
+          "dest": "follow",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "keep running and print operations as they happen",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--since"
+          ],
+          "dest": "since",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "from this moment: 30m, 2h, 3d, today, yesterday, 16:30, 2026-11-28, '2026-11-28 16:30'",
+          "metavar": "WHEN",
+          "version": null
+        },
+        {
+          "options": [
+            "--until"
+          ],
+          "dest": "until",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "up to this moment (same formats)",
+          "metavar": "WHEN",
+          "version": null
+        },
+        {
+          "options": [
+            "--agent"
+          ],
+          "dest": "agent",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "claude, codex, other, manual, or one session such as claude:4821",
+          "metavar": "WHO",
+          "version": null
+        },
+        {
+          "options": [
+            "--op"
+          ],
+          "dest": "op",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only these operations, comma separated: shell, edit, read, search, web, subagent, tool, prompt, turn_end, waiting, screenshot, click, move, drag, scroll, key, type, clipboard_get, clipboard_set, windows, window, record, session",
+          "metavar": "OPS",
+          "version": null
+        },
+        {
+          "options": [
+            "-k",
+            "--kind"
+          ],
+          "dest": "kind",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only these kinds, comma separated: desktop (input, clipboard, windows), shell (commands), file (changes), look (screenshots, reads, searches, web), agent (prompts, turns), other",
+          "metavar": "KINDS",
+          "version": null
+        },
+        {
+          "options": [
+            "-a",
+            "--acts"
+          ],
+          "dest": "acts",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only operations that change something (hide screenshots, lists, reads, searches, prompts)",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-e",
+            "--errors"
+          ],
+          "dest": "errors",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only operations that failed",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "-g",
+            "--grep"
+          ],
+          "dest": "grep",
+          "kind": "_StoreAction",
+          "nargs": null,
+          "const": "None",
+          "default": "None",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "only lines containing TEXT (case-insensitive)",
+          "metavar": "TEXT",
+          "version": null
+        },
+        {
+          "options": [
+            "--summary"
+          ],
+          "dest": "summary",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "one block per agent session instead of one line per operation",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--json"
+          ],
+          "dest": "json",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "raw journal lines (JSON), e.g. for jq",
+          "metavar": null,
+          "version": null
+        },
+        {
+          "options": [
+            "--path"
+          ],
+          "dest": "path",
+          "kind": "_StoreTrueAction",
+          "nargs": 0,
+          "const": "True",
+          "default": "False",
+          "type": "None",
+          "choices": null,
+          "required": false,
+          "help": "print where the journal file is and exit",
+          "metavar": null,
+          "version": null
+        }
+      ]
+    }
+  },
   "perf": {
     "snapshot": {
       "ts": 1700000020.0,
