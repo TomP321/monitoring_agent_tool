@@ -1,43 +1,43 @@
-"""Full-screen event-logging window used by `pcctl selftest` to verify input and capture end to end.
-
-Usage: python3 -m pcctl.testwin LOGFILE MON_X MON_Y [SECONDS]
-The top strip is a text view (typing tests); the rest is a canvas with three colour marks at known positions.
-Every key, click, scroll, motion and text change is appended to LOGFILE as one JSON object per line.
-"""
+"""Full-screen event-logging window for the desktop selftest."""
 
 import json
 import os
 import sys
 import time
-
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from importlib import import_module
+from pathlib import Path
+from typing import Any, cast
 
 TEXT_H = 200
-MARKS = [(100, 300, (1.0, 0.0, 0.0)), (400, 500, (0.0, 1.0, 0.0)), (700, 350, (0.0, 0.0, 1.0))]  # x, y, rgb; 60x60
+MARKS = ((100, 300, (1.0, 0.0, 0.0)), (400, 500, (0.0, 1.0, 0.0)), (700, 350, (0.0, 0.0, 1.0)))
 MARK = 60
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
+    """Run the fixture window and log its input events."""
+    gi = import_module("gi")
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    Gdk = import_module("gi.repository.Gdk")
+    GLib = import_module("gi.repository.GLib")
+    Gtk = import_module("gi.repository.Gtk")
     log_path, mon_x, mon_y = argv[0], int(argv[1]), int(argv[2])
     seconds = int(argv[3]) if len(argv) > 3 else 60
-    logf = open(log_path, "a", buffering=1, encoding="utf-8")
+    spin_enabled = bool(os.environ.get("PCCTL_TESTWIN_SPIN"))
+    logf = Path(log_path).open("a", buffering=1, encoding="utf-8")  # noqa: SIM115 - app callbacks own the stream until process exit
 
-    def log(**kw):
+    def log(**kw: object) -> None:
         kw["t"] = round(time.time(), 3)
         logf.write(json.dumps(kw, ensure_ascii=False) + "\n")
 
-    def on_activate(app):
+    def on_activate(app: Any) -> None:  # noqa: ANN401 - GTK application callback
         win = Gtk.ApplicationWindow(application=app, title="pcctl selftest")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         tv = Gtk.TextView()
         tv.set_size_request(-1, TEXT_H)
         tv.set_monospace(True)
         buf = tv.get_buffer()
-        buf.connect("changed", lambda b: log(ev="text", text=b.get_text(b.get_start_iter(), b.get_end_iter(), False)))
+        buf.connect("changed", lambda b: log(ev="text", text=b.get_text(b.get_start_iter(), b.get_end_iter(), False)))  # noqa: FBT003 - GTK API
         sw = Gtk.ScrolledWindow()
         sw.set_size_request(-1, TEXT_H)
         sw.set_child(tv)
@@ -48,7 +48,7 @@ def main(argv):
             ".pcctl-canvas { background: rgb(38,38,38); } "
             + " ".join(
                 f".pcctl-mark{i} {{ background: rgb({int(r * 255)},{int(g * 255)},{int(b * 255)}); }}"
-                for i, (_x, _y, (r, g, b)) in enumerate(MARKS)
+                for i, (unused_x, unused_y, (r, g, b)) in enumerate(MARKS)
             )
         )
         Gtk.StyleContext.add_provider_for_display(
@@ -57,12 +57,12 @@ def main(argv):
         area = Gtk.Fixed()
         area.set_vexpand(True)
         area.add_css_class("pcctl-canvas")
-        for i, (x, y, _rgb) in enumerate(MARKS):
+        for i, (x, y, unused_rgb) in enumerate(MARKS):
             mark = Gtk.Box()
             mark.set_size_request(MARK, MARK)
             mark.add_css_class(f"pcctl-mark{i}")
             area.put(mark, x, y - TEXT_H)
-        if os.environ.get("PCCTL_TESTWIN_SPIN"):  # keep the monitor producing frames (debug aid)
+        if spin_enabled:  # keep the monitor producing frames (debug aid)
             spin = Gtk.Spinner()
             spin.set_size_request(40, 40)
             spin.start()
@@ -72,9 +72,12 @@ def main(argv):
 
         kc = Gtk.EventControllerKey()
         kc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        kc.connect(
-            "key-pressed", lambda c, kv, code, st: (log(ev="key", name=Gdk.keyval_name(kv), state=int(st)), False)[1]
-        )
+
+        def key_pressed(controller: object, keyval: int, keycode: int, state: int) -> bool:
+            log(ev="key", name=Gdk.keyval_name(keyval), state=int(state))
+            return False
+
+        kc.connect("key-pressed", key_pressed)
         win.add_controller(kc)
         gc = Gtk.GestureClick()
         gc.set_button(0)
@@ -97,10 +100,12 @@ def main(argv):
         win.add_controller(gc)
         sc = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
         sc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        sc.connect(
-            "scroll",
-            lambda c, dx, dy: (log(ev="scroll", dx=dx, dy=dy, state=int(c.get_current_event_state())), False)[1],
-        )
+
+        def scrolled(controller: Any, dx: float, dy: float) -> bool:  # noqa: ANN401 - GTK callback
+            log(ev="scroll", dx=dx, dy=dy, state=int(controller.get_current_event_state()))
+            return False
+
+        sc.connect("scroll", scrolled)
         win.add_controller(sc)
         mc = Gtk.EventControllerMotion()
         mc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -123,7 +128,7 @@ def main(argv):
         win.present()
         tv.grab_focus()
 
-        def ready():
+        def ready() -> bool:
             log(
                 ev="ready",
                 width=win.get_width(),
@@ -139,7 +144,7 @@ def main(argv):
     app = Gtk.Application(application_id="local.pcctl.selftest")
     app.connect("activate", on_activate)
     GLib.timeout_add_seconds(seconds, app.quit)
-    return app.run([])
+    return cast(int, app.run([]))
 
 
 if __name__ == "__main__":

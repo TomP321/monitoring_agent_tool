@@ -1,0 +1,172 @@
+{
+  "": [
+    0,
+    "usage: pcctl [-h] [--version] command ...\n\nDesktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).\n\npositional arguments:\n  command\n    screenshot (shot)  capture the screen to a file\n    click              click at X Y\n    move               move the pointer to X Y\n    drag               drag from X1 Y1 to X2 Y2\n    scroll             scroll the wheel: up|down|left|right [N]\n    type               type text into the focused application\n    key                press keys/shortcuts, e.g. ctrl+c alt+tab super F5\n    clipboard (clip)   get or set the clipboard\n    windows (win)      list windows or act on one\n    perf               CPU, RAM, GPU, VRAM, temperatures, top processes\n    record             record a monitor to a video file: start | stop | status\n                       | list | frames\n    monitors           list monitors\n    status             daemon and session status (JSON)\n    session            open/close the desktop session, or release stuck keys\n    doctor             check the whole installation and print what is wrong\n    ensure             install/repair: daemon, MCP registration, hooks,\n                       extension\n    uninstall          remove what ensure installed: daemon, MCP registration,\n                       hooks, notes, extension link, command (sources,\n                       settings and journal stay)\n    selftest           end-to-end test with a temporary full-screen window\n    mcp                run the MCP server on stdio (used by Claude Code /\n                       Codex), or over HTTP with --http for clients on other\n                       machines\n    daemon             run the daemon in the foreground\n    stop               stop the daemon\n    overlay            preview the band shown while an agent uses the PC:\n                       show|hide|status\n    hook               agent hook entry point (session-start | prompt | pre-\n                       tool | post-tool | tool-failed | notify | stop |\n                       session-end)\n    agents             the agents running on this PC and what each one is\n                       doing right now\n    task-view          follow a task of the HTTP gateway live: TASK_DIR N\n                       (what the agent does in message N)\n    task-run           run message N of a gateway task here, in the\n                       foreground: TASK_DIR N (inside the task's own container\n                       of a sandbox)\n    panel              open the window that follows the agents live\n    log                activity journal: what agents did on this PC (commands,\n                       files, desktop)\n\noptions:\n  -h, --help           show this help message and exit\n  --version            show program's version number and exit\n\nexamples:\n  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)\n  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half\n  pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution\n  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0\n  pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors\n  pcctl type 'ciao è €' --enter              type text in the active layout\n  pcctl key ctrl+shift+t alt+1               press shortcuts in sequence\n  pcctl scroll down 5 --at 800 600\n  pcctl drag 100 100 600 400\n  pcctl windows                              list windows (needs the GNOME extension, active after re-login)\n  pcctl windows focus --match firefox\n  pcctl clipboard get | pcctl clipboard set 'text'\n  pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes\n  pcctl overlay show codex -s 8              preview the \"agent at work\" band (orange Claude, grey Codex,\n                                             blue any other agent)\n  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)\n  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what\n  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load\n  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use\n  pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex\n  pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension\n\nCoordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, \"default_monitor\"\nin the configuration, normally the second one) unless --global is given.\nMCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,\nactions, clipboard, windows and perf (server name: pc).\n",
+    ""
+  ],
+  "--help": [
+    0,
+    "usage: pcctl [-h] [--version] command ...\n\nDesktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).\n\npositional arguments:\n  command\n    screenshot (shot)  capture the screen to a file\n    click              click at X Y\n    move               move the pointer to X Y\n    drag               drag from X1 Y1 to X2 Y2\n    scroll             scroll the wheel: up|down|left|right [N]\n    type               type text into the focused application\n    key                press keys/shortcuts, e.g. ctrl+c alt+tab super F5\n    clipboard (clip)   get or set the clipboard\n    windows (win)      list windows or act on one\n    perf               CPU, RAM, GPU, VRAM, temperatures, top processes\n    record             record a monitor to a video file: start | stop | status\n                       | list | frames\n    monitors           list monitors\n    status             daemon and session status (JSON)\n    session            open/close the desktop session, or release stuck keys\n    doctor             check the whole installation and print what is wrong\n    ensure             install/repair: daemon, MCP registration, hooks,\n                       extension\n    uninstall          remove what ensure installed: daemon, MCP registration,\n                       hooks, notes, extension link, command (sources,\n                       settings and journal stay)\n    selftest           end-to-end test with a temporary full-screen window\n    mcp                run the MCP server on stdio (used by Claude Code /\n                       Codex), or over HTTP with --http for clients on other\n                       machines\n    daemon             run the daemon in the foreground\n    stop               stop the daemon\n    overlay            preview the band shown while an agent uses the PC:\n                       show|hide|status\n    hook               agent hook entry point (session-start | prompt | pre-\n                       tool | post-tool | tool-failed | notify | stop |\n                       session-end)\n    agents             the agents running on this PC and what each one is\n                       doing right now\n    task-view          follow a task of the HTTP gateway live: TASK_DIR N\n                       (what the agent does in message N)\n    task-run           run message N of a gateway task here, in the\n                       foreground: TASK_DIR N (inside the task's own container\n                       of a sandbox)\n    panel              open the window that follows the agents live\n    log                activity journal: what agents did on this PC (commands,\n                       files, desktop)\n\noptions:\n  -h, --help           show this help message and exit\n  --version            show program's version number and exit\n\nexamples:\n  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)\n  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half\n  pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution\n  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0\n  pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors\n  pcctl type 'ciao è €' --enter              type text in the active layout\n  pcctl key ctrl+shift+t alt+1               press shortcuts in sequence\n  pcctl scroll down 5 --at 800 600\n  pcctl drag 100 100 600 400\n  pcctl windows                              list windows (needs the GNOME extension, active after re-login)\n  pcctl windows focus --match firefox\n  pcctl clipboard get | pcctl clipboard set 'text'\n  pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes\n  pcctl overlay show codex -s 8              preview the \"agent at work\" band (orange Claude, grey Codex,\n                                             blue any other agent)\n  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)\n  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what\n  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load\n  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use\n  pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex\n  pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension\n\nCoordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, \"default_monitor\"\nin the configuration, normally the second one) unless --global is given.\nMCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,\nactions, clipboard, windows and perf (server name: pc).\n",
+    ""
+  ],
+  "--version": [
+    0,
+    "pcctl 1.4.0\n",
+    ""
+  ],
+  "screenshot --help": [
+    0,
+    "usage: pcctl screenshot [-h] [-o OUTPUT] [-m MONITOR] [-r X Y W H] [--native]\n                        [--max-side MAX_SIDE] [-f {auto,png,jpeg}] [-w MS]\n\noptions:\n  -h, --help            show this help message and exit\n  -o OUTPUT, --output OUTPUT\n                        file to write (default: a new file in the runtime dir)\n  -m MONITOR, --monitor MONITOR\n  -r X Y W H, --region X Y W H\n                        capture only this pixel region of the monitor\n  --native              do not downscale\n  --max-side MAX_SIDE\n  -f {auto,png,jpeg}, --format {auto,png,jpeg}\n  -w MS, --wait MS      wait MS, then until the screen is still, before\n                        capturing\n",
+    ""
+  ],
+  "shot --help": [
+    0,
+    "usage: pcctl screenshot [-h] [-o OUTPUT] [-m MONITOR] [-r X Y W H] [--native]\n                        [--max-side MAX_SIDE] [-f {auto,png,jpeg}] [-w MS]\n\noptions:\n  -h, --help            show this help message and exit\n  -o OUTPUT, --output OUTPUT\n                        file to write (default: a new file in the runtime dir)\n  -m MONITOR, --monitor MONITOR\n  -r X Y W H, --region X Y W H\n                        capture only this pixel region of the monitor\n  --native              do not downscale\n  --max-side MAX_SIDE\n  -f {auto,png,jpeg}, --format {auto,png,jpeg}\n  -w MS, --wait MS      wait MS, then until the screen is still, before\n                        capturing\n",
+    ""
+  ],
+  "click --help": [
+    0,
+    "usage: pcctl click [-h] [-b BUTTON] [-c COUNT] [--mods MODS] [-m MONITOR]\n                   [--global]\n                   x y\n\npositional arguments:\n  x\n  y\n\noptions:\n  -h, --help            show this help message and exit\n  -b BUTTON, --button BUTTON\n  -c COUNT, --count COUNT\n  --mods MODS           modifiers to hold, e.g. ctrl+shift\n  -m MONITOR, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+    ""
+  ],
+  "move --help": [
+    0,
+    "usage: pcctl move [-h] [-d MS] [-m MONITOR] [--global] x y\n\npositional arguments:\n  x\n  y\n\noptions:\n  -h, --help            show this help message and exit\n  -d MS, --duration MS  glide there in MS milliseconds instead of jumping, so\n                        that it can be followed\n  -m MONITOR, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+    ""
+  ],
+  "drag --help": [
+    0,
+    "usage: pcctl drag [-h] [-b BUTTON] [--duration DURATION] [--mods MODS]\n                  [-m MONITOR] [--global]\n                  x1 y1 x2 y2\n\npositional arguments:\n  x1\n  y1\n  x2\n  y2\n\noptions:\n  -h, --help            show this help message and exit\n  -b BUTTON, --button BUTTON\n  --duration DURATION\n  --mods MODS\n  -m MONITOR, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+    ""
+  ],
+  "scroll --help": [
+    0,
+    "usage: pcctl scroll [-h] [--at X Y] [--mods MODS] [-m MONITOR] [--global]\n                    {up,down,left,right} [amount]\n\npositional arguments:\n  {up,down,left,right}\n  amount\n\noptions:\n  -h, --help            show this help message and exit\n  --at X Y\n  --mods MODS\n  -m MONITOR, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+    ""
+  ],
+  "type --help": [
+    0,
+    "usage: pcctl type [-h] [--enter] [--paste] [--paste-keys PASTE_KEYS]\n                  [--delay DELAY]\n                  [text]\n\npositional arguments:\n  text                  text (read from stdin when omitted)\n\noptions:\n  -h, --help            show this help message and exit\n  --enter\n  --paste\n  --paste-keys PASTE_KEYS\n  --delay DELAY\n",
+    ""
+  ],
+  "key --help": [
+    0,
+    "usage: pcctl key [-h] [-n REPEAT] keys [keys ...]\n\npositional arguments:\n  keys\n\noptions:\n  -h, --help            show this help message and exit\n  -n REPEAT, --repeat REPEAT\n",
+    ""
+  ],
+  "clipboard --help": [
+    0,
+    "usage: pcctl clipboard [-h] [-o OUTPUT] {get,set} [text]\n\npositional arguments:\n  {get,set}\n  text\n\noptions:\n  -h, --help            show this help message and exit\n  -o OUTPUT, --output OUTPUT\n                        write an image clipboard to this file\n",
+    ""
+  ],
+  "clip --help": [
+    0,
+    "usage: pcctl clipboard [-h] [-o OUTPUT] {get,set} [text]\n\npositional arguments:\n  {get,set}\n  text\n\noptions:\n  -h, --help            show this help message and exit\n  -o OUTPUT, --output OUTPUT\n                        write an image clipboard to this file\n",
+    ""
+  ],
+  "windows --help": [
+    0,
+    "usage: pcctl windows [-h] [--id ID] [--match MATCH] [--x X] [--y Y]\n                     [--width WIDTH] [--height HEIGHT] [--json]\n                     [action]\n\npositional arguments:\n  action\n\noptions:\n  -h, --help       show this help message and exit\n  --id ID\n  --match MATCH\n  --x X\n  --y Y\n  --width WIDTH\n  --height HEIGHT\n  --json\n",
+    ""
+  ],
+  "win --help": [
+    0,
+    "usage: pcctl windows [-h] [--id ID] [--match MATCH] [--x X] [--y Y]\n                     [--width WIDTH] [--height HEIGHT] [--json]\n                     [action]\n\npositional arguments:\n  action\n\noptions:\n  -h, --help       show this help message and exit\n  --id ID\n  --match MATCH\n  --x X\n  --y Y\n  --width WIDTH\n  --height HEIGHT\n  --json\n",
+    ""
+  ],
+  "perf --help": [
+    0,
+    "usage: pcctl perf [-h] [--json] [--watch] [--history SECONDS] [--events]\n                  [--top TOP]\n\noptions:\n  -h, --help         show this help message and exit\n  --json\n  --watch\n  --history SECONDS\n  --events\n  --top TOP\n",
+    ""
+  ],
+  "record --help": [
+    0,
+    "usage: pcctl record [-h] [-m MONITOR] [-t SECONDS] [--fps FPS]\n                    [--max-side MAX_SIDE] [-o OUTPUT] [--mp4] [--webm]\n                    [-n FRAMES] [--wait]\n                    {start,stop,status,list,frames} [target]\n\npositional arguments:\n  {start,stop,status,list,frames}\n  target                stop: recording id (default: the one running); frames:\n                        video file or recording id (default: the latest)\n\noptions:\n  -h, --help            show this help message and exit\n  -m MONITOR, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  -t SECONDS, --seconds SECONDS\n                        stop by itself after this many seconds\n  --fps FPS             frames per second at most (default 30)\n  --max-side MAX_SIDE   longest side in pixels: of the video for start\n                        (default native), of the stills for frames\n  -o OUTPUT, --output OUTPUT\n                        start: video file to write (.webm or .mp4); frames:\n                        folder for the stills\n  --mp4                 start: record MP4 (H.264) instead of the default\n                        format\n  --webm                start: record WebM (VP8)\n  -n FRAMES, --frames FRAMES\n                        frames: how many stills (default 6)\n  --wait                start: return only when the recording has ended\n                        (Ctrl+C stops it)\n\nexamples:\n  pcctl record start                    record the agents' monitor until `pcctl record stop` (or the time limit)\n  pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready\n  pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video\n  pcctl record start -o demo.mp4        MP4 (H.264) instead of WebM: plays everywhere, easy to share\n  pcctl record start --mp4 -t 20        the same, in the default folder\n  pcctl record stop                     end it: prints the file, its duration and size\n  pcctl record status                   what is being recorded, what was recorded lately, where files go\n  pcctl record list                     the recordings on disk: when, by which agent session, how long\n  pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files\n\nFiles are WebM (VP8) or MP4 (H.264, encoded by the graphics card when it can), by default in <Videos>/pcctl;\n\"record_format\": \"mp4\" in ~/.config/pcctl/config.json makes MP4 the default. Only what changes on screen is\nencoded, so a still screen costs almost nothing. A recording nobody stops ends by itself after \"record_max_s\"\n(default 1800 s).\n",
+    ""
+  ],
+  "monitors --help": [
+    0,
+    "usage: pcctl monitors [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "status --help": [
+    0,
+    "usage: pcctl status [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "session --help": [
+    0,
+    "usage: pcctl session [-h] {open,close,release,status}\n\npositional arguments:\n  {open,close,release,status}\n\noptions:\n  -h, --help            show this help message and exit\n",
+    ""
+  ],
+  "doctor --help": [
+    0,
+    "usage: pcctl doctor [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "ensure --help": [
+    0,
+    "usage: pcctl ensure [-h] [-q] [--check]\n\noptions:\n  -h, --help   show this help message and exit\n  -q, --quiet\n  --check      report only, change nothing\n",
+    ""
+  ],
+  "uninstall --help": [
+    0,
+    "usage: pcctl uninstall [-h] [--check]\n\noptions:\n  -h, --help  show this help message and exit\n  --check     only say what would be removed\n",
+    ""
+  ],
+  "selftest --help": [
+    0,
+    "usage: pcctl selftest [-h] [-m MONITOR]\n\noptions:\n  -h, --help            show this help message and exit\n  -m MONITOR, --monitor MONITOR\n",
+    ""
+  ],
+  "mcp --help": [
+    0,
+    "usage: pcctl mcp [-h] [--http HOST:PORT] [--no-auth]\n\nWithout options: the MCP server on stdio. With --http: the same server over\nHTTP (POST /mcp), plus the tools a remote client needs (shell, files, log,\nagents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS (a\nfile, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; without\nkeys only loopback clients are served. Put a TLS reverse proxy in front of it\n(see sandbox/).\n\noptions:\n  -h, --help        show this help message and exit\n  --http HOST:PORT  serve MCP over HTTP on this address, e.g. 127.0.0.1:8765\n  --no-auth         with --http: do not ask for an API key (only behind a\n                    proxy that authenticates)\n",
+    ""
+  ],
+  "daemon --help": [
+    0,
+    "usage: pcctl daemon [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "stop --help": [
+    0,
+    "usage: pcctl stop [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "overlay --help": [
+    0,
+    "usage: pcctl overlay [-h] [-s SECONDS] [-m MONITOR]\n                     [{show,hide,status}] [{claude,codex,other}]\n\npositional arguments:\n  {show,hide,status}\n  {claude,codex,other}\n\noptions:\n  -h, --help            show this help message and exit\n  -s SECONDS, --seconds SECONDS\n                        how long to show it (default 5)\n  -m MONITOR, --monitor MONITOR\n                        only on this monitor (default: every monitor)\n",
+    ""
+  ],
+  "hook --help": [
+    0,
+    "usage: pcctl hook [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "agents --help": [
+    0,
+    "usage: pcctl agents [-h] [--json] [-w]\n\noptions:\n  -h, --help   show this help message and exit\n  --json\n  -w, --watch  refresh every second (Ctrl+C to stop)\n",
+    ""
+  ],
+  "task-view --help": [
+    0,
+    "usage: pcctl task-view [-h] ...\n\npositional arguments:\n  rest\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "task-run --help": [
+    0,
+    "usage: pcctl task-run [-h] dir n\n\npositional arguments:\n  dir\n  n\n\noptions:\n  -h, --help  show this help message and exit\n",
+    ""
+  ],
+  "panel --help": [
+    0,
+    "usage: pcctl panel [-h] [--demo]\n\noptions:\n  -h, --help  show this help message and exit\n  --demo      show made-up agents and activity instead of the real ones\n",
+    ""
+  ],
+  "log --help": [
+    0,
+    "usage: pcctl log [-h] [-n N] [-f] [--since WHEN] [--until WHEN] [--agent WHO]\n                 [--op OPS] [-k KINDS] [-a] [-e] [-g TEXT] [--summary]\n                 [--json] [--path]\n\nShow the activity journal: every shell command, file change, read and search an agent made, the prompts it received, and every screenshot, click, key press, typed text, clipboard access and window action that went through pcctl, with the agent behind it and the window it landed in.\n\noptions:\n  -h, --help            show this help message and exit\n  -n N, --lines N       show the newest N operations (default 40; everything\n                        when a period is given; 0 = all)\n  -f, --follow          keep running and print operations as they happen\n  --since WHEN          from this moment: 30m, 2h, 3d, today, yesterday,\n                        16:30, 2026-11-28, '2026-11-28 16:30'\n  --until WHEN          up to this moment (same formats)\n  --agent WHO           claude, codex, other, manual, or one session such as\n                        claude:4821\n  --op OPS              only these operations, comma separated: shell, edit,\n                        read, search, web, subagent, tool, prompt, turn_end,\n                        waiting, screenshot, click, move, drag, scroll, key,\n                        type, clipboard_get, clipboard_set, windows, window,\n                        record, session\n  -k KINDS, --kind KINDS\n                        only these kinds, comma separated: desktop (input,\n                        clipboard, windows), shell (commands), file (changes),\n                        look (screenshots, reads, searches, web), agent\n                        (prompts, turns), other\n  -a, --acts            only operations that change something (hide\n                        screenshots, lists, reads, searches, prompts)\n  -e, --errors          only operations that failed\n  -g TEXT, --grep TEXT  only lines containing TEXT (case-insensitive)\n  --summary             one block per agent session instead of one line per\n                        operation\n  --json                raw journal lines (JSON), e.g. for jq\n  --path                print where the journal file is and exit\n\nexamples:\n  pcctl log                          the latest 40 operations\n  pcctl log -f                       watch live what agents are doing\n  pcctl log -a --since today         everything that changed something today (no screenshots, reads, prompts)\n  pcctl log -k shell,file --since 2h commands run and files changed in the last two hours\n  pcctl log --summary --since 7d     sessions of the last week: who, when, how much, in which applications\n  pcctl log --agent codex -e         operations by Codex that failed\n  pcctl log -g firefox --since 2h    whatever touched Firefox in the last two hours\n  pcctl log --json --since 1h | jq 'select(.op == \"type\") | .d.text'\n\nEach line: time, who (agent:pid of the agent process, or \"manual\" for a command no agent ran), what, the\nfocused window, and the error if it failed. Desktop use is recorded by the daemon, everything else (shell\ncommands, file changes, reads, searches, prompts, end of turns) is reported by the agents' hooks.\nSettings in ~/.config/pcctl/config.json: \"journal_text\": false keeps only the length of typed text, commands\nand prompts; \"journal_tools\": false records desktop use only; \"journal\": false switches the journal off.\n",
+    ""
+  ]
+}

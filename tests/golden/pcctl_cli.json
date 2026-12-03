@@ -1,0 +1,1007 @@
+{
+  "commands": [
+    {
+      "args": [
+        "screenshot",
+        "-o",
+        "<fixture>/shot.jpg",
+        "-m",
+        "1",
+        "--native",
+        "--wait",
+        "10"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "screenshot",
+          {
+            "monitor": 1,
+            "region": null,
+            "format": "jpeg",
+            "path": "<fixture>/shot.jpg",
+            "max_side": 0,
+            "max_pixels": 0,
+            "wait": {
+              "settle_ms": 10
+            }
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"path\": \"<fixture>/shot.jpg\",\n  \"width\": 12,\n  \"height\": 8\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "shot",
+        "-o",
+        "<fixture>/shot.png",
+        "--region",
+        "0",
+        "0",
+        "100",
+        "200",
+        "--max-side",
+        "64"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "screenshot",
+          {
+            "monitor": null,
+            "region": [
+              0.0,
+              0.0,
+              100.0,
+              200.0
+            ],
+            "format": "png",
+            "path": "<fixture>/shot.png",
+            "max_side": 64,
+            "max_pixels": 0
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"path\": \"<fixture>/shot.png\",\n  \"width\": 12,\n  \"height\": 8\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "click",
+        "1",
+        "2",
+        "--global",
+        "--mods",
+        "shift"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "click",
+                "x": 1.0,
+                "y": 2.0,
+                "global": true,
+                "button": "left",
+                "count": 1,
+                "mods": "shift"
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "move",
+        "3",
+        "4",
+        "-m",
+        "DP-1",
+        "--duration",
+        "700"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "move",
+                "x": 3.0,
+                "y": 4.0,
+                "monitor": "DP-1",
+                "smooth": true,
+                "duration_ms": 700
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "drag",
+        "1",
+        "2",
+        "3",
+        "4",
+        "--global"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "drag",
+                "path": [
+                  [
+                    1.0,
+                    2.0
+                  ],
+                  [
+                    3.0,
+                    4.0
+                  ]
+                ],
+                "button": "left",
+                "duration_ms": 500,
+                "mods": null,
+                "global": true
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "scroll",
+        "left",
+        "5",
+        "--at",
+        "10",
+        "20"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "scroll",
+                "dx": -5,
+                "dy": 0,
+                "mods": null,
+                "x": 10.0,
+                "y": 20.0,
+                "monitor": null
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "type",
+        "fixture",
+        "--enter",
+        "--paste"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "type",
+                "text": "fixture\n",
+                "paste": true,
+                "paste_keys": "ctrl+v",
+                "delay_ms": null
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "note: 2 characters were delivered via clipboard paste\n"
+    },
+    {
+      "args": [
+        "type"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "type",
+                "text": "fixture stdin",
+                "paste": false,
+                "paste_keys": "ctrl+v",
+                "delay_ms": null
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "note: 2 characters were delivered via clipboard paste\n"
+    },
+    {
+      "args": [
+        "key",
+        "ctrl+a",
+        "Return",
+        "-n",
+        "2"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "key",
+                "keys": "ctrl+a Return",
+                "repeat": 2
+              }
+            ]
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "clipboard",
+        "get"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "clipboard_get",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "fixture clipboard",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "clip",
+        "set",
+        "fixture"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "clipboard_set",
+          {
+            "text": "fixture"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "clipboard",
+        "set"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "clipboard_set",
+          {
+            "text": "fixture stdin"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "windows",
+        "--json"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "windows",
+          {
+            "action": "list"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"windows\": [\n    {\n      \"id\": 42,\n      \"title\": \"Fixture\",\n      \"wm_class\": \"fixture\",\n      \"x\": 0,\n      \"y\": 0,\n      \"width\": 100,\n      \"height\": 50\n    }\n  ],\n  \"state\": {}\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "win",
+        "focus",
+        "--id",
+        "42"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "windows",
+          {
+            "action": "focus",
+            "id": 42
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "42 | Fixture | fixture | None | None | 0,0 100x50 | -\n",
+      "stderr": "note: fixture note\n"
+    },
+    {
+      "args": [
+        "perf"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "perf",
+          {
+            "kind": "snapshot",
+            "top": 5
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "fixture CPU 12%\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "perf",
+        "--json",
+        "--top",
+        "1"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "perf",
+          {
+            "kind": "snapshot",
+            "top": 1
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"cpu\": {\n    \"pct\": 12\n  }\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "perf",
+        "--history",
+        "60",
+        "--json"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "perf",
+          {
+            "kind": "history",
+            "seconds": 60,
+            "points": 30
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"ts\": [],\n  \"interval_s\": 2\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "perf",
+        "--events"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "perf",
+          {
+            "kind": "events"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"events\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "record",
+        "start",
+        "--mp4",
+        "-o",
+        "<fixture>/fixture.mp4",
+        "-t",
+        "5"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "record",
+          {
+            "action": "start",
+            "monitor": null,
+            "fps": null,
+            "seconds": 5.0,
+            "max_side": null,
+            "path": "<fixture>/fixture.mp4",
+            "format": "mp4"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"id\": \"r1\",\n  \"path\": \"<fixture>/fixture.mp4\"\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "record",
+        "stop",
+        "r1"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "record",
+          {
+            "action": "stop",
+            "id": "r1"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"id\": \"r1\",\n  \"path\": \"/fixture/video.webm\"\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "record",
+        "status"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "record",
+          {
+            "action": "status"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"active\": [],\n  \"finished\": [],\n  \"directory\": \"/fixture/videos\"\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "record",
+        "frames",
+        "r1",
+        "-o",
+        "<fixture>/frames",
+        "-n",
+        "1"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "record",
+          {
+            "action": "frames",
+            "frames": 1,
+            "max_side": null,
+            "path": null,
+            "id": "r1"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "<fixture>/frames/frame-01-0002.50s.jpg\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "agents",
+        "--json"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        null
+      ],
+      "calls": [
+        [
+          "agents",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"agents\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "agents"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        null
+      ],
+      "calls": [
+        [
+          "agents",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "No agent is running.\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "monitors"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "monitors",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "[\n  {\n    \"index\": 1,\n    \"connector\": \"Fixture-1\"\n  }\n]\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "status"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        null
+      ],
+      "calls": [
+        [
+          "status",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"ok\": true\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "session",
+        "status"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "session",
+          {
+            "action": "status"
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"ok\": true\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "session",
+        "release"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        {
+          "kind": "codex",
+          "key": "codex:42"
+        }
+      ],
+      "calls": [
+        [
+          "session",
+          {
+            "action": "release"
+          }
+        ]
+      ],
+      "status": 1,
+      "stdout": "",
+      "stderr": "pcctl: fixture failure\n"
+    },
+    {
+      "args": [
+        "overlay",
+        "show",
+        "codex",
+        "-m",
+        "1"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": true
+        },
+        null
+      ],
+      "calls": [
+        [
+          "overlay",
+          {
+            "action": "show",
+            "kind": "codex",
+            "seconds": 5.0,
+            "monitor": 1
+          }
+        ]
+      ],
+      "status": 0,
+      "stdout": "{\n  \"ok\": true\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "stop"
+      ],
+      "client": [
+        [
+          "cli"
+        ],
+        {
+          "autostart": false
+        },
+        null
+      ],
+      "calls": [
+        [
+          "shutdown",
+          {}
+        ]
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "files": {
+    "frames/frame-01-0002.50s.jpg": "66697874757265"
+  }
+}

@@ -21,7 +21,16 @@ image copies the entire package. The monitor reads the journal without starting 
 - `videos`: recording inventory and metadata derived from journal entries.
 - [mcp](mcp/README.md), [gateway](gateway/README.md): stdio and remote HTTP transports.
 - [tasks](tasks/README.md), [taskview](taskview/README.md), [sessionlog](sessionlog/README.md): remote tasks, transcript display and session records.
-- `cli`, `daemon`, `desktop`, `overlay`, `recorder`, `perf`, `panel`, `ensure`, `selftest`, `testwin`: command dispatch and desktop implementation.
+- [cli](cli/README.md): command parsing, dispatch and presentation.
+- [overlay](overlay/README.md): agent indicator activity, colours and monitor placement.
+- [perf](perf/README.md): Linux telemetry, threshold comparisons, history and formatting.
+- [recorder](recorder/README.md): recording lifecycle, paths, pipeline and still frames.
+- `desktop_libraries`: optional GStreamer and GdkPixbuf loading.
+- `selftest`, `testwin`: live fixture window and event-log test, with GTK and pixbuf loaded only at use.
+- [ensure](ensure/README.md): installation, repair, removal and health checking.
+- [desktop](desktop/README.md): compositor session, capture, input and clipboard.
+- [daemon](daemon/README.md): Unix socket transport, keymap, RPC dispatch and journal attribution.
+- [panel](panel/README.md): GTK activity, agents, telemetry and recordings window.
 
 ## Settings and interfaces
 
@@ -61,6 +70,8 @@ when recovery is needed.
   performance changes, post-tool returns additionalContext JSON, and other lifecycle events print nothing.
   Hooks always return zero. The optional state-directory `hook-dump/` folder enables trace and input capture.
   Pre-tool reports a start but the offline fallback never journals an unfinished call.
+- The live selftest uses a temporary full-screen fixture on the requested monitor. The test window
+  accepts `PCCTL_TESTWIN_SPIN` (unset by default) to keep producing frames for diagnostics.
 - Gdk is imported only when the built-in keysym table does not resolve the key. Without Gdk Unicode
   codepoints use the X keysym Unicode encoding. Shortcuts with alphabetic final keys use the lower-case
   keysym unless Shift was explicitly requested.

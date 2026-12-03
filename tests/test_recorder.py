@@ -35,11 +35,11 @@ class Launched(recorder.Recorder):
         super().__init__(FakeDesktop(), cfg, lambda msg: None)
         self.launched = []
 
-    def _launch(self, rec, scale, chains):
+    def launch(self, rec, scale, chains):
         rec.codec = chains[0][0]
         self.launched.append((rec, scale, chains))
 
-    def _watch(self, rec):
+    def watch_recording(self, rec):
         pass
 
 
@@ -148,7 +148,7 @@ class Starting(unittest.TestCase):
             open(rec.path, "w").close()
             raise DesktopError("no stream")
 
-        self.r._launch = boom
+        self.r.launch = boom
         with self.assertRaisesRegex(DesktopError, "no stream"):
             self.r.start()
         self.assertEqual((self.r.status()["active"], os.listdir(self.dir.name)), ([], []))
@@ -170,7 +170,7 @@ class Starting(unittest.TestCase):
         self.r.on_finish = seen.append
         self.r.start(monitor=0, who={"kind": "codex", "key": "codex:20"})
         rec = self.r.find()
-        self.r._finish(rec, "time limit")
+        self.r.finish(rec, "time limit")
         st = self.r.status()
         self.assertEqual((st["active"], [x["id"] for x in st["finished"]], seen), ([], ["r1"], [rec]))
         info = self.r.stop()  # asking again returns what happened, it does not fail

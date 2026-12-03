@@ -1,0 +1,1369 @@
+{
+  "help": {
+    "": [
+      0,
+      "usage: pcctl [-h] [--version] command ...\n\nDesktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).\n\npositional arguments:\n  command\n    screenshot (shot)  capture the screen to a file\n    click              click at X Y\n    move               move the pointer to X Y\n    drag               drag from X1 Y1 to X2 Y2\n    scroll             scroll the wheel: up|down|left|right [N]\n    type               type text into the focused application\n    key                press keys/shortcuts, e.g. ctrl+c alt+tab super F5\n    clipboard (clip)   get or set the clipboard\n    windows (win)      list windows or act on one\n    perf               CPU, RAM, GPU, VRAM, temperatures, top processes\n    record             record a monitor to a video file: start | stop | status\n                       | list | frames\n    monitors           list monitors\n    status             daemon and session status (JSON)\n    session            open/close the desktop session, or release stuck keys\n    doctor             check the whole installation and print what is wrong\n    ensure             install/repair: daemon, MCP registration, hooks,\n                       extension\n    uninstall          remove what ensure installed: daemon, MCP registration,\n                       hooks, notes, extension link, command (sources,\n                       settings and journal stay)\n    selftest           end-to-end test with a temporary full-screen window\n    mcp                run the MCP server on stdio (used by Claude Code /\n                       Codex), or over HTTP with --http for clients on other\n                       machines\n    daemon             run the daemon in the foreground\n    stop               stop the daemon\n    overlay            preview the band shown while an agent uses the PC:\n                       show|hide|status\n    hook               agent hook entry point (session-start | prompt | pre-\n                       tool | post-tool | tool-failed | notify | stop |\n                       session-end)\n    agents             the agents running on this PC and what each one is\n                       doing right now\n    task-view          follow a task of the HTTP gateway live: TASK_DIR N\n                       (what the agent does in message N)\n    task-run           run message N of a gateway task here, in the\n                       foreground: TASK_DIR N (inside the task's own container\n                       of a sandbox)\n    panel              open the window that follows the agents live\n    log                activity journal: what agents did on this PC (commands,\n                       files, desktop)\n\noptions:\n  -h, --help           show this help message and exit\n  --version            show program's version number and exit\n\nexamples:\n  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)\n  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half\n  pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution\n  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0\n  pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors\n  pcctl type 'ciao è €' --enter              type text in the active layout\n  pcctl key ctrl+shift+t alt+1               press shortcuts in sequence\n  pcctl scroll down 5 --at 800 600\n  pcctl drag 100 100 600 400\n  pcctl windows                              list windows (needs the GNOME extension, active after re-login)\n  pcctl windows focus --match firefox\n  pcctl clipboard get | pcctl clipboard set 'text'\n  pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes\n  pcctl overlay show codex -s 8              preview the \"agent at work\" band (orange Claude, grey Codex,\n                                             blue any other agent)\n  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)\n  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what\n  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load\n  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use\n  pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex\n  pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension\n\nCoordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, \"default_monitor\"\nin the configuration, normally the second one) unless --global is given.\nMCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,\nactions, clipboard, windows and perf (server name: pc).\n",
+      ""
+    ],
+    "--help": [
+      0,
+      "usage: pcctl [-h] [--version] command ...\n\nDesktop control, screen feedback and performance telemetry for AI agents (GNOME/Wayland).\n\npositional arguments:\n  command\n    screenshot (shot)  capture the screen to a file\n    click              click at X Y\n    move               move the pointer to X Y\n    drag               drag from X1 Y1 to X2 Y2\n    scroll             scroll the wheel: up|down|left|right [N]\n    type               type text into the focused application\n    key                press keys/shortcuts, e.g. ctrl+c alt+tab super F5\n    clipboard (clip)   get or set the clipboard\n    windows (win)      list windows or act on one\n    perf               CPU, RAM, GPU, VRAM, temperatures, top processes\n    record             record a monitor to a video file: start | stop | status\n                       | list | frames\n    monitors           list monitors\n    status             daemon and session status (JSON)\n    session            open/close the desktop session, or release stuck keys\n    doctor             check the whole installation and print what is wrong\n    ensure             install/repair: daemon, MCP registration, hooks,\n                       extension\n    uninstall          remove what ensure installed: daemon, MCP registration,\n                       hooks, notes, extension link, command (sources,\n                       settings and journal stay)\n    selftest           end-to-end test with a temporary full-screen window\n    mcp                run the MCP server on stdio (used by Claude Code /\n                       Codex), or over HTTP with --http for clients on other\n                       machines\n    daemon             run the daemon in the foreground\n    stop               stop the daemon\n    overlay            preview the band shown while an agent uses the PC:\n                       show|hide|status\n    hook               agent hook entry point (session-start | prompt | pre-\n                       tool | post-tool | tool-failed | notify | stop |\n                       session-end)\n    agents             the agents running on this PC and what each one is\n                       doing right now\n    task-view          follow a task of the HTTP gateway live: TASK_DIR N\n                       (what the agent does in message N)\n    task-run           run message N of a gateway task here, in the\n                       foreground: TASK_DIR N (inside the task's own container\n                       of a sandbox)\n    panel              open the window that follows the agents live\n    log                activity journal: what agents did on this PC (commands,\n                       files, desktop)\n\noptions:\n  -h, --help           show this help message and exit\n  --version            show program's version number and exit\n\nexamples:\n  pcctl screenshot -o /tmp/s.png             capture the agents' monitor (downscaled for models)\n  pcctl move 900 500 -d 1500                 glide the pointer there in a second and a half\n  pcctl screenshot -m 1 --native -o s.png    second monitor at native resolution\n  pcctl click 1200 640 -m 0                  click at pixel (1200,640) of monitor 0\n  pcctl click 3000 500 --global              ...or at desktop coordinates spanning all monitors\n  pcctl type 'ciao è €' --enter              type text in the active layout\n  pcctl key ctrl+shift+t alt+1               press shortcuts in sequence\n  pcctl scroll down 5 --at 800 600\n  pcctl drag 100 100 600 400\n  pcctl windows                              list windows (needs the GNOME extension, active after re-login)\n  pcctl windows focus --match firefox\n  pcctl clipboard get | pcctl clipboard set 'text'\n  pcctl perf [--watch] [--json]              CPU / RAM / GPU / VRAM / temperatures / top processes\n  pcctl overlay show codex -s 8              preview the \"agent at work\" band (orange Claude, grey Codex,\n                                             blue any other agent)\n  pcctl record start -t 20 [--mp4] | stop    record a monitor to a WebM or MP4 video (see `pcctl record -h`)\n  pcctl agents [-w]                          the agents running now: working / waiting for you / idle, and on what\n  pcctl panel                                the same, live, in a window: agents, activity stream, hardware load\n  pcctl log [-f] [--since 2h] [--summary]    what agents did on this PC: commands, file changes, desktop use\n  pcctl status | pcctl doctor                health of daemon, session, registration in Claude Code and Codex\n  pcctl ensure                               (re)install everything: daemon, MCP registration, hooks, extension\n\nCoordinates are pixels of the chosen monitor (-m; default: the monitor set aside for agents, \"default_monitor\"\nin the configuration, normally the second one) unless --global is given.\nMCP clients get the same features as tools named screenshot, record, click, move, drag, scroll, type, key,\nactions, clipboard, windows and perf (server name: pc).\n",
+      ""
+    ],
+    "--version": [
+      0,
+      "pcctl 1.4.0\n",
+      ""
+    ],
+    "screenshot --help": [
+      0,
+      "usage: pcctl screenshot [-h] [-o OUTPUT] [-m MONITOR] [-r X Y W H] [--native]\n                        [--max-side MAX_SIDE] [-f {auto,png,jpeg}] [-w MS]\n\noptions:\n  -h, --help            show this help message and exit\n  -o, --output OUTPUT   file to write (default: a new file in the runtime dir)\n  -m, --monitor MONITOR\n  -r, --region X Y W H  capture only this pixel region of the monitor\n  --native              do not downscale\n  --max-side MAX_SIDE\n  -f, --format {auto,png,jpeg}\n  -w, --wait MS         wait MS, then until the screen is still, before\n                        capturing\n",
+      ""
+    ],
+    "shot --help": [
+      0,
+      "usage: pcctl screenshot [-h] [-o OUTPUT] [-m MONITOR] [-r X Y W H] [--native]\n                        [--max-side MAX_SIDE] [-f {auto,png,jpeg}] [-w MS]\n\noptions:\n  -h, --help            show this help message and exit\n  -o, --output OUTPUT   file to write (default: a new file in the runtime dir)\n  -m, --monitor MONITOR\n  -r, --region X Y W H  capture only this pixel region of the monitor\n  --native              do not downscale\n  --max-side MAX_SIDE\n  -f, --format {auto,png,jpeg}\n  -w, --wait MS         wait MS, then until the screen is still, before\n                        capturing\n",
+      ""
+    ],
+    "click --help": [
+      0,
+      "usage: pcctl click [-h] [-b BUTTON] [-c COUNT] [--mods MODS] [-m MONITOR]\n                   [--global]\n                   x y\n\npositional arguments:\n  x\n  y\n\noptions:\n  -h, --help            show this help message and exit\n  -b, --button BUTTON\n  -c, --count COUNT\n  --mods MODS           modifiers to hold, e.g. ctrl+shift\n  -m, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+      ""
+    ],
+    "move --help": [
+      0,
+      "usage: pcctl move [-h] [-d MS] [-m MONITOR] [--global] x y\n\npositional arguments:\n  x\n  y\n\noptions:\n  -h, --help            show this help message and exit\n  -d, --duration MS     glide there in MS milliseconds instead of jumping, so\n                        that it can be followed\n  -m, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+      ""
+    ],
+    "drag --help": [
+      0,
+      "usage: pcctl drag [-h] [-b BUTTON] [--duration DURATION] [--mods MODS]\n                  [-m MONITOR] [--global]\n                  x1 y1 x2 y2\n\npositional arguments:\n  x1\n  y1\n  x2\n  y2\n\noptions:\n  -h, --help            show this help message and exit\n  -b, --button BUTTON\n  --duration DURATION\n  --mods MODS\n  -m, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+      ""
+    ],
+    "scroll --help": [
+      0,
+      "usage: pcctl scroll [-h] [--at X Y] [--mods MODS] [-m MONITOR] [--global]\n                    {up,down,left,right} [amount]\n\npositional arguments:\n  {up,down,left,right}\n  amount\n\noptions:\n  -h, --help            show this help message and exit\n  --at X Y\n  --mods MODS\n  -m, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  --global              x/y are desktop coordinates\n",
+      ""
+    ],
+    "type --help": [
+      0,
+      "usage: pcctl type [-h] [--enter] [--paste] [--paste-keys PASTE_KEYS]\n                  [--delay DELAY]\n                  [text]\n\npositional arguments:\n  text                  text (read from stdin when omitted)\n\noptions:\n  -h, --help            show this help message and exit\n  --enter\n  --paste\n  --paste-keys PASTE_KEYS\n  --delay DELAY\n",
+      ""
+    ],
+    "key --help": [
+      0,
+      "usage: pcctl key [-h] [-n REPEAT] keys [keys ...]\n\npositional arguments:\n  keys\n\noptions:\n  -h, --help           show this help message and exit\n  -n, --repeat REPEAT\n",
+      ""
+    ],
+    "clipboard --help": [
+      0,
+      "usage: pcctl clipboard [-h] [-o OUTPUT] {get,set} [text]\n\npositional arguments:\n  {get,set}\n  text\n\noptions:\n  -h, --help           show this help message and exit\n  -o, --output OUTPUT  write an image clipboard to this file\n",
+      ""
+    ],
+    "clip --help": [
+      0,
+      "usage: pcctl clipboard [-h] [-o OUTPUT] {get,set} [text]\n\npositional arguments:\n  {get,set}\n  text\n\noptions:\n  -h, --help           show this help message and exit\n  -o, --output OUTPUT  write an image clipboard to this file\n",
+      ""
+    ],
+    "windows --help": [
+      0,
+      "usage: pcctl windows [-h] [--id ID] [--match MATCH] [--x X] [--y Y]\n                     [--width WIDTH] [--height HEIGHT] [--json]\n                     [action]\n\npositional arguments:\n  action\n\noptions:\n  -h, --help       show this help message and exit\n  --id ID\n  --match MATCH\n  --x X\n  --y Y\n  --width WIDTH\n  --height HEIGHT\n  --json\n",
+      ""
+    ],
+    "win --help": [
+      0,
+      "usage: pcctl windows [-h] [--id ID] [--match MATCH] [--x X] [--y Y]\n                     [--width WIDTH] [--height HEIGHT] [--json]\n                     [action]\n\npositional arguments:\n  action\n\noptions:\n  -h, --help       show this help message and exit\n  --id ID\n  --match MATCH\n  --x X\n  --y Y\n  --width WIDTH\n  --height HEIGHT\n  --json\n",
+      ""
+    ],
+    "perf --help": [
+      0,
+      "usage: pcctl perf [-h] [--json] [--watch] [--history SECONDS] [--events]\n                  [--top TOP]\n\noptions:\n  -h, --help         show this help message and exit\n  --json\n  --watch\n  --history SECONDS\n  --events\n  --top TOP\n",
+      ""
+    ],
+    "record --help": [
+      0,
+      "usage: pcctl record [-h] [-m MONITOR] [-t SECONDS] [--fps FPS]\n                    [--max-side MAX_SIDE] [-o OUTPUT] [--mp4] [--webm]\n                    [-n FRAMES] [--wait]\n                    {start,stop,status,list,frames} [target]\n\npositional arguments:\n  {start,stop,status,list,frames}\n  target                stop: recording id (default: the one running); frames:\n                        video file or recording id (default: the latest)\n\noptions:\n  -h, --help            show this help message and exit\n  -m, --monitor MONITOR\n                        monitor index or connector (default: the agents' one)\n  -t, --seconds SECONDS\n                        stop by itself after this many seconds\n  --fps FPS             frames per second at most (default 30)\n  --max-side MAX_SIDE   longest side in pixels: of the video for start\n                        (default native), of the stills for frames\n  -o, --output OUTPUT   start: video file to write (.webm or .mp4); frames:\n                        folder for the stills\n  --mp4                 start: record MP4 (H.264) instead of the default\n                        format\n  --webm                start: record WebM (VP8)\n  -n, --frames FRAMES   frames: how many stills (default 6)\n  --wait                start: return only when the recording has ended\n                        (Ctrl+C stops it)\n\nexamples:\n  pcctl record start                    record the agents' monitor until `pcctl record stop` (or the time limit)\n  pcctl record start -m 1 -t 30 --wait  record monitor 1 for 30 seconds and return when the file is ready\n  pcctl record start -o demo.webm --max-side 1280 --fps 15      smaller, lighter video\n  pcctl record start -o demo.mp4        MP4 (H.264) instead of WebM: plays everywhere, easy to share\n  pcctl record start --mp4 -t 20        the same, in the default folder\n  pcctl record stop                     end it: prints the file, its duration and size\n  pcctl record status                   what is being recorded, what was recorded lately, where files go\n  pcctl record list                     the recordings on disk: when, by which agent session, how long\n  pcctl record frames demo.webm -n 8    8 stills spread over a recording, as JPEG files\n\nFiles are WebM (VP8) or MP4 (H.264, encoded by the graphics card when it can), by default in <Videos>/pcctl;\n\"record_format\": \"mp4\" in ~/.config/pcctl/config.json makes MP4 the default. Only what changes on screen is\nencoded, so a still screen costs almost nothing. A recording nobody stops ends by itself after \"record_max_s\"\n(default 1800 s).\n",
+      ""
+    ],
+    "monitors --help": [
+      0,
+      "usage: pcctl monitors [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "status --help": [
+      0,
+      "usage: pcctl status [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "session --help": [
+      0,
+      "usage: pcctl session [-h] {open,close,release,status}\n\npositional arguments:\n  {open,close,release,status}\n\noptions:\n  -h, --help            show this help message and exit\n",
+      ""
+    ],
+    "doctor --help": [
+      0,
+      "usage: pcctl doctor [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "ensure --help": [
+      0,
+      "usage: pcctl ensure [-h] [-q] [--check]\n\noptions:\n  -h, --help   show this help message and exit\n  -q, --quiet\n  --check      report only, change nothing\n",
+      ""
+    ],
+    "uninstall --help": [
+      0,
+      "usage: pcctl uninstall [-h] [--check]\n\noptions:\n  -h, --help  show this help message and exit\n  --check     only say what would be removed\n",
+      ""
+    ],
+    "selftest --help": [
+      0,
+      "usage: pcctl selftest [-h] [-m MONITOR]\n\noptions:\n  -h, --help            show this help message and exit\n  -m, --monitor MONITOR\n",
+      ""
+    ],
+    "mcp --help": [
+      0,
+      "usage: pcctl mcp [-h] [--http HOST:PORT] [--no-auth]\n\nWithout options: the MCP server on stdio. With --http: the same server over\nHTTP (POST /mcp), plus the tools a remote client needs (shell, files, log,\nagents) and file transfer at /files/<path>. API keys: PCCTL_GATEWAY_KEYS (a\nfile, one key per line, optionally name:key) or PCCTL_GATEWAY_KEY; without\nkeys only loopback clients are served. Put a TLS reverse proxy in front of it\n(see sandbox/).\n\noptions:\n  -h, --help        show this help message and exit\n  --http HOST:PORT  serve MCP over HTTP on this address, e.g. 127.0.0.1:8765\n  --no-auth         with --http: do not ask for an API key (only behind a\n                    proxy that authenticates)\n",
+      ""
+    ],
+    "daemon --help": [
+      0,
+      "usage: pcctl daemon [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "stop --help": [
+      0,
+      "usage: pcctl stop [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "overlay --help": [
+      0,
+      "usage: pcctl overlay [-h] [-s SECONDS] [-m MONITOR]\n                     [{show,hide,status}] [{claude,codex,other}]\n\npositional arguments:\n  {show,hide,status}\n  {claude,codex,other}\n\noptions:\n  -h, --help            show this help message and exit\n  -s, --seconds SECONDS\n                        how long to show it (default 5)\n  -m, --monitor MONITOR\n                        only on this monitor (default: every monitor)\n",
+      ""
+    ],
+    "hook --help": [
+      0,
+      "usage: pcctl hook [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "agents --help": [
+      0,
+      "usage: pcctl agents [-h] [--json] [-w]\n\noptions:\n  -h, --help   show this help message and exit\n  --json\n  -w, --watch  refresh every second (Ctrl+C to stop)\n",
+      ""
+    ],
+    "task-view --help": [
+      0,
+      "usage: pcctl task-view [-h] ...\n\npositional arguments:\n  rest\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "task-run --help": [
+      0,
+      "usage: pcctl task-run [-h] dir n\n\npositional arguments:\n  dir\n  n\n\noptions:\n  -h, --help  show this help message and exit\n",
+      ""
+    ],
+    "panel --help": [
+      0,
+      "usage: pcctl panel [-h] [--demo]\n\noptions:\n  -h, --help  show this help message and exit\n  --demo      show made-up agents and activity instead of the real ones\n",
+      ""
+    ],
+    "log --help": [
+      0,
+      "usage: pcctl log [-h] [-n N] [-f] [--since WHEN] [--until WHEN] [--agent WHO]\n                 [--op OPS] [-k KINDS] [-a] [-e] [-g TEXT] [--summary]\n                 [--json] [--path]\n\nShow the activity journal: every shell command, file change, read and search an agent made, the prompts it received, and every screenshot, click, key press, typed text, clipboard access and window action that went through pcctl, with the agent behind it and the window it landed in.\n\noptions:\n  -h, --help        show this help message and exit\n  -n, --lines N     show the newest N operations (default 40; everything when\n                    a period is given; 0 = all)\n  -f, --follow      keep running and print operations as they happen\n  --since WHEN      from this moment: 30m, 2h, 3d, today, yesterday, 16:30,\n                    2026-11-28, '2026-11-28 16:30'\n  --until WHEN      up to this moment (same formats)\n  --agent WHO       claude, codex, other, manual, or one session such as\n                    claude:4821\n  --op OPS          only these operations, comma separated: shell, edit, read,\n                    search, web, subagent, tool, prompt, turn_end, waiting,\n                    screenshot, click, move, drag, scroll, key, type,\n                    clipboard_get, clipboard_set, windows, window, record,\n                    session\n  -k, --kind KINDS  only these kinds, comma separated: desktop (input,\n                    clipboard, windows), shell (commands), file (changes),\n                    look (screenshots, reads, searches, web), agent (prompts,\n                    turns), other\n  -a, --acts        only operations that change something (hide screenshots,\n                    lists, reads, searches, prompts)\n  -e, --errors      only operations that failed\n  -g, --grep TEXT   only lines containing TEXT (case-insensitive)\n  --summary         one block per agent session instead of one line per\n                    operation\n  --json            raw journal lines (JSON), e.g. for jq\n  --path            print where the journal file is and exit\n\nexamples:\n  pcctl log                          the latest 40 operations\n  pcctl log -f                       watch live what agents are doing\n  pcctl log -a --since today         everything that changed something today (no screenshots, reads, prompts)\n  pcctl log -k shell,file --since 2h commands run and files changed in the last two hours\n  pcctl log --summary --since 7d     sessions of the last week: who, when, how much, in which applications\n  pcctl log --agent codex -e         operations by Codex that failed\n  pcctl log -g firefox --since 2h    whatever touched Firefox in the last two hours\n  pcctl log --json --since 1h | jq 'select(.op == \"type\") | .d.text'\n\nEach line: time, who (agent:pid of the agent process, or \"manual\" for a command no agent ran), what, the\nfocused window, and the error if it failed. Desktop use is recorded by the daemon, everything else (shell\ncommands, file changes, reads, searches, prompts, end of turns) is reported by the agents' hooks.\nSettings in ~/.config/pcctl/config.json: \"journal_text\": false keeps only the length of typed text, commands\nand prompts; \"journal_tools\": false records desktop use only; \"journal\": false switches the journal off.\n",
+      ""
+    ]
+  },
+  "perf": {
+    "snapshot": {
+      "ts": 1700000020.0,
+      "cpu": {
+        "pct": 95,
+        "core_max_pct": 70,
+        "cores": 24,
+        "load1": 1.2,
+        "freq_mhz": 3600,
+        "temp_c": 92,
+        "pct_avg": 95.0
+      },
+      "mem": {
+        "total_mb": 10000,
+        "used_mb": 9500,
+        "avail_mb": 500,
+        "pct": 95.0,
+        "swap_used_mb": 0,
+        "swap_total_mb": 2048
+      },
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 4070 SUPER",
+          "util_pct": 90,
+          "vram_used_mb": 3900,
+          "vram_total_mb": 4096,
+          "vram_pct": 95.21484375,
+          "temp_c": 42,
+          "power_w": 6,
+          "fan_pct": 0,
+          "util_avg": 90.0
+        }
+      ],
+      "temps": {
+        "cpu": 92,
+        "nvme0": 40,
+        "gpu0": 42
+      },
+      "top_cpu": [
+        {
+          "pid": 4,
+          "name": "python3 train.py",
+          "cpu_pct": 60,
+          "rss_mb": 4096
+        },
+        {
+          "pid": 7,
+          "name": "firefox",
+          "cpu_pct": 10,
+          "rss_mb": 1024
+        }
+      ],
+      "top_mem": [
+        {
+          "pid": 4,
+          "name": "python3 train.py",
+          "cpu_pct": 60,
+          "rss_mb": 4096
+        },
+        {
+          "pid": 7,
+          "name": "firefox",
+          "cpu_pct": 10,
+          "rss_mb": 1024
+        }
+      ],
+      "top_vram": [
+        {
+          "pid": 4,
+          "name": "python3 train.py",
+          "vram_mb": 2048
+        }
+      ]
+    },
+    "text": "CPU 95% (avg 95%, max core 70%, 92°C) | RAM 9.3/9.8 GB (95%) | swap 0 | load 1.2\nGPU RTX 4070 SUPER 90% | VRAM 3.8/4 GB (95%) | 42°C | 6 W | fan 0%\ntop cpu: python3 train.py 60%, firefox 10% | top ram: python3 train.py 4 GB, firefox 1 GB | top vram: python3 train.py 2 GB",
+    "initial": "PERF CHANGE: CPU 10% (avg 10%, max core 70%, 50°C) | RAM 3.9/9.8 GB (40%) | swap 0 | load 1.2",
+    "changes": {
+      "since_s": 20.0,
+      "items": [
+        {
+          "metric": "cpu_pct",
+          "from": 10.0,
+          "to": 95.0,
+          "unit": "%",
+          "kind": "crossed_up",
+          "detail": "above 90%, top: python3 train.py 60%"
+        },
+        {
+          "metric": "cpu_temp_c",
+          "from": 50.0,
+          "to": 92.0,
+          "unit": "°C",
+          "kind": "crossed_up",
+          "detail": "above 80°C"
+        },
+        {
+          "metric": "cpu_temp_c",
+          "from": 50.0,
+          "to": 92.0,
+          "unit": "°C",
+          "kind": "crossed_up",
+          "detail": "above 90°C"
+        },
+        {
+          "metric": "mem_pct",
+          "from": 40.0,
+          "to": 95.0,
+          "unit": "%",
+          "kind": "crossed_up",
+          "detail": "above 85%, top: python3 train.py 4 GB"
+        },
+        {
+          "metric": "mem_pct",
+          "from": 40.0,
+          "to": 95.0,
+          "unit": "%",
+          "kind": "crossed_up",
+          "detail": "above 95%, top: python3 train.py 4 GB"
+        },
+        {
+          "metric": "gpu0_vram_pct",
+          "from": 6.2,
+          "to": 95.2,
+          "unit": "%",
+          "kind": "crossed_up",
+          "detail": "above 90%, top: python3 train.py 2 GB"
+        },
+        {
+          "metric": "mem_used_mb",
+          "from": 4000.0,
+          "to": 9500.0,
+          "unit": "MB",
+          "kind": "delta",
+          "detail": "top: python3 train.py 4 GB"
+        },
+        {
+          "metric": "gpu0_util_pct",
+          "from": 15.0,
+          "to": 90.0,
+          "unit": "%",
+          "kind": "delta",
+          "detail": ""
+        },
+        {
+          "metric": "gpu0_vram_used_mb",
+          "from": 256.0,
+          "to": 3900.0,
+          "unit": "MB",
+          "kind": "delta",
+          "detail": "top: python3 train.py 2 GB"
+        }
+      ],
+      "snapshot": {
+        "ts": 1700000020.0,
+        "cpu": {
+          "pct": 95,
+          "core_max_pct": 70,
+          "cores": 24,
+          "load1": 1.2,
+          "freq_mhz": 3600,
+          "temp_c": 92,
+          "pct_avg": 95.0
+        },
+        "mem": {
+          "total_mb": 10000,
+          "used_mb": 9500,
+          "avail_mb": 500,
+          "pct": 95.0,
+          "swap_used_mb": 0,
+          "swap_total_mb": 2048
+        },
+        "gpus": [
+          {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "util_pct": 90,
+            "vram_used_mb": 3900,
+            "vram_total_mb": 4096,
+            "vram_pct": 95.21484375,
+            "temp_c": 42,
+            "power_w": 6,
+            "fan_pct": 0,
+            "util_avg": 90.0
+          }
+        ],
+        "temps": {
+          "cpu": 92,
+          "nvme0": 40,
+          "gpu0": 42
+        },
+        "top_cpu": [
+          {
+            "pid": 4,
+            "name": "python3 train.py",
+            "cpu_pct": 60,
+            "rss_mb": 4096
+          },
+          {
+            "pid": 7,
+            "name": "firefox",
+            "cpu_pct": 10,
+            "rss_mb": 1024
+          }
+        ],
+        "top_mem": [
+          {
+            "pid": 4,
+            "name": "python3 train.py",
+            "cpu_pct": 60,
+            "rss_mb": 4096
+          },
+          {
+            "pid": 7,
+            "name": "firefox",
+            "cpu_pct": 10,
+            "rss_mb": 1024
+          }
+        ],
+        "top_vram": [
+          {
+            "pid": 4,
+            "name": "python3 train.py",
+            "vram_mb": 2048
+          }
+        ]
+      }
+    },
+    "change_text": "PERF CHANGE: CPU 10% → 95% (above 90%, top: python3 train.py 60%)\nCPU temp 50°C → 92°C (above 80°C)\nCPU temp 50°C → 92°C (above 90°C)\nRAM 40% → 95% (above 85%, top: python3 train.py 4 GB) | +5 more",
+    "history": {
+      "interval_s": 20.0,
+      "ts": [
+        1700000000.0,
+        1700000020.0
+      ],
+      "cpu_pct": [
+        10,
+        95
+      ],
+      "mem_used_mb": [
+        4000,
+        9500
+      ],
+      "gpu_util_pct": [
+        15,
+        90
+      ],
+      "vram_used_mb": [
+        256,
+        3900
+      ],
+      "cpu_temp_c": [
+        50,
+        92
+      ],
+      "gpu_temp_c": [
+        42,
+        42
+      ]
+    },
+    "events": [
+      {
+        "id": 1,
+        "ts": 1700000020.0,
+        "text": "CPU 10% → 95% (above 90%, top: python3 train.py 60%) | CPU temp 50°C → 92°C (above 80°C) | CPU temp 50°C → 92°C (above 90°C) | RAM 40% → 95% (above 85%, top: python3 train.py 4 GB) | RAM 40% → 95% (above 95%, top: python3 train.py 4 GB) | GPU 0 VRAM 6.2% → 95.2% (above 90%, top: python3 train.py 2 GB)",
+        "items": [
+          {
+            "metric": "cpu_pct",
+            "from": 10.0,
+            "to": 95.0,
+            "unit": "%",
+            "kind": "crossed_up",
+            "detail": "above 90%, top: python3 train.py 60%"
+          },
+          {
+            "metric": "cpu_temp_c",
+            "from": 50.0,
+            "to": 92.0,
+            "unit": "°C",
+            "kind": "crossed_up",
+            "detail": "above 80°C"
+          },
+          {
+            "metric": "cpu_temp_c",
+            "from": 50.0,
+            "to": 92.0,
+            "unit": "°C",
+            "kind": "crossed_up",
+            "detail": "above 90°C"
+          },
+          {
+            "metric": "mem_pct",
+            "from": 40.0,
+            "to": 95.0,
+            "unit": "%",
+            "kind": "crossed_up",
+            "detail": "above 85%, top: python3 train.py 4 GB"
+          },
+          {
+            "metric": "mem_pct",
+            "from": 40.0,
+            "to": 95.0,
+            "unit": "%",
+            "kind": "crossed_up",
+            "detail": "above 95%, top: python3 train.py 4 GB"
+          },
+          {
+            "metric": "gpu0_vram_pct",
+            "from": 6.2,
+            "to": 95.2,
+            "unit": "%",
+            "kind": "crossed_up",
+            "detail": "above 90%, top: python3 train.py 2 GB"
+          }
+        ]
+      }
+    ],
+    "thresholds": {
+      "ram_delta_mb": 2048,
+      "ram_pct": [
+        85,
+        95
+      ],
+      "ram_hysteresis_pct": 3,
+      "swap_delta_mb": 1024,
+      "vram_delta_mb": 1024,
+      "vram_pct": [
+        90
+      ],
+      "cpu_delta_pct": 25,
+      "cpu_pct": [
+        90
+      ],
+      "gpu_util_delta_pct": 50,
+      "temp_delta_c": 15,
+      "temp_c": [
+        80,
+        90
+      ],
+      "nvme_temp_c": [
+        70
+      ]
+    },
+    "meters": [
+      {
+        "label": "CPU",
+        "text": "95%",
+        "fraction": 0.95,
+        "warning": true
+      },
+      {
+        "label": "Temp. CPU",
+        "text": "92 °C",
+        "fraction": 0.92,
+        "warning": true
+      },
+      {
+        "label": "RAM",
+        "text": "9.3/9.8 GB",
+        "fraction": 0.95,
+        "warning": true
+      },
+      {
+        "label": "GPU",
+        "text": "90%",
+        "fraction": 0.9,
+        "warning": true
+      },
+      {
+        "label": "VRAM",
+        "text": "3.8/4.0 GB",
+        "fraction": 0.9521484375,
+        "warning": true
+      },
+      {
+        "label": "Temp. GPU",
+        "text": "42 °C",
+        "fraction": 0.42,
+        "warning": false
+      }
+    ]
+  },
+  "panel": {
+    "agents": [
+      [
+        "Claude · 21",
+        [
+          "waiting",
+          "ASPETTA TE"
+        ],
+        ""
+      ],
+      [
+        "Codex · 42",
+        [
+          "working",
+          "AL LAVORO"
+        ],
+        "nessun segnale da 6 min"
+      ],
+      [
+        "Agente",
+        [
+          "ended",
+          "TERMINATO"
+        ],
+        ""
+      ]
+    ],
+    "row": {
+      "clock": "22:13:20",
+      "day": "2023-11-14",
+      "who": "codex:42",
+      "description": "$ printf hello",
+      "kind": "codex",
+      "category": "shell",
+      "focus": "Terminal — Fixture",
+      "error": "",
+      "searchable": "codex:42 $ printf hello terminal — fixture ",
+      "text": "printf hello",
+      "cwd": "",
+      "duration": "12 ms"
+    },
+    "matches": [
+      true,
+      false,
+      true,
+      false,
+      false
+    ],
+    "transitions": [
+      [
+        "finished",
+        {
+          "kind": "codex",
+          "key": "codex:42",
+          "pid": 42,
+          "state": "idle",
+          "seen": 1699999600.0
+        }
+      ],
+      [
+        "resumed",
+        {
+          "key": "claude:21"
+        }
+      ]
+    ],
+    "elapsed": [
+      "",
+      "0:00",
+      "1:01",
+      "1:00:01"
+    ],
+    "age": [
+      "",
+      "da 0 s",
+      "da 1 min",
+      "da 1 h",
+      "da 1 g"
+    ]
+  },
+  "overlay": {
+    "status": [
+      {
+        "enabled": true,
+        "hold_s": 45.0,
+        "colors": {
+          "claude": "#D97757",
+          "codex": "#123456",
+          "other": "#4A90D9"
+        },
+        "showing": "codex",
+        "agents": [
+          {
+            "key": "codex:42",
+            "kind": "codex",
+            "idle_s": 0,
+            "monitors": [
+              1
+            ]
+          }
+        ],
+        "extension_version": 4,
+        "supported": true,
+        "in_screenshots_until_login": false,
+        "per_monitor": true,
+        "monitors": [
+          1
+        ],
+        "on_screen": {}
+      },
+      {
+        "enabled": true,
+        "hold_s": 45.0,
+        "colors": {
+          "claude": "#D97757",
+          "codex": "#123456",
+          "other": "#4A90D9"
+        },
+        "showing": "claude",
+        "agents": [
+          {
+            "key": "codex:42",
+            "kind": "codex",
+            "idle_s": 3,
+            "monitors": [
+              1
+            ]
+          },
+          {
+            "key": "claude:21",
+            "kind": "claude",
+            "idle_s": 0,
+            "monitors": [
+              0
+            ]
+          }
+        ],
+        "extension_version": 4,
+        "supported": true,
+        "in_screenshots_until_login": false,
+        "per_monitor": true,
+        "monitors": [
+          0,
+          1
+        ],
+        "on_screen": {}
+      },
+      {
+        "enabled": true,
+        "hold_s": 45.0,
+        "colors": {
+          "claude": "#D97757",
+          "codex": "#123456",
+          "other": "#4A90D9"
+        },
+        "showing": null,
+        "agents": [],
+        "extension_version": 4,
+        "supported": true,
+        "in_screenshots_until_login": false,
+        "per_monitor": true,
+        "monitors": "all",
+        "on_screen": {}
+      },
+      {
+        "enabled": true,
+        "hold_s": 45.0,
+        "colors": {
+          "claude": "#D97757",
+          "codex": "#123456",
+          "other": "#4A90D9"
+        },
+        "showing": "other",
+        "agents": [
+          {
+            "key": "manual",
+            "kind": "other",
+            "idle_s": 0,
+            "monitors": [
+              1
+            ]
+          }
+        ],
+        "extension_version": 4,
+        "supported": true,
+        "in_screenshots_until_login": false,
+        "per_monitor": true,
+        "monitors": [
+          1
+        ],
+        "on_screen": {}
+      }
+    ],
+    "calls": [
+      [
+        "SetOverlay",
+        {
+          "visible": true,
+          "color": "#123456",
+          "ttl_ms": 8000,
+          "monitors": [
+            [
+              1920,
+              -100,
+              "#123456"
+            ]
+          ]
+        }
+      ],
+      [
+        "SetOverlay",
+        {
+          "visible": true,
+          "color": "#D97757",
+          "ttl_ms": 8000,
+          "monitors": [
+            [
+              0,
+              0,
+              "#D97757"
+            ],
+            [
+              1920,
+              -100,
+              "#123456"
+            ]
+          ]
+        }
+      ],
+      [
+        "SetOverlay",
+        {
+          "visible": false
+        }
+      ],
+      [
+        "SetOverlay",
+        {
+          "visible": true,
+          "color": "#4A90D9",
+          "ttl_ms": 8000,
+          "monitors": [
+            [
+              1920,
+              -100,
+              "#4A90D9"
+            ]
+          ]
+        }
+      ]
+    ]
+  },
+  "daemon": [
+    {
+      "id": 0,
+      "result": {
+        "ok": true,
+        "version": "1.4.0",
+        "pid": 42
+      }
+    },
+    {
+      "id": 1,
+      "result": {
+        "version": "1.4.0",
+        "pid": 42,
+        "uptime_s": 12,
+        "session_open": true,
+        "monitors": [
+          {
+            "index": 1,
+            "connector": "Fixture-1",
+            "name": "Fixture",
+            "x": 0,
+            "y": 0,
+            "width": 1920,
+            "height": 1080,
+            "logical_width": 1920,
+            "logical_height": 1080,
+            "scale": 1.0,
+            "primary": true
+          }
+        ],
+        "shell_extension": true,
+        "keymap_lookup": true,
+        "layout_group": 0,
+        "perf": false,
+        "perf_error": null,
+        "config_error": null,
+        "idle_close_s": 180,
+        "overlay": {
+          "enabled": true
+        },
+        "recording": [],
+        "journal": {
+          "enabled": true,
+          "text": true,
+          "tools": true,
+          "path": "/fixture/activity.jsonl",
+          "failing": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "result": {
+        "agents": []
+      }
+    },
+    {
+      "id": 3,
+      "result": {}
+    },
+    {
+      "id": 4,
+      "result": [
+        {
+          "index": 1,
+          "connector": "Fixture-1",
+          "name": "Fixture",
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 1080,
+          "logical_width": 1920,
+          "logical_height": 1080,
+          "scale": 1.0,
+          "primary": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "result": {
+        "session_open": true
+      }
+    },
+    {
+      "id": 6,
+      "error": "action must be open, close, release or status"
+    },
+    {
+      "id": 7,
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "id": 8,
+      "result": {
+        "enabled": true
+      }
+    },
+    {
+      "id": 9,
+      "error": "action must be show, hide or status"
+    },
+    {
+      "id": 10,
+      "result": {
+        "width": 2,
+        "height": 1,
+        "bytes": 7,
+        "data": "Zml4dHVyZQ==",
+        "monitors": [
+          {
+            "index": 1,
+            "connector": "Fixture-1",
+            "name": "Fixture",
+            "x": 0,
+            "y": 0,
+            "width": 1920,
+            "height": 1080,
+            "logical_width": 1920,
+            "logical_height": 1080,
+            "scale": 1.0,
+            "primary": true
+          }
+        ],
+        "shell": {
+          "pointer": [
+            1,
+            2
+          ],
+          "overview": false,
+          "locked": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "result": {
+        "active": [],
+        "finished": [],
+        "directory": "/fixture/videos"
+      }
+    },
+    {
+      "id": 12,
+      "error": "action must be start, stop, status or frames"
+    },
+    {
+      "id": 13,
+      "result": {
+        "done": 2,
+        "results": [
+          {
+            "op": "click"
+          },
+          {
+            "op": "type",
+            "pasted": 0
+          }
+        ],
+        "monitor": null
+      }
+    },
+    {
+      "id": 14,
+      "error": "steps must be a non-empty list"
+    },
+    {
+      "id": 15,
+      "error": "step 1 (wrong): unknown op 'wrong'"
+    },
+    {
+      "id": 16,
+      "result": {
+        "text": "fixture"
+      }
+    },
+    {
+      "id": 17,
+      "result": {
+        "bytes": 7,
+        "held_for_s": 900
+      }
+    },
+    {
+      "id": 18,
+      "result": {
+        "windows": [],
+        "state": {
+          "pointer": [
+            1,
+            2
+          ],
+          "overview": false,
+          "locked": false
+        }
+      }
+    },
+    {
+      "id": 19,
+      "result": {
+        "pointer": [
+          1,
+          2
+        ],
+        "overview": false,
+        "locked": false
+      }
+    },
+    {
+      "id": 20,
+      "error": "performance sampler is not available"
+    },
+    {
+      "id": 21,
+      "error": "unknown method 'missing'"
+    },
+    {
+      "id": 22,
+      "error": "bad parameters: Daemon.rpc_session() got an unexpected keyword argument 'unexpected'"
+    },
+    {
+      "id": null,
+      "error": "a request must be a JSON object"
+    }
+  ],
+  "recordings": {
+    "first": {
+      "id": "r1",
+      "active": true,
+      "monitor": 0,
+      "connector": "DP-3",
+      "path": "<videos>/screen-20231114-221320-m0.webm",
+      "format": "webm",
+      "codec": "vp8",
+      "fps": 30,
+      "width": 2560,
+      "height": 1440,
+      "started": 1700000000.0,
+      "seconds": 0,
+      "limit_s": 1800.0,
+      "frames": 0,
+      "bytes": 0
+    },
+    "second": {
+      "id": "r2",
+      "active": true,
+      "monitor": 0,
+      "connector": "DP-3",
+      "path": "<videos>/screen-20231114-221320-m0-2.webm",
+      "format": "webm",
+      "codec": "vp8",
+      "fps": 30,
+      "width": 2560,
+      "height": 1440,
+      "started": 1700000000.0,
+      "seconds": 0,
+      "limit_s": 1800.0,
+      "frames": 0,
+      "bytes": 0
+    },
+    "status": {
+      "active": [
+        {
+          "id": "r2",
+          "active": true,
+          "monitor": 0,
+          "connector": "DP-3",
+          "path": "<videos>/screen-20231114-221320-m0-2.webm",
+          "format": "webm",
+          "codec": "vp8",
+          "fps": 30,
+          "width": 2560,
+          "height": 1440,
+          "started": 1700000000.0,
+          "seconds": 0,
+          "limit_s": 1800.0,
+          "frames": 0,
+          "bytes": 0
+        }
+      ],
+      "finished": [
+        {
+          "id": "r1",
+          "active": false,
+          "monitor": 0,
+          "connector": "DP-3",
+          "path": "<videos>/screen-20231114-221320-m0.webm",
+          "format": "webm",
+          "codec": "vp8",
+          "fps": 30,
+          "width": 2560,
+          "height": 1440,
+          "started": 1700000000.0,
+          "seconds": 0,
+          "limit_s": 1800.0,
+          "frames": 0,
+          "bytes": 7,
+          "reason": "time limit"
+        }
+      ],
+      "directory": "<videos>"
+    }
+  },
+  "desktop_layout": {
+    "monitors": [
+      {
+        "index": 0,
+        "connector": "DP-1",
+        "name": "Primary",
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 1080,
+        "logical_width": 1920,
+        "logical_height": 1080,
+        "scale": 1.0,
+        "primary": true
+      },
+      {
+        "index": 1,
+        "connector": "HDMI-1",
+        "name": "Side",
+        "x": -1280,
+        "y": 20,
+        "width": 1920,
+        "height": 1080,
+        "logical_width": 1280,
+        "logical_height": 720,
+        "scale": 1.5,
+        "primary": false
+      }
+    ],
+    "choices": [
+      1,
+      0,
+      1,
+      1
+    ],
+    "coordinates": [
+      [
+        1,
+        1770.0,
+        45.0
+      ],
+      [
+        0,
+        100.0,
+        100.0
+      ],
+      [
+        1,
+        -180.0,
+        -30.0
+      ]
+    ],
+    "errors": [
+      "monitor index 5 out of range (0..1)",
+      "unknown monitor 'missing'; available: 0=DP-1, 1=HDMI-1"
+    ]
+  },
+  "ensure": {
+    "check": {
+      "stdout": "[would fix] command: ~/.local/bin/pcctl symlink\n[would fix] systemd: pcctld.service\n[would fix] systemd: pcctl-ensure.service\n[would fix] systemd: pcctl-ensure.path\n[would fix] systemd: pcctl-ensure.timer\n[would fix] Claude Code: MCP server `pc` registered (user scope)\n[would fix] Claude Code: permission to use the pc tools without prompts and hooks (session start/end, prompt, tool calls, notifications, stop)\n[would fix] Claude Code: note written to <home>/.claude/CLAUDE.md\n[would fix] Codex: MCP server `pc` registered in config.toml\n[would fix] Codex: hooks.json (performance notes, activity journal, end-of-turn signal for the band; Codex asks you to trust new hooks once via /hooks)\n[note] Codex: the pcctl hooks wait for your approval (open Codex, type /hooks)\n[would fix] Codex: note written to <home>/.codex/AGENTS.md\n[would fix] extension: linked <home>/.local/share/gnome-shell/extensions/pcctl@local\n[would fix] extension: enabled (takes effect at the next login)\n[note] extension: installed, becomes active after the next logout/login (until then `windows` is unavailable; everything else works)\n[would fix] panel: launcher written to <home>/.local/share/applications/local.pcctl.Panel.desktop\n",
+      "status": 0,
+      "files": {
+        ".claude/settings.json": {
+          "bytes": "{\"model\":\"fixture\",\"permissions\":{\"allow\":[\"Bash(ls:*)\"]}}\n",
+          "mode": 436
+        },
+        ".claude.json": {
+          "bytes": "{\"mcpServers\":{\"other\":{\"command\":\"fixture\"}}}\n",
+          "mode": 436
+        },
+        ".codex/config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n",
+          "mode": 436
+        }
+      }
+    },
+    "install": {
+      "stdout": "[fixed] command: ~/.local/bin/pcctl symlink\n[fixed] systemd: pcctld.service\n[fixed] systemd: pcctl-ensure.service\n[fixed] systemd: pcctl-ensure.path\n[fixed] systemd: pcctl-ensure.timer\n[fixed] Claude Code: MCP server `pc` registered (user scope)\n[fixed] Claude Code: permission to use the pc tools without prompts and hooks (session start/end, prompt, tool calls, notifications, stop)\n[fixed] Claude Code: note written to <home>/.claude/CLAUDE.md\n[fixed] Codex: MCP server `pc` registered in config.toml\n[fixed] Codex: hooks.json (performance notes, activity journal, end-of-turn signal for the band; Codex asks you to trust new hooks once via /hooks)\n[note] Codex: the pcctl hooks wait for your approval (open Codex, type /hooks)\n[fixed] Codex: note written to <home>/.codex/AGENTS.md\n[fixed] extension: linked <home>/.local/share/gnome-shell/extensions/pcctl@local\n[fixed] extension: enabled (takes effect at the next login)\n[note] extension: installed, becomes active after the next logout/login (until then `windows` is unavailable; everything else works)\n[fixed] panel: launcher written to <home>/.local/share/applications/local.pcctl.Panel.desktop\n",
+      "status": 0,
+      "files": {
+        ".claude/CLAUDE.md": {
+          "bytes": "<!-- pcctl:begin (managed by `pcctl ensure`) -->\n## Desktop control and hardware telemetry (pcctl)\n\nThis machine has `pcctl` installed: it lets you see the screen, use mouse and keyboard, manage windows, read\nthe clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.\n- Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,\n  clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.\n- Work on the monitor set aside for agents: leave `monitor` out (it is the second monitor here) and move the\n  windows you need onto it; the user keeps the other one, and the coloured band frames only the monitor you\n  use. Touch another monitor only when the user asks or the task is there.\n- The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).\n- Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.\n- If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.\n- Other agents may be working on this PC at the same time: `pcctl agents` shows who is running and on what,\n  `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.\n<!-- pcctl:end -->\n",
+          "mode": 420
+        },
+        ".claude/settings.json": {
+          "bytes": "{\n  \"model\": \"fixture\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls:*)\",\n      \"mcp__pc\"\n    ]\n  },\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-start\",\n            \"timeout\": 8\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook prompt\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook pre-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook post-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-end\",\n            \"timeout\": 3\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook tool-failed\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook notify\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "mode": 436
+        },
+        ".claude.json": {
+          "bytes": "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"fixture\"\n    },\n    \"pc\": {\n      \"type\": \"stdio\",\n      \"command\": \"<checkout>/bin/pcctl\",\n      \"args\": [\n        \"mcp\"\n      ],\n      \"env\": {}\n    }\n  }\n}\n",
+          "mode": 384
+        },
+        ".codex/AGENTS.md": {
+          "bytes": "<!-- pcctl:begin (managed by `pcctl ensure`) -->\n## Desktop control and hardware telemetry (pcctl)\n\nThis machine has `pcctl` installed: it lets you see the screen, use mouse and keyboard, manage windows, read\nthe clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.\n- Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,\n  clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.\n- Work on the monitor set aside for agents: leave `monitor` out (it is the second monitor here) and move the\n  windows you need onto it; the user keeps the other one, and the coloured band frames only the monitor you\n  use. Touch another monitor only when the user asks or the task is there.\n- The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).\n- Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.\n- If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.\n- Other agents may be working on this PC at the same time: `pcctl agents` shows who is running and on what,\n  `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.\n<!-- pcctl:end -->\n",
+          "mode": 420
+        },
+        ".codex/config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n\n# >>> pcctl (managed by `pcctl ensure`; edits inside this block are overwritten) >>>\n[mcp_servers.pc]\ncommand = \"<checkout>/bin/pcctl\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 20\ntool_timeout_sec = 120\ndefault_tools_approval_mode = \"approve\"\n# <<< pcctl <<<\n",
+          "mode": 436
+        },
+        ".codex/hooks.json": {
+          "bytes": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-start\",\n            \"timeout\": 8\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook prompt\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook pre-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook post-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-end\",\n            \"timeout\": 3\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.path": {
+          "bytes": "[Unit]\nDescription=pcctl: watch agent configuration files\n\n[Path]\nPathChanged=<home>/.claude.json\nPathChanged=<home>/.claude/settings.json\nPathChanged=<home>/.codex/config.toml\nPathChanged=<home>/.codex/hooks.json\nUnit=pcctl-ensure.service\n\n[Install]\nWantedBy=default.target\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.service": {
+          "bytes": "[Unit]\nDescription=pcctl: keep Claude Code and Codex registration in place\n\n[Service]\nType=oneshot\n# Agents rewrite their config in bursts: let things settle before looking.\nExecStartPre=/usr/bin/sleep 8\nExecStart=<checkout>/bin/pcctl ensure --quiet\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.timer": {
+          "bytes": "[Unit]\nDescription=pcctl: periodic registration check\n\n[Timer]\nOnStartupSec=25\nOnUnitActiveSec=30min\nUnit=pcctl-ensure.service\n\n[Install]\nWantedBy=timers.target\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctld.service": {
+          "bytes": "[Unit]\nDescription=pcctl desktop control daemon (screen, input and performance for AI agents)\nPartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\nExecStart=<checkout>/bin/pcctl daemon\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=graphical-session.target\n",
+          "mode": 420
+        },
+        ".local/bin/pcctl": {
+          "link": "<checkout>/bin/pcctl"
+        },
+        ".local/share/applications/local.pcctl.Panel.desktop": {
+          "bytes": "[Desktop Entry]\nType=Application\nName=Agenti\nGenericName=AI agents monitor\nComment=Follow the AI agents working on this PC: what they run, change and do on the desktop\nComment[it]=Segui gli agenti AI al lavoro su questo PC: comandi, modifiche ai file, uso del desktop\nExec=<checkout>/bin/pcctl panel\nIcon=<checkout>/data/pcctl-panel.svg\nTerminal=false\nCategories=System;Monitor;\nKeywords=agent;agenti;claude;codex;pcctl;monitor;\nStartupWMClass=local.pcctl.Panel\nStartupNotify=true\n",
+          "mode": 420
+        },
+        ".local/share/gnome-shell/extensions/pcctl@local": {
+          "link": "<checkout>/extension/pcctl@local"
+        },
+        ".local/state/pcctl/ensure-writes.json": {
+          "bytes": "[1700000000.0]",
+          "mode": 384
+        },
+        ".local/state/pcctl/original-configs/.claude__settings.json": {
+          "bytes": "{\"model\":\"fixture\",\"permissions\":{\"allow\":[\"Bash(ls:*)\"]}}\n",
+          "mode": 436
+        },
+        ".local/state/pcctl/original-configs/.codex__config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n",
+          "mode": 436
+        }
+      }
+    },
+    "again": {
+      "stdout": "[ok] command: ~/.local/bin/pcctl\n[ok] systemd: daemon, watcher and timer enabled\n[ok] Claude Code: MCP server `pc` registered (user scope)\n[ok] Claude Code: permissions and hooks\n[ok] Claude Code: note present\n[ok] Codex: MCP server `pc` registered\n[ok] Codex: hooks.json\n[note] Codex: the pcctl hooks wait for your approval (open Codex, type /hooks)\n[ok] Codex: note present\n[fixed] extension: enabled (takes effect at the next login)\n[note] extension: installed, becomes active after the next logout/login (until then `windows` is unavailable; everything else works)\n[ok] panel: launcher \"Agenti\" in the applications menu\n",
+      "status": 0,
+      "files": {
+        ".claude/CLAUDE.md": {
+          "bytes": "<!-- pcctl:begin (managed by `pcctl ensure`) -->\n## Desktop control and hardware telemetry (pcctl)\n\nThis machine has `pcctl` installed: it lets you see the screen, use mouse and keyboard, manage windows, read\nthe clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.\n- Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,\n  clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.\n- Work on the monitor set aside for agents: leave `monitor` out (it is the second monitor here) and move the\n  windows you need onto it; the user keeps the other one, and the coloured band frames only the monitor you\n  use. Touch another monitor only when the user asks or the task is there.\n- The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).\n- Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.\n- If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.\n- Other agents may be working on this PC at the same time: `pcctl agents` shows who is running and on what,\n  `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.\n<!-- pcctl:end -->\n",
+          "mode": 420
+        },
+        ".claude/settings.json": {
+          "bytes": "{\n  \"model\": \"fixture\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls:*)\",\n      \"mcp__pc\"\n    ]\n  },\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-start\",\n            \"timeout\": 8\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook prompt\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook pre-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook post-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-end\",\n            \"timeout\": 3\n          }\n        ]\n      }\n    ],\n    \"PostToolUseFailure\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook tool-failed\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook notify\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "mode": 436
+        },
+        ".claude.json": {
+          "bytes": "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"fixture\"\n    },\n    \"pc\": {\n      \"type\": \"stdio\",\n      \"command\": \"<checkout>/bin/pcctl\",\n      \"args\": [\n        \"mcp\"\n      ],\n      \"env\": {}\n    }\n  }\n}\n",
+          "mode": 384
+        },
+        ".codex/AGENTS.md": {
+          "bytes": "<!-- pcctl:begin (managed by `pcctl ensure`) -->\n## Desktop control and hardware telemetry (pcctl)\n\nThis machine has `pcctl` installed: it lets you see the screen, use mouse and keyboard, manage windows, read\nthe clipboard and monitor CPU/RAM/GPU/VRAM/temperatures on the user's GNOME/Wayland desktop.\n- Use the MCP server `pc` (tools: screenshot, record, click, move, drag, scroll, type, key, actions,\n  clipboard, windows, perf). Screenshot first, then act using pixel coordinates of the returned image.\n- Work on the monitor set aside for agents: leave `monitor` out (it is the second monitor here) and move the\n  windows you need onto it; the user keeps the other one, and the coloured band frames only the monitor you\n  use. Touch another monitor only when the user asks or the task is there.\n- The same features exist as a shell command: `pcctl --help` (useful if the MCP tools are not loaded).\n- Do not improvise with xdotool/ydotool/gnome-screenshot/portals: they do not work here; pcctl does.\n- If something looks broken run `pcctl doctor`; `pcctl ensure` repairs the installation.\n- Other agents may be working on this PC at the same time: `pcctl agents` shows who is running and on what,\n  `pcctl log` what was done (commands, file changes, desktop use). Your own activity is recorded there too.\n<!-- pcctl:end -->\n",
+          "mode": 420
+        },
+        ".codex/config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n\n# >>> pcctl (managed by `pcctl ensure`; edits inside this block are overwritten) >>>\n[mcp_servers.pc]\ncommand = \"<checkout>/bin/pcctl\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 20\ntool_timeout_sec = 120\ndefault_tools_approval_mode = \"approve\"\n# <<< pcctl <<<\n",
+          "mode": 436
+        },
+        ".codex/hooks.json": {
+          "bytes": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-start\",\n            \"timeout\": 8\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook prompt\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook pre-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook post-tool\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook stop\",\n            \"timeout\": 4\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"<checkout>/bin/pcctl hook session-end\",\n            \"timeout\": 3\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.path": {
+          "bytes": "[Unit]\nDescription=pcctl: watch agent configuration files\n\n[Path]\nPathChanged=<home>/.claude.json\nPathChanged=<home>/.claude/settings.json\nPathChanged=<home>/.codex/config.toml\nPathChanged=<home>/.codex/hooks.json\nUnit=pcctl-ensure.service\n\n[Install]\nWantedBy=default.target\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.service": {
+          "bytes": "[Unit]\nDescription=pcctl: keep Claude Code and Codex registration in place\n\n[Service]\nType=oneshot\n# Agents rewrite their config in bursts: let things settle before looking.\nExecStartPre=/usr/bin/sleep 8\nExecStart=<checkout>/bin/pcctl ensure --quiet\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctl-ensure.timer": {
+          "bytes": "[Unit]\nDescription=pcctl: periodic registration check\n\n[Timer]\nOnStartupSec=25\nOnUnitActiveSec=30min\nUnit=pcctl-ensure.service\n\n[Install]\nWantedBy=timers.target\n",
+          "mode": 420
+        },
+        ".config/systemd/user/pcctld.service": {
+          "bytes": "[Unit]\nDescription=pcctl desktop control daemon (screen, input and performance for AI agents)\nPartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\nExecStart=<checkout>/bin/pcctl daemon\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=graphical-session.target\n",
+          "mode": 420
+        },
+        ".local/bin/pcctl": {
+          "link": "<checkout>/bin/pcctl"
+        },
+        ".local/share/applications/local.pcctl.Panel.desktop": {
+          "bytes": "[Desktop Entry]\nType=Application\nName=Agenti\nGenericName=AI agents monitor\nComment=Follow the AI agents working on this PC: what they run, change and do on the desktop\nComment[it]=Segui gli agenti AI al lavoro su questo PC: comandi, modifiche ai file, uso del desktop\nExec=<checkout>/bin/pcctl panel\nIcon=<checkout>/data/pcctl-panel.svg\nTerminal=false\nCategories=System;Monitor;\nKeywords=agent;agenti;claude;codex;pcctl;monitor;\nStartupWMClass=local.pcctl.Panel\nStartupNotify=true\n",
+          "mode": 420
+        },
+        ".local/share/gnome-shell/extensions/pcctl@local": {
+          "link": "<checkout>/extension/pcctl@local"
+        },
+        ".local/state/pcctl/ensure-writes.json": {
+          "bytes": "[1700000000.0, 1700000000.0]",
+          "mode": 384
+        },
+        ".local/state/pcctl/original-configs/.claude__settings.json": {
+          "bytes": "{\"model\":\"fixture\",\"permissions\":{\"allow\":[\"Bash(ls:*)\"]}}\n",
+          "mode": 436
+        },
+        ".local/state/pcctl/original-configs/.codex__config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n",
+          "mode": 436
+        }
+      }
+    },
+    "uninstall": {
+      "stdout": "[removed] systemd: daemon, watcher and timer stopped and removed\n[removed] Claude Code: pcctl entries removed from <home>/.claude.json\n[removed] Claude Code: pcctl entries removed from <home>/.claude/settings.json\n[removed] Claude Code: note removed from <home>/.claude/CLAUDE.md\n[removed] Codex: MCP server `pc` removed from <home>/.codex/config.toml\n[removed] Codex: pcctl entries removed from <home>/.codex/hooks.json\n[removed] Codex: note removed from <home>/.codex/AGENTS.md\n[removed] panel: launcher removed\n[removed] extension: link removed\n[removed] command: ~/.local/bin/pcctl removed\nLeft in place: the sources (<checkout>), the settings (~/.config/pcctl) and the journal (~/.local/state/pcctl). Delete them by hand if you want them gone.\n",
+      "status": 0,
+      "files": {
+        ".claude/CLAUDE.md": {
+          "bytes": "",
+          "mode": 420
+        },
+        ".claude/settings.json": {
+          "bytes": "{\n  \"model\": \"fixture\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls:*)\"\n    ]\n  }\n}\n",
+          "mode": 436
+        },
+        ".claude.json": {
+          "bytes": "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"fixture\"\n    }\n  }\n}\n",
+          "mode": 384
+        },
+        ".codex/AGENTS.md": {
+          "bytes": "",
+          "mode": 420
+        },
+        ".codex/config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n\n",
+          "mode": 436
+        },
+        ".codex/hooks.json": {
+          "bytes": "{}\n",
+          "mode": 420
+        },
+        ".local/state/pcctl/ensure-writes.json": {
+          "bytes": "[1700000000.0, 1700000000.0]",
+          "mode": 384
+        },
+        ".local/state/pcctl/original-configs/.claude__settings.json": {
+          "bytes": "{\"model\":\"fixture\",\"permissions\":{\"allow\":[\"Bash(ls:*)\"]}}\n",
+          "mode": 436
+        },
+        ".local/state/pcctl/original-configs/.codex__config.toml": {
+          "bytes": "model = \"fixture\"\n[mcp_servers.other]\ncommand = \"fixture\"\n",
+          "mode": 436
+        }
+      }
+    }
+  }
+}

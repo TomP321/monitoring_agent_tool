@@ -13,9 +13,17 @@ SCRIPT = r"""
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 from pcctl import ensure
+from pcctl.ensure.configuration import load
+from pcctl.ensure.report import Report
+from pcctl.ensure.hooks import merge_hooks
+from pcctl.ensure.templates import CLAUDE_EVENTS, CODEX_EVENTS, HOOKS, NOTE, mcp_entry, codex_entry
+from pcctl.ensure.codex import toml_block, ensure_codex
+from pcctl.ensure.claude import ensure_claude
+from pcctl.ensure.uninstall import uninstall
+settings_paths = load()
 home = os.environ["HOME"]
-paths = [ensure.CLAUDE_JSON, ensure.CLAUDE_SETTINGS, ensure.CLAUDE_MD, ensure.CODEX_TOML, ensure.CODEX_HOOKS,
-         ensure.CODEX_MD, ensure.SYSTEMD_DIR, ensure.EXT_DIR, ensure.LAUNCHER]
+paths = [str(settings_paths.claude_json), str(settings_paths.claude_settings), str(settings_paths.claude_md), str(settings_paths.codex_toml), str(settings_paths.codex_hooks),
+         str(settings_paths.codex_md), str(settings_paths.systemd_dir), str(settings_paths.ext_dir), str(settings_paths.launcher)]
 assert all(p.startswith(home + os.sep) for p in paths), "not isolated"
 
 def dump(path, doc):
@@ -26,32 +34,32 @@ def dump(path, doc):
 mine = {"type": "command", "command": "/usr/bin/my-own-hook"}
 settings = {"permissions": {"allow": ["Bash(ls:*)", "mcp__pc"], "deny": ["Read(./secret)"]},
             "hooks": {"Stop": [{"hooks": [mine]}]}, "model": "opus"}
-ensure._merge_hooks(settings, ensure.CLAUDE_EVENTS)
-dump(ensure.CLAUDE_SETTINGS, settings)
-dump(ensure.CLAUDE_JSON, {"mcpServers": {"pc": ensure.MCP_ENTRY, "other": {"command": "x"}}, "userID": "u"})
-dump(ensure.CLAUDE_MD, "# My notes\n\nkeep this\n\n" + ensure.NOTE + "\n")
-dump(ensure.CODEX_TOML, 'model = "gpt"\n\n' + ensure._toml_block() + '\n[mcp_servers.other]\ncommand = "x"\n')
+merge_hooks(settings_paths, settings, CLAUDE_EVENTS)
+dump(str(settings_paths.claude_settings), settings)
+dump(str(settings_paths.claude_json), {"mcpServers": {"pc": mcp_entry(settings_paths), "other": {"command": "x"}}, "userID": "u"})
+dump(str(settings_paths.claude_md), "# My notes\n\nkeep this\n\n" + NOTE + "\n")
+dump(str(settings_paths.codex_toml), 'model = "gpt"\n\n' + toml_block(settings_paths) + '\n[mcp_servers.other]\ncommand = "x"\n')
 hooks = {"hooks": {"Stop": [{"hooks": [mine]}]}}
-ensure._merge_hooks(hooks, ensure.CODEX_EVENTS)
-dump(ensure.CODEX_HOOKS, hooks)
-dump(ensure.CODEX_MD, ensure.NOTE + "\n")
-dump(ensure.LAUNCHER, "[Desktop Entry]\n")
-os.makedirs(os.path.dirname(ensure.EXT_DIR), exist_ok=True)
-os.symlink(sys.argv[1], ensure.EXT_DIR)
+merge_hooks(settings_paths, hooks, CODEX_EVENTS)
+dump(str(settings_paths.codex_hooks), hooks)
+dump(str(settings_paths.codex_md), NOTE + "\n")
+dump(str(settings_paths.launcher), "[Desktop Entry]\n")
+os.makedirs(os.path.dirname(str(settings_paths.ext_dir)), exist_ok=True)
+os.symlink(sys.argv[1], str(settings_paths.ext_dir))
 link = os.path.join(home, ".local", "bin", "pcctl")
 os.makedirs(os.path.dirname(link))
-os.symlink(ensure.BIN, link)
+os.symlink(str(settings_paths.base.bin), link)
 
-dry = ensure.uninstall(ensure.Report(check=True))
-assert dry.changed and os.path.exists(ensure.LAUNCHER) and "pcctl" in open(ensure.CLAUDE_MD).read(), "--check changed something"
-rep = ensure.uninstall(ensure.Report())
-again = ensure.uninstall(ensure.Report())
+dry = uninstall(settings_paths, Report(check=True))
+assert dry.changed and os.path.exists(str(settings_paths.launcher)) and "pcctl" in open(str(settings_paths.claude_md)).read(), "--check changed something"
+rep = uninstall(settings_paths, Report())
+again = uninstall(settings_paths, Report())
 print(json.dumps({
     "problems": rep.problems, "second_run": again.changed,
-    "settings": json.load(open(ensure.CLAUDE_SETTINGS)), "claude_json": json.load(open(ensure.CLAUDE_JSON)),
-    "claude_md": open(ensure.CLAUDE_MD).read(), "toml": open(ensure.CODEX_TOML).read(),
-    "codex_hooks": json.load(open(ensure.CODEX_HOOKS)), "codex_md": open(ensure.CODEX_MD).read(),
-    "left": [p for p in (ensure.LAUNCHER, ensure.EXT_DIR, link) if os.path.lexists(p)]}))
+    "settings": json.load(open(str(settings_paths.claude_settings))), "claude_json": json.load(open(str(settings_paths.claude_json))),
+    "claude_md": open(str(settings_paths.claude_md)).read(), "toml": open(str(settings_paths.codex_toml)).read(),
+    "codex_hooks": json.load(open(str(settings_paths.codex_hooks))), "codex_md": open(str(settings_paths.codex_md)).read(),
+    "left": [p for p in (str(settings_paths.launcher), str(settings_paths.ext_dir), link) if os.path.lexists(p)]}))
 """
 
 

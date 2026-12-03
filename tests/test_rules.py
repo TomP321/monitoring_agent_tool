@@ -16,22 +16,8 @@ PACKAGE_ROOTS = (
     ROOT,
 )
 FILES = (
-    ROOT / "pcctl/activity.py",
-    ROOT / "pcctl/configuration.py",
-    ROOT / "pcctl/configuration_values.py",
-    ROOT / "pcctl/hook.py",
-    ROOT / "pcctl/agent.py",
-    ROOT / "pcctl/client.py",
-    ROOT / "pcctl/keys.py",
-    ROOT / "pcctl/shell.py",
-    ROOT / "pcctl/videos.py",
-    *(ROOT / "pcctl/agents").rglob("*.py"),
-    *(ROOT / "pcctl/journal").rglob("*.py"),
-    *(ROOT / "pcctl/mcp").rglob("*.py"),
-    *(ROOT / "pcctl/gateway").rglob("*.py"),
-    *(ROOT / "pcctl/tasks").rglob("*.py"),
-    *(ROOT / "pcctl/taskview").rglob("*.py"),
-    *(ROOT / "pcctl/sessionlog").rglob("*.py"),
+    *(ROOT / "pcctl").rglob("*.py"),
+    ROOT / "bin/pcctl",
     *(ROOT / "sandbox/src/sandboxctl").rglob("*.py"),
     *(ROOT / "sandbox/image/lib/sandboxd").rglob("*.py"),
     *(p for p in (ROOT / "sandbox/image/bin").glob("sandbox-*") if p.name != "sandbox-run"),
@@ -129,7 +115,18 @@ def defined_names(tree):
 
 
 def naming_errors(tree):
+    ctypes_fields = {
+        node.lineno
+        for cls in ast.walk(tree)
+        if isinstance(cls, ast.ClassDef)
+        and any(isinstance(base, ast.Attribute) and base.attr == "Structure" for base in cls.bases)
+        for node in cls.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_fields_" for target in node.targets)
+    }
     for lineno, name in defined_names(tree):
+        if name == "_fields_" and lineno in ctypes_fields:
+            continue
         if name.startswith("_") and not (name.startswith("__") and name.endswith("__")):
             yield lineno, f"§8 leading underscore in {name!r}"
 

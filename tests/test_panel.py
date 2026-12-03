@@ -75,7 +75,7 @@ class AgentTests(unittest.TestCase):
             with self.subTest(seconds=seconds):
                 self.assertEqual(panel.age(seconds), age)
                 self.assertEqual(panel.elapsed(seconds), elapsed)
-        self.assertEqual(panel._seconds(20, 21), 0)
+        self.assertEqual(panel.seconds_since(20, 21), 0)
 
     def test_working_agent_silence(self):
         agent = {"state": "working", "seen": 40}
@@ -174,11 +174,11 @@ class ActivityTests(unittest.TestCase):
         self.assertFalse(panel.matches(click, chip="errors"))
 
     def test_overlap_on_initial_load(self):
-        self.assertEqual(panel._without_overlap([1, 2, 3], [3, 4]), [4])
-        self.assertEqual(panel._without_overlap([3, 4], [1, 2, 3, 4, 5]), [5])
-        self.assertEqual(panel._without_overlap([1, 2, 3], [4, 5]), [4, 5])
-        self.assertEqual(panel._without_overlap([1, 2, 3], [2, 3]), [])
-        self.assertEqual(panel._without_overlap([], [1]), [1])
+        self.assertEqual(panel.workers.without_overlap([1, 2, 3], [3, 4]), [4])
+        self.assertEqual(panel.workers.without_overlap([3, 4], [1, 2, 3, 4, 5]), [5])
+        self.assertEqual(panel.workers.without_overlap([1, 2, 3], [4, 5]), [4, 5])
+        self.assertEqual(panel.workers.without_overlap([1, 2, 3], [2, 3]), [])
+        self.assertEqual(panel.workers.without_overlap([], [1]), [1])
 
     def test_initial_journal_counts_today_and_appends_entries_once(self):
         midnight = datetime(2026, 11, 29)
@@ -188,7 +188,7 @@ class ActivityTests(unittest.TestCase):
         tail = Mock()
         tail.poll.return_value = entries[399:402] + [delayed, entries[402]]
         with patch.object(journal, "collect", side_effect=[entries[:401], entries[2:402]]) as collect:
-            loaded, count = panel._load_journal(tail, midnight.date())
+            loaded, count = panel.workers.load_journal(tail, midnight.date())
         self.assertEqual(loaded, entries[2:402] + [delayed, entries[402]])
         self.assertEqual(count, 403)
         self.assertEqual(collect.call_args.kwargs, {"limit": 400})
@@ -255,7 +255,7 @@ class DaemonTests(unittest.TestCase):
     def test_old_daemon_unavailable_then_recovers_with_the_same_client(self):
         stop, emit = Mock(), Mock()
         stop.is_set.side_effect = [False, False, False, True]
-        with patch.object(panel, "Client") as make_client:
+        with patch.object(panel.workers, "Client") as make_client:
             client = make_client.return_value
             reply = {"agents": [{"key": "codex:1"}], "now": 123.0}
             client.call.side_effect = [
@@ -265,7 +265,7 @@ class DaemonTests(unittest.TestCase):
                 reply,
                 {"snapshot": SNAPSHOT},
             ]
-            panel._daemon_worker(stop, emit)
+            panel.workers.daemon_worker(stop, emit)
             make_client.assert_called_once_with("panel", autostart=True, timeout=3.0)
             client.close.assert_called_once_with()
             self.assertEqual(

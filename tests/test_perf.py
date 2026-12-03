@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from pcctl import perf
+from pcctl.perf import gpu as gpu_module
+from pcctl.perf import linux, reader
 
 
 class FakeSensors:
@@ -112,7 +114,7 @@ class SamplerTests(unittest.TestCase):
 
     def test_process_scan_is_throttled(self):
         sampler = perf.PerfSampler()
-        with patch.object(sampler._reader, "_scan_processes", wraps=sampler._reader._scan_processes) as scan:
+        with patch.object(sampler.reader, "scan_processes", wraps=sampler.reader.scan_processes) as scan:
             sampler.sample_now()
             sampler.sample_now()
         scan.assert_called_once()
@@ -128,11 +130,11 @@ class SamplerTests(unittest.TestCase):
         sampler = perf.PerfSampler(interval=0.01, reader=reader)
         self.addCleanup(sampler.stop)
         sampler.start()
-        worker = sampler._thread
+        worker = sampler.thread
         self.assertTrue(worker.daemon)
         self.assertTrue(sampled.wait(1))
         sampler.start()
-        self.assertIs(worker, sampler._thread)
+        self.assertIs(worker, sampler.thread)
         self.assertEqual(sampler.snapshot(top=1)["cpu"]["pct"], 10)
         sampler.stop()
         sampler.stop()
@@ -140,15 +142,15 @@ class SamplerTests(unittest.TestCase):
         sampled.clear()
         sampler.start()
         self.assertTrue(sampled.wait(1))
-        self.assertIsNot(worker, sampler._thread)
+        self.assertIsNot(worker, sampler.thread)
 
     def test_missing_readings_and_nvidia_smi_fallback(self):
         with (
-            patch.object(perf, "_NVML", side_effect=OSError),
-            patch.object(perf, "_read", return_value=b""),
-            patch.object(perf, "_frequency_paths", return_value=[]),
-            patch.object(perf, "_temperature_paths", return_value={}),
-            patch.object(perf.shutil, "which", return_value=None),
+            patch.object(reader, "NVML", side_effect=OSError),
+            patch.object(linux, "read", return_value=b""),
+            patch.object(linux, "frequency_paths", return_value=[]),
+            patch.object(linux, "temperature_paths", return_value={}),
+            patch.object(gpu_module.shutil, "which", return_value=None),
         ):
             snap = perf.PerfSampler().snapshot()
         self.assertEqual(snap["gpus"], [])
@@ -162,9 +164,9 @@ class SamplerTests(unittest.TestCase):
         output = '0, "NVIDIA test card", 12, 512, 4096, 41, 5.96, [Not Supported]\n'
         completed = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
         with (
-            patch.object(perf, "_NVML", side_effect=OSError),
-            patch.object(perf.shutil, "which", return_value="/usr/bin/nvidia-smi"),
-            patch.object(perf.subprocess, "run", return_value=completed) as run,
+            patch.object(reader, "NVML", side_effect=OSError),
+            patch.object(gpu_module.shutil, "which", return_value="/usr/bin/nvidia-smi"),
+            patch.object(gpu_module.subprocess, "run", return_value=completed) as run,
         ):
             snap = perf.PerfSampler().snapshot()
         self.assertIn("--format=csv,noheader,nounits", run.call_args.args[0])
@@ -185,8 +187,8 @@ class SamplerTests(unittest.TestCase):
             (b"python3", b"python3\0-c\0private inline source\0", "python3"),
         ]
         for comm, cmdline, expected in examples:
-            with self.subTest(expected=expected), patch.object(perf, "_read", return_value=cmdline):
-                self.assertEqual(perf._process_name(1, comm), expected)
+            with self.subTest(expected=expected), patch.object(linux, "read", return_value=cmdline):
+                self.assertEqual(linux.process_name(1, comm), expected)
 
 
 class ChangeTests(unittest.TestCase):

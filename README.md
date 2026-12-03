@@ -50,14 +50,14 @@ bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org    
 
 | | |
 |---|---|
-| Architecture: daemon, Mutter, PipeWire, extension | [docs](docs/README.md#how-it-works), [`pcctl/daemon.py`](pcctl/daemon.py), [`pcctl/desktop.py`](pcctl/desktop.py) |
+| Architecture: daemon, Mutter, PipeWire, extension | [docs](docs/README.md#how-it-works), [`pcctl/daemon/README.md`](pcctl/daemon/README.md), [`pcctl/desktop/README.md`](pcctl/desktop/README.md) |
 | The agents' monitor | [docs](docs/README.md#the-agents-monitor) |
-| The "agent at work" band | [docs](docs/README.md#the-band), [`pcctl/overlay.py`](pcctl/overlay.py), [extension](docs/specs/extension.md) |
-| Screen recording | [docs](docs/README.md#screen-recording), [`pcctl/recorder.py`](pcctl/recorder.py) |
+| The "agent at work" band | [docs](docs/README.md#the-band), [`pcctl/overlay/README.md`](pcctl/overlay/README.md), [extension](docs/specs/extension.md) |
+| Screen recording | [docs](docs/README.md#screen-recording), [`pcctl/recorder/README.md`](pcctl/recorder/README.md) |
 | Activity journal | [docs](docs/README.md#activity-journal), [`pcctl/journal/README.md`](pcctl/journal/README.md), [`pcctl/activity.py`](pcctl/activity.py) |
 | Agents and the panel | [docs](docs/README.md#agents-and-the-panel), [`pcctl/agents/README.md`](pcctl/agents/README.md), [panel](docs/specs/panel.md) |
-| Performance notes to agents | [`pcctl/perf.py`](pcctl/perf.py), [spec](docs/specs/perf.md) |
-| What `ensure` installs, and where | [docs](docs/README.md#persistence), [`pcctl/ensure.py`](pcctl/ensure.py) |
+| Performance notes to agents | [`pcctl/perf/README.md`](pcctl/perf/README.md), [spec](docs/specs/perf.md) |
+| What `ensure` installs, and where | [docs](docs/README.md#persistence), [`pcctl/ensure/README.md`](pcctl/ensure/README.md) |
 | Settings, logs, uninstall, tests | [docs](docs/README.md#settings), [`pcctl/configuration.py`](pcctl/configuration.py) |
 | MCP server (stdio and HTTP) | [`pcctl/mcp/README.md`](pcctl/mcp/README.md), [`pcctl/gateway/README.md`](pcctl/gateway/README.md) |
 | The Docker sandbox | [sandbox/](sandbox/README.md) |

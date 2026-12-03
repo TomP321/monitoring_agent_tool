@@ -30,10 +30,10 @@ panel ───────── pcctl panel ─────────┤   �
                                      └─ pcctl@local GNOME Shell extension ── windows, pointer, layout, the band
 ```
 
-- [`desktop.py`](../pcctl/desktop.py): Mutter's own remote-desktop API, no portal prompt; keys go as keysyms, so
+- [`desktop/`](../pcctl/desktop/README.md): Mutter's own remote-desktop API, no portal prompt; keys go as keysyms, so
   the active layout is respected. One session for all clients, closed after `idle_close_s` (180 s).
 - Every input action answers with a screenshot taken after the screen settled.
-- [`perf.py`](../pcctl/perf.py): samples every 2 s; an agent is told only when values move substantially.
+- [`perf/`](../pcctl/perf/README.md): samples every 2 s; an agent is told only when values move substantially.
 - No pip, no Node, no root: the system Python 3 with PyGObject.
 
 ### The agents' monitor
@@ -45,7 +45,7 @@ so the primary stays the user's. Naming another one still works: a preference, n
 
 A coloured line around the monitor an agent is watching or controlling (orange = Claude, grey = Codex, blue =
 other). On at the first capture or input, off when the turn ends or after `overlay_hold_s` (45 s) of silence;
-never in screenshots; removed by the shell if the daemon dies. Source: [`overlay.py`](../pcctl/overlay.py),
+never in screenshots; removed by the shell if the daemon dies. Source: [`overlay/`](../pcctl/overlay/README.md),
 [`extension/`](../extension).
 
 ## Screen recording
@@ -58,7 +58,7 @@ pcctl record stop | status | list          pcctl record frames demo.webm -n 8
 WebM (VP8) or MP4 (H.264: the graphics card's encoder when there is one, OpenH264 otherwise); nothing to
 install. Files in `<Videos>/pcctl/`. A recording ends when asked, after `-t`, after `record_max_s` (1800), or
 when the disk is nearly full; the file is always finalised. Agents get stills with `frames`.
-Source: [`recorder.py`](../pcctl/recorder.py).
+Source: [`recorder/`](../pcctl/recorder/README.md).
 
 ## Activity journal
 
@@ -82,7 +82,7 @@ a record, not a lock: it lives in your home. Source: [`journal/`](../pcctl/journ
 
 `pcctl agents` lists every running agent: `working`, `waiting` (it asked you something), `idle`; what it is doing
 now, and who started it. `pcctl panel` is the same in a window, with the live stream, the recordings, and a
-notification when an agent waits for you. Source: [`agents/`](../pcctl/agents/README.md), [`panel.py`](../pcctl/panel.py).
+notification when an agent waits for you. Source: [`agents/`](../pcctl/agents/README.md), [`panel/`](../pcctl/panel/README.md).
 
 ## Persistence
 
@@ -97,7 +97,7 @@ is rewritten, so updates and reinstalls heal within seconds.
 | Codex | `[mcp_servers.pc]` in `~/.codex/config.toml`; 6 hooks in `~/.codex/hooks.json` (approve once with `/hooks`); note in `~/.codex/AGENTS.md` |
 | panel launcher, extension | `~/.local/share/applications/`, `~/.local/share/gnome-shell/extensions/pcctl@local` |
 
-Source: [`ensure.py`](../pcctl/ensure.py).
+Source: [`ensure/`](../pcctl/ensure/README.md).
 
 ## Settings
 

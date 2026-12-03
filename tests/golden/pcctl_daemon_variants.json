@@ -1,0 +1,860 @@
+{
+  "variants": {
+    "results": [
+      {
+        "request": [
+          "session",
+          {
+            "action": "open"
+          }
+        ],
+        "response": {
+          "id": 0,
+          "result": {
+            "session_open": true
+          }
+        }
+      },
+      {
+        "request": [
+          "session",
+          {
+            "action": "close"
+          }
+        ],
+        "response": {
+          "id": 1,
+          "result": {
+            "session_open": true
+          }
+        }
+      },
+      {
+        "request": [
+          "session",
+          {
+            "action": "release"
+          }
+        ],
+        "response": {
+          "id": 2,
+          "result": {
+            "session_open": true
+          }
+        }
+      },
+      {
+        "request": [
+          "overlay",
+          {
+            "action": "show",
+            "kind": "codex",
+            "monitor": 1
+          }
+        ],
+        "response": {
+          "id": 3,
+          "result": {
+            "enabled": true
+          }
+        }
+      },
+      {
+        "request": [
+          "overlay",
+          {
+            "action": "hide"
+          }
+        ],
+        "response": {
+          "id": 4,
+          "result": {
+            "enabled": true
+          }
+        }
+      },
+      {
+        "request": [
+          "screenshot",
+          {
+            "encode": "none"
+          }
+        ],
+        "response": {
+          "id": 5,
+          "result": {
+            "width": 2,
+            "height": 1,
+            "bytes": 7,
+            "monitors": [
+              {
+                "index": 1,
+                "connector": "Fixture-1",
+                "name": "Fixture",
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080,
+                "logical_width": 1920,
+                "logical_height": 1080,
+                "scale": 1.0,
+                "primary": true
+              }
+            ],
+            "shell": {
+              "pointer": [
+                1,
+                2
+              ],
+              "overview": false,
+              "locked": false,
+              "focused": {
+                "id": 42,
+                "title": "Fixture",
+                "wm_class": "fixture",
+                "monitor": null,
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 50
+              }
+            }
+          }
+        }
+      },
+      {
+        "request": [
+          "screenshot",
+          {
+            "path": "<fixture>/shot.png"
+          }
+        ],
+        "response": {
+          "id": 6,
+          "result": {
+            "width": 2,
+            "height": 1,
+            "bytes": 7,
+            "path": "<fixture>/shot.png",
+            "monitors": [
+              {
+                "index": 1,
+                "connector": "Fixture-1",
+                "name": "Fixture",
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080,
+                "logical_width": 1920,
+                "logical_height": 1080,
+                "scale": 1.0,
+                "primary": true
+              }
+            ],
+            "shell": {
+              "pointer": [
+                1,
+                2
+              ],
+              "overview": false,
+              "locked": false,
+              "focused": {
+                "id": 42,
+                "title": "Fixture",
+                "wm_class": "fixture",
+                "monitor": null,
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 50
+              }
+            }
+          }
+        }
+      },
+      {
+        "request": [
+          "record",
+          {
+            "action": "start",
+            "agent": {
+              "kind": "codex",
+              "key": "codex:42"
+            },
+            "seconds": 5
+          }
+        ],
+        "response": {
+          "id": 7,
+          "result": {
+            "id": "r1",
+            "monitor": 1,
+            "limit_s": 5,
+            "path": "/fixture/video.webm"
+          }
+        }
+      },
+      {
+        "request": [
+          "record",
+          {
+            "action": "stop",
+            "id": "r1",
+            "frames": 1
+          }
+        ],
+        "response": {
+          "id": 8,
+          "result": {
+            "id": "r1",
+            "path": "/fixture/video.webm",
+            "active": false,
+            "stills": {
+              "path": "/fixture/video.webm",
+              "duration": 5,
+              "frames": [
+                {
+                  "t": 2,
+                  "data": "Zml4dHVyZQ=="
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "request": [
+          "record",
+          {
+            "action": "frames",
+            "id": "r1"
+          }
+        ],
+        "response": {
+          "id": 9,
+          "result": {
+            "path": "/fixture/video.webm",
+            "duration": 5,
+            "frames": [
+              {
+                "t": 2,
+                "data": "Zml4dHVyZQ=="
+              }
+            ]
+          }
+        }
+      },
+      {
+        "request": [
+          "clipboard_get",
+          {}
+        ],
+        "response": {
+          "id": 10,
+          "result": {
+            "image": "Zml4dHVyZQ==",
+            "mime": "image/png"
+          }
+        }
+      },
+      {
+        "request": [
+          "windows",
+          {
+            "action": "focus",
+            "id": 42
+          }
+        ],
+        "response": {
+          "id": 11,
+          "result": {
+            "ok": true,
+            "window": {
+              "id": 42,
+              "title": "Fixture",
+              "wm_class": "fixture",
+              "x": 0,
+              "y": 0,
+              "width": 100,
+              "height": 50
+            },
+            "note": null
+          }
+        }
+      },
+      {
+        "request": [
+          "windows",
+          {
+            "action": "move",
+            "id": 42,
+            "x": 0,
+            "y": 0
+          }
+        ],
+        "response": {
+          "id": 12,
+          "result": {
+            "ok": true,
+            "window": {
+              "id": 42,
+              "title": "Fixture",
+              "wm_class": "fixture",
+              "x": 0,
+              "y": 0,
+              "width": 100,
+              "height": 50
+            },
+            "note": null
+          }
+        }
+      },
+      {
+        "request": [
+          "windows",
+          {
+            "action": "maximize",
+            "id": 42
+          }
+        ],
+        "response": {
+          "id": 13,
+          "result": {
+            "ok": true,
+            "window": {
+              "id": 42,
+              "title": "Fixture",
+              "wm_class": "fixture",
+              "x": 0,
+              "y": 0,
+              "width": 100,
+              "height": 50
+            },
+            "note": null
+          }
+        }
+      },
+      {
+        "request": [
+          "windows",
+          {
+            "action": "unsupported",
+            "id": 42
+          }
+        ],
+        "response": {
+          "id": 14,
+          "error": "unknown window action 'unsupported'"
+        }
+      },
+      {
+        "request": [
+          "perf",
+          {
+            "kind": "snapshot",
+            "top": 1
+          }
+        ],
+        "response": {
+          "id": 15,
+          "result": {
+            "snapshot": {
+              "ts": 1700000000.0,
+              "cpu": {
+                "pct": 10,
+                "core_max_pct": 70,
+                "cores": 24,
+                "load1": 1.2,
+                "freq_mhz": 3600,
+                "temp_c": 50,
+                "pct_avg": 10.0
+              },
+              "mem": {
+                "total_mb": 10000,
+                "used_mb": 4000,
+                "avail_mb": 6000,
+                "pct": 40.0,
+                "swap_used_mb": 0,
+                "swap_total_mb": 2048
+              },
+              "gpus": [
+                {
+                  "index": 0,
+                  "name": "NVIDIA GeForce RTX 4070 SUPER",
+                  "util_pct": 15,
+                  "vram_used_mb": 256,
+                  "vram_total_mb": 4096,
+                  "vram_pct": 6.25,
+                  "temp_c": 42,
+                  "power_w": 6,
+                  "fan_pct": 0,
+                  "util_avg": 15.0
+                }
+              ],
+              "temps": {
+                "cpu": 50,
+                "nvme0": 40,
+                "gpu0": 42
+              },
+              "top_cpu": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "cpu_pct": 60,
+                  "rss_mb": 4096
+                }
+              ],
+              "top_mem": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "cpu_pct": 60,
+                  "rss_mb": 4096
+                }
+              ],
+              "top_vram": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "vram_mb": 2048
+                }
+              ]
+            },
+            "text": "CPU 10% (avg 10%, max core 70%, 50°C) | RAM 3.9/9.8 GB (40%) | swap 0 | load 1.2\nGPU RTX 4070 SUPER 15% | VRAM 0.2/4 GB (6%) | 42°C | 6 W | fan 0%\ntop cpu: python3 train.py 60% | top ram: python3 train.py 4 GB | top vram: python3 train.py 2 GB"
+          }
+        }
+      },
+      {
+        "request": [
+          "perf",
+          {
+            "kind": "snapshot",
+            "text": false
+          }
+        ],
+        "response": {
+          "id": 16,
+          "result": {
+            "snapshot": {
+              "ts": 1700000000.0,
+              "cpu": {
+                "pct": 10,
+                "core_max_pct": 70,
+                "cores": 24,
+                "load1": 1.2,
+                "freq_mhz": 3600,
+                "temp_c": 50,
+                "pct_avg": 10.0
+              },
+              "mem": {
+                "total_mb": 10000,
+                "used_mb": 4000,
+                "avail_mb": 6000,
+                "pct": 40.0,
+                "swap_used_mb": 0,
+                "swap_total_mb": 2048
+              },
+              "gpus": [
+                {
+                  "index": 0,
+                  "name": "NVIDIA GeForce RTX 4070 SUPER",
+                  "util_pct": 15,
+                  "vram_used_mb": 256,
+                  "vram_total_mb": 4096,
+                  "vram_pct": 6.25,
+                  "temp_c": 42,
+                  "power_w": 6,
+                  "fan_pct": 0,
+                  "util_avg": 15.0
+                }
+              ],
+              "temps": {
+                "cpu": 50,
+                "nvme0": 40,
+                "gpu0": 42
+              },
+              "top_cpu": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "cpu_pct": 60,
+                  "rss_mb": 4096
+                },
+                {
+                  "pid": 7,
+                  "name": "firefox",
+                  "cpu_pct": 10,
+                  "rss_mb": 1024
+                }
+              ],
+              "top_mem": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "cpu_pct": 60,
+                  "rss_mb": 4096
+                },
+                {
+                  "pid": 7,
+                  "name": "firefox",
+                  "cpu_pct": 10,
+                  "rss_mb": 1024
+                }
+              ],
+              "top_vram": [
+                {
+                  "pid": 4,
+                  "name": "python3 train.py",
+                  "vram_mb": 2048
+                }
+              ]
+            },
+            "text": null
+          }
+        }
+      },
+      {
+        "request": [
+          "perf",
+          {
+            "kind": "history",
+            "seconds": 40,
+            "points": 2
+          }
+        ],
+        "response": {
+          "id": 17,
+          "result": {
+            "interval_s": 2.0,
+            "ts": [
+              1700000000.0
+            ],
+            "cpu_pct": [
+              10
+            ],
+            "mem_used_mb": [
+              4000
+            ],
+            "gpu_util_pct": [
+              15
+            ],
+            "vram_used_mb": [
+              256
+            ],
+            "cpu_temp_c": [
+              50
+            ],
+            "gpu_temp_c": [
+              42
+            ]
+          }
+        }
+      },
+      {
+        "request": [
+          "perf",
+          {
+            "kind": "events"
+          }
+        ],
+        "response": {
+          "id": 18,
+          "result": {
+            "events": []
+          }
+        }
+      },
+      {
+        "request": [
+          "perf",
+          {
+            "kind": "changes",
+            "client": "fixture",
+            "force": true
+          }
+        ],
+        "response": {
+          "id": 19,
+          "result": {
+            "text": "CPU 10% (avg 10%, max core 70%, 50°C) | RAM 3.9/9.8 GB (40%) | swap 0 | load 1.2\nGPU RTX 4070 SUPER 15% | VRAM 0.2/4 GB (6%) | 42°C | 6 W | fan 0%\ntop cpu: python3 train.py 60%, firefox 10% | top ram: python3 train.py 4 GB, firefox 1 GB | top vram: python3 train.py 2 GB",
+            "changes": {
+              "since_s": 0.0,
+              "items": [],
+              "snapshot": {
+                "ts": 1700000000.0,
+                "cpu": {
+                  "pct": 10,
+                  "core_max_pct": 70,
+                  "cores": 24,
+                  "load1": 1.2,
+                  "freq_mhz": 3600,
+                  "temp_c": 50,
+                  "pct_avg": 10.0
+                },
+                "mem": {
+                  "total_mb": 10000,
+                  "used_mb": 4000,
+                  "avail_mb": 6000,
+                  "pct": 40.0,
+                  "swap_used_mb": 0,
+                  "swap_total_mb": 2048
+                },
+                "gpus": [
+                  {
+                    "index": 0,
+                    "name": "NVIDIA GeForce RTX 4070 SUPER",
+                    "util_pct": 15,
+                    "vram_used_mb": 256,
+                    "vram_total_mb": 4096,
+                    "vram_pct": 6.25,
+                    "temp_c": 42,
+                    "power_w": 6,
+                    "fan_pct": 0,
+                    "util_avg": 15.0
+                  }
+                ],
+                "temps": {
+                  "cpu": 50,
+                  "nvme0": 40,
+                  "gpu0": 42
+                },
+                "top_cpu": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "cpu_pct": 60,
+                    "rss_mb": 4096
+                  },
+                  {
+                    "pid": 7,
+                    "name": "firefox",
+                    "cpu_pct": 10,
+                    "rss_mb": 1024
+                  }
+                ],
+                "top_mem": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "cpu_pct": 60,
+                    "rss_mb": 4096
+                  },
+                  {
+                    "pid": 7,
+                    "name": "firefox",
+                    "cpu_pct": 10,
+                    "rss_mb": 1024
+                  }
+                ],
+                "top_vram": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "vram_mb": 2048
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "request": [
+          "hook",
+          {
+            "event": "session-start",
+            "client": "fixture"
+          }
+        ],
+        "response": {
+          "id": 20,
+          "result": {
+            "text": "CPU 10% (avg 10%, max core 70%, 50°C) | RAM 3.9/9.8 GB (40%) | swap 0 | load 1.2\nGPU RTX 4070 SUPER 15% | VRAM 0.2/4 GB (6%) | 42°C | 6 W | fan 0%\ntop cpu: python3 train.py 60%, firefox 10% | top ram: python3 train.py 4 GB, firefox 1 GB | top vram: python3 train.py 2 GB",
+            "changes": {
+              "since_s": 0.0,
+              "items": [],
+              "snapshot": {
+                "ts": 1700000000.0,
+                "cpu": {
+                  "pct": 10,
+                  "core_max_pct": 70,
+                  "cores": 24,
+                  "load1": 1.2,
+                  "freq_mhz": 3600,
+                  "temp_c": 50,
+                  "pct_avg": 10.0
+                },
+                "mem": {
+                  "total_mb": 10000,
+                  "used_mb": 4000,
+                  "avail_mb": 6000,
+                  "pct": 40.0,
+                  "swap_used_mb": 0,
+                  "swap_total_mb": 2048
+                },
+                "gpus": [
+                  {
+                    "index": 0,
+                    "name": "NVIDIA GeForce RTX 4070 SUPER",
+                    "util_pct": 15,
+                    "vram_used_mb": 256,
+                    "vram_total_mb": 4096,
+                    "vram_pct": 6.25,
+                    "temp_c": 42,
+                    "power_w": 6,
+                    "fan_pct": 0,
+                    "util_avg": 15.0
+                  }
+                ],
+                "temps": {
+                  "cpu": 50,
+                  "nvme0": 40,
+                  "gpu0": 42
+                },
+                "top_cpu": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "cpu_pct": 60,
+                    "rss_mb": 4096
+                  },
+                  {
+                    "pid": 7,
+                    "name": "firefox",
+                    "cpu_pct": 10,
+                    "rss_mb": 1024
+                  }
+                ],
+                "top_mem": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "cpu_pct": 60,
+                    "rss_mb": 4096
+                  },
+                  {
+                    "pid": 7,
+                    "name": "firefox",
+                    "cpu_pct": 10,
+                    "rss_mb": 1024
+                  }
+                ],
+                "top_vram": [
+                  {
+                    "pid": 4,
+                    "name": "python3 train.py",
+                    "vram_mb": 2048
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "request": [
+          "actions",
+          {
+            "steps": [
+              {
+                "op": "move",
+                "x": 10,
+                "y": 20,
+                "monitor": 1
+              },
+              {
+                "op": "drag",
+                "path": [
+                  [
+                    10,
+                    20
+                  ],
+                  [
+                    30,
+                    40
+                  ]
+                ],
+                "monitor": 1
+              },
+              {
+                "op": "scroll",
+                "dx": 2,
+                "dy": -1
+              },
+              {
+                "op": "key",
+                "keys": "Return"
+              },
+              {
+                "op": "wait",
+                "ms": 1
+              },
+              {
+                "op": "keydown",
+                "key": "a"
+              },
+              {
+                "op": "keyup",
+                "key": "a"
+              },
+              {
+                "op": "mousedown"
+              },
+              {
+                "op": "mouseup"
+              },
+              {
+                "op": "release_all"
+              }
+            ]
+          }
+        ],
+        "response": {
+          "id": 21,
+          "result": {
+            "done": 10,
+            "results": [
+              {
+                "op": "move"
+              },
+              {
+                "op": "drag"
+              },
+              {
+                "op": "scroll"
+              },
+              {
+                "op": "key"
+              },
+              {
+                "op": "wait"
+              },
+              {
+                "op": "keydown"
+              },
+              {
+                "op": "keyup"
+              },
+              {
+                "op": "mousedown"
+              },
+              {
+                "op": "mouseup"
+              },
+              {
+                "op": "release_all"
+              }
+            ],
+            "monitor": 1
+          }
+        }
+      }
+    ],
+    "screenshot": "66697874757265"
+  },
+  "stream": {
+    "request": "  \ninvalid json\n[]\n{\"id\":1,\"method\":\"ping\"}\n{\"id\":2,\"method\":\"missing\"}\n{\"id\":3,\"method\":\"session\",\"params\":{\"unexpected\":true}}\n{\"id\":4,\"method\":\"clipboard_get\"}\n",
+    "stdout": "{\"id\": null, \"error\": \"invalid JSON\"}\n{\"id\": null, \"error\": \"a request must be a JSON object\"}\n{\"id\": 1, \"result\": {\"ok\": true, \"version\": \"1.4.0\", \"pid\": 42}}\n{\"id\": 2, \"error\": \"unknown method 'missing'\"}\n{\"id\": 3, \"error\": \"bad parameters: Daemon.rpc_session() got an unexpected keyword argument 'unexpected'\"}\n{\"id\": 4, \"result\": {\"text\": \"caffè\"}}\n",
+    "status": 0
+  }
+}
