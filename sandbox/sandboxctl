@@ -1738,7 +1738,7 @@ def run_test(remote, test, agent, model, desktop, timeout_s, wait_s=300):
                 text, _, err = s.tool("task", timeout=wait_s + 120, action="result", id=res["task"], wait_s=wait_s,
                                       files_inline=False)
                 errors = 0
-            except (OSError, ValueError) as e:                   # a dropped connection: the task goes on, ask again
+            except (OSError, ValueError):                        # a dropped connection: the task goes on, ask again
                 errors += 1
                 if errors > 5:
                     raise
@@ -1799,8 +1799,11 @@ def preflight(remote):
         rec = status.get("recording") or {}
         if desktop and rec:
             check(bool(rec.get("alive")), "the monitor is recording the screen")
-        time.sleep(3)
-        code, body = remote.get("/monitor/log?since=10m")
+        for _ in range(15):                      # the monitor copies the journals every few seconds
+            code, body = remote.get("/monitor/log?since=10m")
+            if code != 200 or stamp in body:
+                break
+            time.sleep(2)
         check(code == 200 and stamp in body, "the monitor has the shell command in its journal",
               "the record kept outside the sandbox is not being written")
     except Exception as e:  # noqa: BLE001

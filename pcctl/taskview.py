@@ -203,7 +203,8 @@ def follow(d, n, linger=20.0, poll=0.3):
             break
         time.sleep(poll)
     try:
-        code = open(done_file).read().strip()
+        with open(done_file, encoding="utf-8") as f:
+            code = f.read().strip()
     except OSError:
         code = "?"
     if code != "0":

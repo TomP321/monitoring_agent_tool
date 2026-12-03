@@ -44,7 +44,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import __version__, agent, config, journal, sessionlog, tasks
 from .client import Client, DaemonError, DaemonUnavailable
-from .mcp import HEADLESS, TOOLS, Server, ToolError, _schema
+from .mcp import HEADLESS, Server, ToolError, _schema
 
 MAX_BODY = 32 * 1024 * 1024                  # one MCP message
 MAX_UPLOAD = int(os.environ.get("PCCTL_GATEWAY_MAX_UPLOAD_MB") or 8192) * 1024 * 1024

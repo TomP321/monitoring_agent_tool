@@ -40,7 +40,7 @@ class Library(unittest.TestCase):
 
     def test_files_and_journal_are_joined(self):
         a = self.file("a.mp4", 2_500_000)
-        b = self.file("b.webm", mtime=5000)
+        self.file("b.webm", mtime=5000)
         self.file("notes.txt")
         known = videos.notes([
             record(100.0, "start", a, monitor=1, size=[1920, 1080], codec="h264 (nvenc)", fps=30),

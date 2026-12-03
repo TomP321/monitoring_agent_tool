@@ -23,6 +23,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-gstreamer-1.0 gir1.2-gdkpixbuf-2.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad shellcheck
       - run: make check
+      - name: Unused and undefined names
+        run: pipx run ruff check --select E9,F pcctl bin/pcctl sandbox/sandboxctl sandbox/image/bin tests
 
   # The published images, started and checked from outside the way a client sees them, on both architectures.
   sandbox:

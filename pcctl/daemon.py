@@ -19,7 +19,7 @@ import traceback
 import types
 
 import gi
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
 from . import __version__, activity, agent as agent_mod, agents as agents_mod, config, journal
 from .desktop import Desktop, DesktopError, gsettings
