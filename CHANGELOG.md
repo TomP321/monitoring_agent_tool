@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Fixed: disabling an agent login clears its stored credentials.
+- Fixed: `sandboxctl key sync` rejects malformed key records and names before writing.
+- Fixed: `sandboxctl audit --platform` selects the requested platform for every inspection.
+- Fixed: the cubic-equation test checks the signs of all three roots.
+- Fixed: the monitor resumes from the last complete journal line.
+- Fixed: a vital service's exit status is propagated by the session.
+- Fixed: malformed numeric sandbox environment settings log a warning and use their defaults.
+- Fixed: recorder pruning tolerates segments disappearing during size checks.
+- Fixed: usage sampling tolerates missing or malformed memory counters.
+- Fixed: a failed daemon connection closes its socket.
+- Fixed: malformed HTTP MCP parameters return a JSON-RPC error.
+- Fixed: `pcctl log -f` holds the replacement journal open while draining the old inode.
+- Fixed: local task liveness checks the process start time as well as the PID (new field `pid_start` in
+  `task.json`; a `task.json` without it is still read as before).
+- Fixed: task terminal casts restore the previous terminal dimensions.
+- Fixed: `pcctl ensure --check` does not create the state directory.
+- Fixed: `pcctl hook --help` prints the hook usage.
+- Fixed: a failing performance sensor no longer stops the other readings.
+- Fixed: recorder bus acquisition and the daemon's final overlay update contain unexpected exceptions.
+
 - `sandboxctl start` remakes the proxy's local-CA certificate when an abrupt shutdown left it unusable.
 - pcctl's core and its sandbox side (configuration, journal, hooks, agents, MCP server, HTTP gateway, tasks,
   session records) are typed packages that follow `CLAUDE.md`; the journal, the socket protocol, the MCP tools,

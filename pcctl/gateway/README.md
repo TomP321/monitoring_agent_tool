@@ -30,6 +30,7 @@ fail closed during reload. The MCP body limit is 32 MiB. Session IDs are UUIDs; 
 share an anonymous session by key and peer. At most 64 sessions are retained, expiring after 12 hours.
 
 - `POST /mcp` is JSON-RPC, `DELETE /mcp` closes a session, `GET /healthz` checks the daemon without auth.
+  Malformed parameter objects or tool names/arguments return a JSON-RPC invalid-params error.
 - `GET/HEAD/PUT /files/home/...` and `/files/root/...` retain the existing path and range rules; successful
   uploads are atomically renamed and journaled. `/s/<session>/files/...` relays to the session container.
 - Daemon calls are serialized per session. Desktop view dispatch is serialized separately; long remote

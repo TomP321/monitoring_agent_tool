@@ -71,7 +71,10 @@ TESTS = (
         check=(
             lambda a: (
                 None
-                if all(x in normalize_numbers(a) for x in ("1.5320888", "0.3472963", "1.8793852"))
+                if all(
+                    re.search(pattern, normalize_numbers(a))
+                    for pattern in (r"(?<![\d-])1\.5320888", r"(?<![\d-])0\.3472963", r"-1\.8793852")
+                )
                 else "the answer does not give the three roots (1.5320888862, 0.3472963553, -1.8793852416)"
             )
         ),

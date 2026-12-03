@@ -47,7 +47,8 @@ External paths retain their spelling for the historical literal prefix checks in
 
 - Copy journal, exec, usage and limits as daily JSONL files under their source names; events go to
   `events.jsonl`. Tails persist inode and byte position in `.position`; resume only when the inode and size
-  agree. Finish complete lines, follow rotations, report unexpected truncation or removal.
+  agree. Save the byte position after the last complete line, so a buffered partial line is read again
+  after a restart. Follow rotations and report unexpected truncation or removal.
 - Model transcripts are read incrementally from Claude projects and Codex sessions; `agents/.state.json`
   saves positions. Deduplicate Claude content blocks for the same request and repeated Codex counters.
   Token estimates use model prices; limit summaries use the last reading before the period as baseline,

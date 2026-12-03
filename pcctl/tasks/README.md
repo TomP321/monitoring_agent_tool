@@ -21,7 +21,10 @@ The folder is `~/work/tasks/<id>/`, where IDs have a timestamp and four hex digi
 attachments, `out/` contains returned files, `task.json` is rewritten atomically and `turn-N.*` retains each
 prompt, stream, errors, exit code and optional final message. The exit file is written by the shell after the
 agent has finished. Claude resumes its stored session; Codex records a thread ID from its first response.
-A locally launched task survives a gateway restart; a remote task is lost only after the launcher confirms
+A locally launched task survives a gateway restart: its turn records the PID and `pid_start` (Linux process
+start time in clock ticks since boot). Both must match; if the start time cannot be read the turn is lost,
+unless the exit file already exists. Older turns without `pid_start` retain the PID-only check.
+A remote task is lost only after the launcher confirms
 the matching execution is no longer running and the exit file remains absent.
 
 The first and last Claude rate-limit observations are written once per turn to

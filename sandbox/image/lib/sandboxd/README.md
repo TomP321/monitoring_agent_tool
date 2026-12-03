@@ -47,6 +47,9 @@ own containers. The installed pcctl package supplies the gateway, journal and re
 
 ## Formats and decisions
 
+Malformed numeric environment settings in the recorder, usage sampler, monitor and launcher fall back
+to their documented defaults with one log line per invalid setting.
+
 - Account attachment reads secrets, Claude JSON and Codex JSON/TOML, writes agent settings and notes,
   and optionally a mode-0600 key-value environment file without printing credentials. Accounts are attached
   at container creation, not stored in the image; the home volume retains renewed logins. An existing Codex

@@ -107,6 +107,7 @@ def capture_task(root):
         patch.object(tasks.uuid, "uuid4", return_value=SID),
         patch.object(taskview, "open_window"),
         patch.object(tasks.subprocess, "Popen", return_value=SimpleNamespace(pid=42)) as popen,
+        patch("pcctl.tasks.execution.process_start", return_value=123),
     ):
         directory, meta, _ = tasks.create(
             "claude", "Make a report", [{"name": "note.txt", "content": "hello"}], "fixture", {}, "tester"

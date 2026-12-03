@@ -51,6 +51,23 @@ class MonitorTest(unittest.TestCase):
         except OSError:
             return []
 
+    def test_partial_line_survives_restart(self) -> None:
+        from pathlib import Path
+
+        path = Path(self.log)
+        path.write_bytes(b'{"n": 1}\n{"n":')
+        tail = Tail(self.m, "journal", path)
+        poll_tail(tail)
+        poll_tail(tail)
+        tail.f.close()
+        self.assertEqual(self.copied(), '{"n": 1}\n')
+        with path.open("ab") as stream:
+            stream.write(b" 2}\n")
+        resumed = Tail(self.m, "journal", path)
+        self.addCleanup(resumed.f.close)
+        poll_tail(resumed)
+        self.assertEqual(self.copied(), '{"n": 1}\n{"n": 2}\n')
+
     def test_lines_survive_rotation_truncation_and_removal(self):
         t = Tail(self.m, "journal", self.log)
         with open(self.log, "w") as f:

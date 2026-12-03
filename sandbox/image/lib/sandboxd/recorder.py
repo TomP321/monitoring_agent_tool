@@ -21,7 +21,13 @@ def prune(config: Config) -> None:
         files = sorted(config.dir.iterdir(), key=lambda path: path.stat().st_mtime)
     except OSError:
         return
-    total = sum(f.stat().st_size for f in files if f.is_file())
+    total = 0
+    for f in files:
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError as error:
+            say(f"cannot stat recording {f}: {error}")
     for f in files[:-1]:
         if total <= config.keep:
             break

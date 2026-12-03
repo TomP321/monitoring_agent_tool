@@ -32,4 +32,8 @@ assert not any(name == "gi" or name.startswith("gi.") for name in sys.modules)
             result = subprocess.run(
                 [str(ROOT / "bin/pcctl"), "hook", "--help"], env=env, input="", capture_output=True, text=True
             )
-            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertEqual(
+                result.stdout,
+                "usage: pcctl hook {session-start,prompt,pre-tool,post-tool,tool-failed,stop,notify,session-end} < JSON\n",
+            )

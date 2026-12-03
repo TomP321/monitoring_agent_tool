@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+import math
 import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+
+
+def numeric[T: (int, float)](env: Mapping[str, str], name: str, default: T, convert: type[T]) -> T:
+    """Read a numeric setting, logging malformed values once."""
+    raw = env.get(name)
+    if not raw:
+        return default
+    try:
+        value = convert(raw)
+        if not math.isfinite(value):
+            raise ValueError
+        return value
+    except (ValueError, OverflowError):
+        print(f"configuration: {name} is invalid; using {default}", file=sys.stderr, flush=True)
+        return default
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,8 +119,8 @@ class UsageConfig:
         env = dict(os.environ)
         home = Path("~").expanduser()
         out = home / ".local/state/sandbox/usage.jsonl"
-        interval = max(1.0, float(env.get("SANDBOX_USAGE_INTERVAL_S") or 5))
-        top = int(env.get("SANDBOX_USAGE_TOP") or 5)
+        interval = max(1.0, numeric(env, "SANDBOX_USAGE_INTERVAL_S", 5.0, float))
+        top = numeric(env, "SANDBOX_USAGE_TOP", 5, int)
         cg = Path("/sys/fs/cgroup")
         tick = os.sysconf("SC_CLK_TCK")
         page = os.sysconf("SC_PAGE_SIZE")
@@ -141,11 +158,11 @@ class RecorderConfig:
         env = dict(os.environ)
         home = Path("~").expanduser()
         dir = home / "Videos/pcctl/watch"
-        segment = max(30, int(env.get("SANDBOX_WATCH_SEGMENT_S") or 300))
-        fps = int(env.get("SANDBOX_WATCH_FPS") or 12)
-        max_side = int(env.get("SANDBOX_WATCH_MAX_SIDE") or 1280)
+        segment = max(30, numeric(env, "SANDBOX_WATCH_SEGMENT_S", 300, int))
+        fps = numeric(env, "SANDBOX_WATCH_FPS", 12, int)
+        max_side = numeric(env, "SANDBOX_WATCH_MAX_SIDE", 1280, int)
         format = (env.get("SANDBOX_WATCH_FORMAT") or "mp4").lower()
-        keep = float(env.get("SANDBOX_WATCH_KEEP_GB") or 10) * 1e9
+        keep = numeric(env, "SANDBOX_WATCH_KEEP_GB", 10.0, float) * 1e9
         return cls(
             home=home,
             dir=dir,

@@ -41,7 +41,8 @@ Paths supplied externally retain their spelling in the session environment. The 
   WirePlumber and GNOME Shell. Start pcctld before recording, and usage and MCP after their dependencies.
   Remove stale sockets from a previous killed container. Headless Qt uses offscreen mode.
 - A service combines stdout/stderr into its own append-only log and the container log. A vital service
-  exiting ends the session; other services restart with increasing backoff, reset after sustained uptime.
+  exiting ends the session with the child's return code (or 1 if there is no child status); other services
+  restart with increasing backoff, reset after sustained uptime.
   Readiness has a deadline; an optional after-start action failing must not end the session.
 - Set the desktop not to show overview/hot corners on first interaction. Allow longer Mutter responsiveness
   checks for software rendering, and a visible cursor for recordings. CUDA toolkit newer than the host driver

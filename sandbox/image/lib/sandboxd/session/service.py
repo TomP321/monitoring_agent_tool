@@ -141,9 +141,8 @@ def service_table(state: Session, available: Availability) -> list[Service]:
     return services
 
 
-def supervise(state: Session, services: list[Service]) -> int:
+def supervise(state: Session, services: list[Service], code: int = 0) -> int:
     """Supervise child processes until shutdown."""
-    code = 0
     while not state.stopping.wait(1.0):
         for s in services:
             alive = service_alive(s)
@@ -162,7 +161,7 @@ def supervise(state: Session, services: list[Service]) -> int:
                 case RestartAction.EXIT:
                     status = s.proc.returncode if s.proc else "n/a"
                     say(state, f"{s.name} died (status {status}): the session cannot go on", s.name)
-                    code = 1
+                    code = status if isinstance(status, int) else 1
                     state.stopping.set()
                     break
                 case RestartAction.RESTART:
@@ -245,16 +244,19 @@ def serve(state: Session) -> int:
         if state.config.desktop
         else f"starting the session without a desktop (headless image): runtime {state.config.runtime}",
     )
+    code = 0
     for s in services:
         if state.stopping.is_set():
             break
         if not start_service(s) and s.vital:
             say(state, f"{s.name} is required and did not start: giving up")
+            status = s.proc.returncode if s.proc else None
+            code = status if status is not None else 1
             state.stopping.set()
     if not state.stopping.is_set():
         say(state, "ready" + (f": MCP on http://{state.config.listen}/mcp" if state.config.listen else ""))
 
-    return supervise(state, services)
+    return supervise(state, services, code)
 
 
 def main() -> int:

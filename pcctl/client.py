@@ -24,8 +24,12 @@ class DaemonUnavailable(RuntimeError):
 def connect(timeout: float) -> socket.socket:
     """Connect to the configured Unix socket."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect(config.SOCKET)
+    try:
+        s.settimeout(timeout)
+        s.connect(config.SOCKET)
+    except BaseException:
+        s.close()
+        raise
     return s
 
 

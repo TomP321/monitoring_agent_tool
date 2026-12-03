@@ -33,13 +33,15 @@ def cmd_key(configuration: Configuration, args: KeyOptions) -> int:
     deployment = deployment_from_dir(args.dir)
     d = deployment.path
     read_env(deployment)
-    keys = read_keys(deployment)
+    keys = read_keys(deployment, validate=args.action == "sync")
     if args.action == "sync":
         value = (configuration.environ.get("SANDBOX_API_KEY") or "").strip()
         name = args.name or "admin"
         if not value:
             out("SANDBOX_API_KEY is not set: nothing to do.")
             return 0
+        if not NAME_RE.fullmatch(name):
+            raise CliError("give the key a name: letters, digits, dots, dashes and underscores")
         if not KEY_RE.fullmatch(value):
             raise CliError("SANDBOX_API_KEY: at least 24 characters of letters, digits, - and _")
         if keys.get(name) == ApiKey(name, value):

@@ -51,14 +51,17 @@ Deployment settings are rendered from CLI options and defaults; see the [deploy 
 - The deployment contains `.env`, Compose YAML, nginx configuration and `secrets/accounts.env`. Key-value
   edits preserve comments and order, append new keys, and leave unrelated values in place.
 - Clear API keys are kept in `secrets/api_keys` (mode 0600) and the nginx authorization map; the gateway
-  receives digests. A launcher token is generated only if missing. `key sync` uses the environment key.
+  receives digests. A launcher token is generated only if missing. `key sync` uses the environment key
+  and rejects malformed names or values in the source key list before changing any of the files.
 - The deployment name is the Compose project name: duplicate names would share containers and volumes.
   Local deployments use loopback and a local CA; preferred ports are 443/80, falling back from 8443/8080.
   Port probes tolerate unavailable IPv6 and unprivileged low ports. Monitor directories are writable by UID 1000.
 - Worker memory on engines below 24 GiB is half available memory, clamped to 2–8 GiB; the count is the number
   that fits plus one, clamped to 1–6 for tasks and sessions. Above that threshold (or with no available engine),
   omit overrides. Removing or upgrading workers preserves their home volumes unless removing the deployment.
-- Subscription and API-key login selections clear conflicting credentials. A changed Codex API key replaces the
+- Subscription and API-key login selections clear conflicting credentials. Selecting `none` clears both stored
+  credentials for the selected agent in `secrets/accounts.env`, without deleting the agent's home volume.
+  A changed Codex API key replaces the
   retained subscription login. Start/recreate the deployment before applying credentials.
 - Private-host Claude Desktop connections use the stdio/HTTP bridge because cloud connectors cannot reach them.
   For a local CA, Codex receives a bundle of the local and system CAs rather than replacing public trust.

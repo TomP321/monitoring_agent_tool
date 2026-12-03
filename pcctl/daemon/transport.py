@@ -90,7 +90,10 @@ def dispatch(daemon: Daemon, req: Wire) -> Wire:
         return {"id": rid, "error": f"internal error: {e!r}"}
     finally:
         if agent is not None:  # a long action must not count as silence
-            daemon.overlay.alive(agent)
+            try:
+                daemon.overlay.alive(agent)
+            except Exception as error:
+                log(f"overlay update failed: {error!r}")
 
 
 def serve(daemon: Daemon) -> int:

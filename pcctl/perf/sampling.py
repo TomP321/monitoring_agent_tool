@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from copy import deepcopy
@@ -42,7 +43,10 @@ def run(sampler: PerfSampler) -> None:
         with sampler.lock:
             if sampler.stop_event.is_set():
                 return
-            sample(sampler)
+            try:
+                sample(sampler)
+            except Exception as error:
+                print(f"perf: sample: {error!r}", file=sys.stderr)
         sampler.stop_event.wait(max(0, sampler.interval - (time.monotonic() - start)))
 
 

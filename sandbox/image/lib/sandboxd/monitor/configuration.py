@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from ..configuration import numeric
+
 VIDEO_EXT = (".mp4", ".webm", ".mkv", ".cast")
 PLAYER = "https://cdn.jsdelivr.net/npm/asciinema-player@3.8.0/dist/bundle/asciinema-player"
 SILENT_AFTER = 45
@@ -57,12 +59,12 @@ class Config:
         src = env.get("SANDBOX_MONITOR_SOURCE") or "/sandbox-home"
         store = env.get("SANDBOX_MONITOR_STORE") or "/var/lib/sandbox-monitor"
         listen = env.get("SANDBOX_MONITOR_LISTEN", "0.0.0.0:8766")
-        keep = float(env.get("SANDBOX_MONITOR_KEEP_GB") or 50) * 1e9
+        keep = numeric(env, "SANDBOX_MONITOR_KEEP_GB", 50.0, float) * 1e9
         headless = (env.get("SANDBOX_DESKTOP") or "1").strip().lower() in ("0", "false", "no", "off")
         sessions = env.get("SANDBOX_MONITOR_SESSIONS") or str(Path(store) / "sessions")
         workers_src = env.get("SANDBOX_MONITOR_WORKERS") or "/workers"
         workers_store = str(Path(store) / "workers")
-        session_quiet = int(env.get("SANDBOX_MONITOR_SESSION_QUIET_S") or 120)
+        session_quiet = numeric(env, "SANDBOX_MONITOR_SESSION_QUIET_S", 120, int)
         prices = env.get("SANDBOX_PRICES") or "/usr/local/share/sandbox/prices.json"
         return cls(
             src=src,

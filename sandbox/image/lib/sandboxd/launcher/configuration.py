@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..configuration import numeric
+
 PASS_ENV = (
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
@@ -77,16 +79,16 @@ class Config:
         workers = env.get("SANDBOX_LAUNCHER_WORKERS") or "/workers"
         main_home = env.get("SANDBOX_LAUNCHER_HOME") or "/sandbox-home"
         state = str(Path(workers) / ".launcher")
-        max_workers = int(env.get("SANDBOX_MAX_WORKERS") or 6)
-        idle_s = int(env.get("SANDBOX_WORKER_IDLE_S") or 300)
-        cpus = float(env.get("SANDBOX_WORKER_CPUS") or 0)
+        max_workers = numeric(env, "SANDBOX_MAX_WORKERS", 6, int)
+        idle_s = numeric(env, "SANDBOX_WORKER_IDLE_S", 300, int)
+        cpus = numeric(env, "SANDBOX_WORKER_CPUS", 0.0, float)
         memory = env.get("SANDBOX_WORKER_MEMORY") or "8g"
         shm = env.get("SANDBOX_WORKER_SHM") or "2g"
         runtime = (env.get("SANDBOX_WORKER_RUNTIME") or "").strip()
         gpu = (env.get("SANDBOX_WORKER_GPU") or "").strip()
-        start_timeout = int(env.get("SANDBOX_WORKER_START_S") or 180)
-        max_sessions = int(env.get("SANDBOX_MAX_SESSIONS") or 6)
-        session_idle_s = int(env.get("SANDBOX_SESSION_IDLE_S") or 1800)
+        start_timeout = numeric(env, "SANDBOX_WORKER_START_S", 180, int)
+        max_sessions = numeric(env, "SANDBOX_MAX_SESSIONS", 6, int)
+        session_idle_s = numeric(env, "SANDBOX_SESSION_IDLE_S", 1800, int)
         main_service = env.get("SANDBOX_MAIN_SERVICE") or "sandbox"
         sessions_log = str(Path(main_home) / ".local" / "state" / "pcctl" / "sessions")
         return cls(

@@ -33,7 +33,7 @@ class Sample:
 def read(path: Path, default: str = "") -> str:
     """Read a record or file."""
     try:
-        with path.open(encoding="utf-8") as f:
+        with path.open(encoding="utf-8", errors="replace") as f:
             return f.read()
     except OSError:
         return default
@@ -116,14 +116,16 @@ def memory(config: Config) -> Document:
     cur = read(config.cg / "memory.current").strip()
     mx = read(config.cg / "memory.max").strip()
     st = kv(config.cg / "memory.stat")
+    mi: dict[str, int] = {}
+    for line in read(config.proc / "meminfo").splitlines():
+        name, unused_separator, rest = line.partition(":")
+        fields = rest.split()
+        if fields:
+            with contextlib.suppress(ValueError):
+                mi[name] = int(fields[0]) * 1024
     if not cur.isdigit():
-        mi = {
-            line.split(":")[0]: int(line.split()[1]) * 1024
-            for line in read(config.proc / "meminfo").splitlines()
-            if line.split()[1:2]
-        }
         return {"mem": mi.get("MemTotal", 0) - mi.get("MemAvailable", 0), "mem_limit": mi.get("MemTotal")}
-    total = int(read(config.proc / "meminfo").split()[1]) * 1024
+    total = mi.get("MemTotal")
     used = int(cur) - st.get("inactive_file", 0)
     return {"mem": max(used, 0), "mem_cache": st.get("file", 0), "mem_limit": int(mx) if mx.isdigit() else total}
 

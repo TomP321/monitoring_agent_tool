@@ -56,7 +56,7 @@ def resume_tail(state: Tail) -> None:
 
 def save_tail(state: Tail) -> None:
     """Persist the source position."""
-    atomic_json(state.dir / ".position", {"ino": state.ino, "pos": state.pos})
+    atomic_json(state.dir / ".position", {"ino": state.ino, "pos": state.pos - len(state.partial)})
 
 
 def write_tail(state: Tail, contents: bytes) -> None:

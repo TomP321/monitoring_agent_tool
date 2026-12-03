@@ -24,6 +24,51 @@ from sandboxd.session.services import RestartAction, restart_action
 from sandboxd.session.settings import x_authority, x_display
 
 
+class RecorderPruneTest(unittest.TestCase):
+    def test_prune_survives_disappearing_segment(self) -> None:
+        from sandboxd import recorder
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            segment = path / "segment.mp4"
+            segment.touch()
+            config = replace(recorder.Config.from_env(), dir=path)
+            original = Path.stat
+            calls = 0
+
+            def disappearing_stat(file: Path, **kwargs: object) -> os.stat_result:
+                nonlocal calls
+                if file == segment:
+                    calls += 1
+                    if calls == 2:
+                        raise FileNotFoundError(file)
+                return original(file, **kwargs)
+
+            with patch.object(Path, "stat", disappearing_stat), patch.object(Path, "is_file", return_value=True):
+                recorder.prune(config)
+            self.assertGreaterEqual(calls, 2)
+
+
+class NumericConfigurationTest(unittest.TestCase):
+    def test_malformed_numeric_environment_uses_defaults(self) -> None:
+        from sandboxd.launcher.configuration import Config as LauncherConfig
+        from sandboxd.monitor.configuration import Config as MonitorConfig
+        from sandboxd.configuration import UsageConfig, RecorderConfig
+
+        for config, key, field, default in (
+            (LauncherConfig, "SANDBOX_WORKER_IDLE_S", "idle_s", 300),
+            (LauncherConfig, "SANDBOX_WORKER_CPUS", "cpus", 0),
+            (MonitorConfig, "SANDBOX_MONITOR_KEEP_GB", "keep", 50e9),
+            (UsageConfig, "SANDBOX_USAGE_TOP", "top", 5),
+            (RecorderConfig, "SANDBOX_WATCH_FPS", "fps", 12),
+        ):
+            with self.subTest(key=key), patch.dict(os.environ, {key: "abc"}, clear=True):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(getattr(config.from_env(), field), default)
+                self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+                self.assertIn(key, stderr.getvalue())
+
+
 class SessionTest(unittest.TestCase):
     def test_service_table_desktop_and_headless(self):
         available = Availability(True, True, True, True)
@@ -72,6 +117,49 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(decide(False, True, 0), RestartAction.EXIT)
         self.assertEqual(decide(False, False, 3.99), RestartAction.WAIT)
         self.assertEqual(decide(False, False, 4), RestartAction.RESTART)
+
+    def test_vital_service_exit_status_is_returned(self) -> None:
+        from unittest.mock import Mock
+        from sandboxd.session.services import Service
+
+        for status in (23, 0, -9):
+            with self.subTest(status=status):
+                session = Session(SessionConfig.from_env())
+                vital = Service(session, "fixture", ["fixture"], vital=True)
+                vital.proc = Mock(returncode=status)
+                vital.proc.poll.return_value = status
+                with (
+                    patch.object(session.stopping, "wait", side_effect=[False, True]),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    self.assertEqual(supervise(session, [vital]), status)
+                self.assertIn(f"status {status}", stdout.getvalue())
+
+    def test_vital_service_startup_exit_status_is_returned(self) -> None:
+        from unittest.mock import Mock
+        from sandboxd.session import service
+        from sandboxd.session.services import Service
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            config = replace(SessionConfig.from_env(), runtime=directory, log_dir=directory, desktop=False)
+            session = Session(config)
+            vital = Service(session, "fixture", ["fixture"], vital=True)
+            vital.proc = Mock(returncode=17)
+            vital.proc.poll.return_value = 17
+            with (
+                patch.object(service, "attach_accounts"),
+                patch.object(service, "write_env_file"),
+                patch.object(service, "describe_graphics"),
+                patch.object(service.Availability, "detect", return_value=Availability(False, False, False, False)),
+                patch.object(service, "service_table", return_value=[vital]),
+                patch.object(service, "start_service", return_value=False),
+                patch.object(service.signal, "signal"),
+                patch.object(Path, "unlink"),
+                patch.object(Path, "stat", side_effect=FileNotFoundError),
+                patch.object(Path, "mkdir"),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(service.serve(session), 17)
 
     def test_supervision_retains_backoff_and_vital_exit(self):
         from sandboxd.session.services import Service
@@ -202,6 +290,24 @@ class AccountTest(unittest.TestCase):
 
 
 class UsageTest(unittest.TestCase):
+    def test_memory_missing_or_malformed_meminfo(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            cg = path / "cg"
+            cg.mkdir()
+            config = replace(usage.Config.from_env(), proc=path, cg=cg)
+            for contents in (None, b"MemTotal: broken kB\nMemAvailable: bad kB\n", b"MemTotal: \xff kB\n"):
+                with self.subTest(contents=contents):
+                    if contents is not None:
+                        (path / "meminfo").write_bytes(contents)
+                    self.assertEqual(usage.memory(config), {"mem": 0, "mem_limit": None})
+                    (cg / "memory.current").write_text("123")
+                    self.assertEqual(usage.memory(config), {"mem": 123, "mem_cache": 0, "mem_limit": None})
+                    (cg / "memory.max").write_text("456")
+                    self.assertEqual(usage.memory(config)["mem_limit"], 456)
+                    (cg / "memory.current").unlink()
+                    (cg / "memory.max").unlink()
+
     def test_cgroup_v2_and_proc_fixtures(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

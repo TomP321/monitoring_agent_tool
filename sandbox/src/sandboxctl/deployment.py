@@ -88,18 +88,24 @@ def keys_path(state: Deployment) -> Path:
     return state.path / "secrets" / "api_keys"
 
 
-def read_keys(state: Deployment) -> dict[str, ApiKey]:
+def read_keys(state: Deployment, *, validate: bool = False) -> dict[str, ApiKey]:
     """Read the named deployment API keys."""
     keys = {}
     try:
         with keys_path(state).open(encoding="utf-8") as f:
-            for line in f:
+            for number, line in enumerate(f, 1):
                 line = line.strip()
                 if line and not line.startswith("#"):
                     name, unused_separator, key = line.partition(":")
+                    if validate and (not NAME_RE.fullmatch(name) or not KEY_RE.fullmatch(key)):
+                        raise CliError(f"{keys_path(state)}: invalid API key record on line {number}")
                     keys[name] = ApiKey(name, key)
     except FileNotFoundError:
         pass
+    except UnicodeError as e:
+        if not validate:
+            raise
+        raise CliError(f"{keys_path(state)}: invalid text") from e
     return keys
 
 

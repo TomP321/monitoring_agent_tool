@@ -8,7 +8,7 @@ from pathlib import Path
 from . import configuration
 from .launcher import launcher
 from .models import ID_RE, TaskError, Wire
-from .storage import load, save
+from .storage import load, process_start, save
 
 
 def turn_result(
@@ -152,12 +152,17 @@ def state(d: str | Path, meta: Wire, *, settings: configuration.TaskConfiguratio
                 return {"turn": n, "running": False, "lost": True}
         return {"turn": n, "running": not done, "exit": code}
     if not done:
-        pid = meta["turns"][-1].get("pid")
+        turn = meta["turns"][-1]
+        pid = turn.get("pid")
         alive = False
         if pid:
             try:
                 os.kill(pid, 0)
-                alive = True
+                if "pid_start" in turn:
+                    started = process_start(pid)
+                    alive = started is not None and started == turn["pid_start"]
+                else:
+                    alive = True
             except OSError:
                 alive = False
         if not alive:  # killed, or the machine restarted under it

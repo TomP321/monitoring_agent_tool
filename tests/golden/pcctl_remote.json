@@ -37,7 +37,7 @@
     "files": {
       "in/note.txt": "hello",
       "out/answer.txt": "done\n",
-      "task.json": "{\n \"id\": \"t-20261128-191235-abcd\",\n \"agent\": \"claude\",\n \"model\": \"fixture\",\n \"created\": 1795889555.0,\n \"session\": \"00000000-0000-0000-0000-000000000042\",\n \"turns\": [\n  {\n   \"n\": 1,\n   \"message\": \"Make a report\",\n   \"files_in\": [\n    \"note.txt\"\n   ],\n   \"started\": 1795889555.0,\n   \"pid\": 42\n  }\n ]\n}",
+      "task.json": "{\n \"id\": \"t-20261128-191235-abcd\",\n \"agent\": \"claude\",\n \"model\": \"fixture\",\n \"created\": 1795889555.0,\n \"session\": \"00000000-0000-0000-0000-000000000042\",\n \"turns\": [\n  {\n   \"n\": 1,\n   \"message\": \"Make a report\",\n   \"files_in\": [\n    \"note.txt\"\n   ],\n   \"started\": 1795889555.0,\n   \"pid\": 42,\n   \"pid_start\": 123\n  }\n ]\n}",
       "turn-1.err": "",
       "turn-1.exit": "0\n",
       "turn-1.out": "{\"type\":\"result\",\"result\":\"Finished\",\"session_id\":\"00000000-0000-0000-0000-000000000042\",\"total_cost_usd\":0.01}\n",

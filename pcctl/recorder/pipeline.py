@@ -115,12 +115,12 @@ def play(rec: Recording, description: str) -> None:
 def watch_recording(recorder: Recorder, rec: Recording) -> None:
     """Watch one pipeline and finalize it when it ends."""
     Gst = gst_module()
-    bus = rec.pipeline.get_bus()
     deadline = rec.t0 + rec.limit_s
     next_disk = 0.0
     reason = "error"
     error: str | None = None
     try:
+        bus = rec.pipeline.get_bus()
         while True:
             msg = bus.timed_pop_filtered(100 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
             now = time.monotonic()

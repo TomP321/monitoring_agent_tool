@@ -13,7 +13,7 @@ from . import configuration
 from .launcher import launcher
 from .models import Task, TaskError, Turn, Wire
 from .results import state
-from .storage import load, save, store_files, task_dir
+from .storage import load, process_start, save, store_files, task_dir
 
 PREAMBLE = """\
 [Task {id}, sent to this machine by a remote client{who}.]
@@ -113,7 +113,9 @@ def start_turn(
         start_new_session=True,
         env=env,
     )
-    meta["turns"].append(Turn(n, message[:2000], inputs, time.time(), pid=proc.pid).wire(remote=False))
+    meta["turns"].append(
+        Turn(n, message[:2000], inputs, time.time(), pid=proc.pid, pid_start=process_start(proc.pid)).wire(remote=False)
+    )
     save(d, meta)
     from .. import taskview
 

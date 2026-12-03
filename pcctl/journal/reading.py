@@ -89,40 +89,49 @@ def follow(path: str | Path | None = None, poll: float = 0.3) -> Iterator[Entry]
     """Yield entries appended from now on, forever (survives rotation and a journal that does not exist yet)."""
     path = path or default_path()
     f: TextIO | None = None
+    replacement: TextIO | None = None
     buf = ""
     try:
-        if Path(path).exists():
+        try:
             f = Path(path).open(encoding="utf-8", errors="replace")  # noqa: SIM115 - follow holds the file across yields
             f.seek(0, os.SEEK_END)
+        except FileNotFoundError:
+            pass
         while True:
             if f is None:
-                if Path(path).exists():
+                try:
                     f = Path(path).open(encoding="utf-8", errors="replace")  # noqa: SIM115 - reopen after rotation
                     buf = ""
-                else:
+                except FileNotFoundError:
                     time.sleep(poll)
                     continue
             chunk = f.read()
-            if chunk:
-                buf += chunk
-                *lines, buf = buf.split("\n")
-                for line in lines:
-                    e = parse_line(line)
-                    if e is not None:
-                        yield e
-                continue
-            try:
-                rotated = Path(path).stat().st_ino != os.fstat(f.fileno()).st_ino
-            except OSError:
-                rotated = True
-            if rotated:  # the file we hold was renamed away: start on the new one
+            if not chunk:
+                try:
+                    replacement = Path(path).open(encoding="utf-8", errors="replace")  # noqa: SIM115 - keep the replacement inode
+                except FileNotFoundError:
+                    time.sleep(poll)
+                    continue
+                if os.fstat(replacement.fileno()).st_ino == os.fstat(f.fileno()).st_ino:
+                    replacement.close()
+                    replacement = None
+                    time.sleep(poll)
+                    continue
+                chunk = f.read()
+            buf += chunk
+            *lines, buf = buf.split("\n")
+            if replacement is not None:
                 f.close()
-                f = None
-                continue
-            time.sleep(poll)
+                f, replacement, buf = replacement, None, ""
+            for line in lines:
+                e = parse_line(line)
+                if e is not None:
+                    yield e
     finally:
         if f is not None:
             f.close()
+        if replacement is not None:
+            replacement.close()
 
 
 @dataclass(init=False, slots=True)

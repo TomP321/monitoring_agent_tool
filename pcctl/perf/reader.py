@@ -1,7 +1,9 @@
 """State and sampling of Linux sensors."""
 
 import os
+import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,21 +57,30 @@ class LinuxReader:
         scan_processes(self, now)
 
 
+def read_sensor[**P, T](name: str, fallback: T, read: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """Keep the other sensor readings when one reader fails."""
+    try:
+        return read(*args, **kwargs)
+    except Exception as error:
+        print(f"perf: {name}: {error!r}", file=sys.stderr)
+        return fallback
+
+
 def read_snapshot(reader: LinuxReader) -> Wire:
     """Read one set of sensor readings."""
     now = time.monotonic()
-    current = linux.cpu_ticks()
+    current = read_sensor("cpu ticks", {}, linux.cpu_ticks)
     usage = {key: linux.cpu_usage(ticks, reader.cpu_ticks.get(key)) for key, ticks in current.items()}
     reader.cpu_ticks = current
     if reader.proc_time is None or now - reader.proc_time >= reader.proc_interval:
-        reader.scan_processes(now)
+        read_sensor("processes", None, reader.scan_processes, now)
 
     temps: dict[str, float | None] = {"cpu": None}
     for key, path in reader.temperatures.items():
-        value = number(linux.read(path, 64))
+        value = number(read_sensor(f"temperature {key}", b"", linux.read, path, 64))
         temps[key] = rounded(value / 1000) if value is not None else None
 
-    gpus, gpu_memory = reader.gpu_reader.read()
+    gpus, gpu_memory = read_sensor("gpu", ([], {}), reader.gpu_reader.read)
     for gpu in gpus:
         temps[f"gpu{gpu['index']}"] = gpu["temp_c"]
 
@@ -79,16 +90,20 @@ def read_snapshot(reader: LinuxReader) -> Wire:
             "pct": usage.pop(b"cpu", None),
             "core_max_pct": max((pct for pct in usage.values() if pct is not None), default=None),
             "cores": len(usage) or os.cpu_count(),
-            "load1": number(linux.read("/proc/loadavg").split(b" ", 1)[0]),
-            "freq_mhz": linux.cpu_frequency(reader.frequencies),
+            "load1": number(read_sensor("load", b"", linux.read, "/proc/loadavg").split(b" ", 1)[0]),
+            "freq_mhz": read_sensor("cpu frequency", None, linux.cpu_frequency, reader.frequencies),
             "temp_c": temps.get("cpu"),
         },
-        "mem": linux.memory(),
+        "mem": read_sensor(
+            "memory",
+            dict.fromkeys(("total_mb", "used_mb", "avail_mb", "pct", "swap_used_mb", "swap_total_mb")),
+            linux.memory,
+        ),
         "gpus": gpus,
         "temps": temps,
         "top_cpu": reader.top_cpu,
         "top_mem": reader.top_mem,
-        "top_vram": vram_processes(reader, gpu_memory),
+        "top_vram": read_sensor("vram processes", [], vram_processes, reader, gpu_memory),
     }
 
 

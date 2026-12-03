@@ -39,6 +39,29 @@ def result(answer, files, head="Task t-20261202-150345-2b97 · claude · message
 
 
 class TestJobs(unittest.TestCase):
+    def test_audit_uses_platform_for_every_inspection(self) -> None:
+        from sandboxctl.audit import audit
+
+        with (
+            patch("sandboxctl.audit.discover_engine"),
+            patch("sandboxctl.audit.identity", return_value=[]),
+            patch(
+                "sandboxctl.audit.engine_capture",
+                side_effect=[
+                    Mock(returncode=0, stdout='[{"Config":{"User":"agent"}}]'),
+                    Mock(stdout=""),
+                    Mock(stdout="== end"),
+                    Mock(stdout="123"),
+                ],
+            ) as capture,
+        ):
+            self.assertEqual(audit(Configuration({}), "fixture", platform="linux/arm64"), 0)
+        self.assertEqual(capture.call_count, 4)
+        for call in capture.call_args_list:
+            args = call.args
+            self.assertIn("--platform", args)
+            self.assertEqual(args[args.index("--platform") + 1], "linux/arm64")
+
     def test_ten_jobs_each_with_files_to_check(self):
         self.assertEqual(len(TESTS), 10)
         self.assertEqual(len({t.name for t in TESTS}), 10)
@@ -63,6 +86,18 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(files, [("plot.png", "44.1 KB"), ("solution.md", "2.2 KB")])
         self.assertTrue(answer.startswith("The roots"))
+
+    def test_cubic_root_signs(self) -> None:
+        check = TESTS[0].check
+        self.assertIsNone(check("1.5320888862, 0.3472963553 and −1.8793852416"))
+        self.assertIsNone(check("1.5320888862,0.3472963553,-1.8793852416"))
+        for answer in (
+            "1.5320888862, 0.3472963553 and 1.8793852416",
+            "-1.5320888862, 0.3472963553 and -1.8793852416",
+            "1.5320888862, -0.3472963553 and -1.8793852416",
+        ):
+            with self.subTest(answer=answer):
+                self.assertIsNotNone(check(answer))
 
     def test_missing_empty_and_counted_files(self):
         t = TESTS[7]
@@ -217,6 +252,72 @@ class TestDeployment(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.deployment = Deployment(Path(self.tmp.name))
         self.path = self.deployment.path
+
+    def test_login_none_clears_only_selected_credentials(self) -> None:
+        from sandboxctl.accounts import cmd_login
+        from sandboxctl.options import LoginOptions
+        from sandboxctl.deployment import edit_accounts, read_accounts
+
+        (self.path / ".env").write_text("CLAUDE_LOGIN=subscription\nCODEX_LOGIN=api-key\n")
+        edit_accounts(
+            self.deployment,
+            {
+                "ANTHROPIC_API_KEY": "fixture-claude",
+                "CLAUDE_CODE_OAUTH_TOKEN": "fixture-token",
+                "OPENAI_API_KEY": "fixture-codex",
+                "CODEX_AUTH_JSON": "fixture-auth",
+            },
+        )
+        with patch("sandboxctl.accounts.apply_accounts"):
+            cmd_login(Configuration({}), LoginOptions(dir=str(self.path), agent="claude", method="none", status=False))
+            self.assertEqual(
+                read_accounts(self.deployment),
+                {
+                    "ANTHROPIC_API_KEY": "",
+                    "CLAUDE_CODE_OAUTH_TOKEN": "",
+                    "OPENAI_API_KEY": "fixture-codex",
+                    "CODEX_AUTH_JSON": "fixture-auth",
+                },
+            )
+            cmd_login(Configuration({}), LoginOptions(dir=str(self.path), agent="codex", method="none", status=False))
+        self.assertEqual(read_accounts(self.deployment)["OPENAI_API_KEY"], "")
+        self.assertEqual(read_accounts(self.deployment)["CODEX_AUTH_JSON"], "")
+        self.assertEqual(read_env(self.deployment), {"CLAUDE_LOGIN": "none", "CODEX_LOGIN": "none"})
+
+    def test_key_sync_rejects_malformed_file_and_name(self) -> None:
+        from sandboxctl.common import CliError
+        from sandboxctl.keys import cmd_key
+        from sandboxctl.options import KeyOptions
+
+        (self.path / ".env").touch()
+        path = keys_path(self.deployment)
+        path.parent.mkdir()
+        config = Configuration({"SANDBOX_API_KEY": "a" * 24})
+        args = KeyOptions(dir=str(self.path), action="sync", name="admin")
+        with patch("sandboxctl.keys.reload_proxy") as reload:
+            for malformed in ("no-separator", "bad name:" + "b" * 24, "valid:short"):
+                with self.subTest(malformed=malformed):
+                    path.write_text(malformed + "\n")
+                    with self.assertRaises(CliError):
+                        cmd_key(config, args)
+                    self.assertEqual(path.read_text(), malformed + "\n")
+                    self.assertFalse((self.path / "nginx").exists())
+            path.write_text("valid:" + "b" * 24 + "\n")
+            args.name = "bad name"
+            with self.assertRaises(CliError):
+                cmd_key(config, args)
+            path.write_bytes(b"bad\xff")
+            args.name = "admin"
+            with self.assertRaises(CliError):
+                cmd_key(config, args)
+            self.assertEqual(path.read_bytes(), b"bad\xff")
+            reload.assert_not_called()
+            path.write_text("valid:" + "b" * 24 + "\n")
+            self.assertEqual(cmd_key(config, args), 0)
+            self.assertEqual(
+                read_keys(self.deployment), {"admin": ApiKey("admin", "a" * 24), "valid": ApiKey("valid", "b" * 24)}
+            )
+            reload.assert_called_once()
 
     def test_env_editing(self):
         env = self.path / ".env"

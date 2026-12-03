@@ -28,3 +28,5 @@ process list and warms the utilization and power counters at initialization. The
 loaded only when constructing a real reader. Its dynamic function pointers and return values use
 Any at the ctypes boundary; the required ctypes `_fields_` attributes are library-defined.
 If NVML cannot initialize, the fallback command reports GPU-level readings without process allocations.
+A failed sensor read logs one line and leaves that reading unavailable (or retains the last process
+rankings); the other sensors are sampled independently. An unexpected sample failure does not stop the thread.

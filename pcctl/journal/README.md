@@ -32,6 +32,7 @@ The reader skips malformed lines and lines without a numeric timestamp or operat
   afterward. Successful recording stops are written when the daemon finalizes the recording, not by the request.
 - Observation and lifecycle operations do not count as acts. Lifecycle operations do not count as work in
   summaries; prompts have a separate count. A gap of 900 seconds starts a new activity run.
-- Follow and tail retain the open inode through rotation, then reopen the new file. Incomplete lines are
-  buffered until the next poll.
+- Follow and tail retain the open inode through rotation. Follow opens and compares the replacement inode
+  before draining the old file, so another rotation cannot replace the file it decided to read.
+  Incomplete lines are buffered until the next poll.
 - The ordinary log prints the latest 40 operations unless a period, summary or explicit limit is supplied.

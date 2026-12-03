@@ -68,12 +68,18 @@ def cast_path(d: str | Path, n: int) -> str:
 
 def cast(d: str | Path, n: int, path: str | Path) -> int:
     """Follow turn n into a terminal recording instead of a terminal."""
-    os.environ["COLUMNS"], os.environ["LINES"] = str(CAST_COLS), str(CAST_ROWS)
     folder_name = os.path.basename(os.path.normpath(d))  # noqa: PTH119 - preserve legacy cast titles
     w = CastWriter(path, f"{folder_name} · message {n}")
+    dimensions = {name: os.environ.get(name) for name in ("COLUMNS", "LINES")}
+    os.environ["COLUMNS"], os.environ["LINES"] = str(CAST_COLS), str(CAST_ROWS)
     real, sys.stdout = sys.stdout, typing_cast(TextIO, w)
     try:
         return follow(d, n, 0)
     finally:
         sys.stdout = real
+        for name, value in dimensions.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         w.f.close()

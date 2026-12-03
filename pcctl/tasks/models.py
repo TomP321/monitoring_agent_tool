@@ -46,6 +46,7 @@ class Turn:
     pid: int | None = None
     worker: str | None = None
     exec: str | None = None
+    pid_start: int | None = None
 
     def wire(self, *, remote: bool) -> Wire:
         """Encode the turn, retaining absent fields for the other execution mode."""
@@ -54,4 +55,5 @@ class Turn:
             row.update(worker=self.worker, exec=self.exec)
         else:
             row["pid"] = self.pid
+            row["pid_start"] = self.pid_start
         return row

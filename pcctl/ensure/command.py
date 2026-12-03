@@ -49,11 +49,11 @@ def backup_originals(settings: EnsureConfiguration) -> None:
 def run(settings: EnsureConfiguration, *, quiet: bool = False, check: bool = False) -> Report:
     """Execute the repair steps independently."""
     rep = Report(quiet=quiet, check=check)
-    settings.base.state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     is_throttled, stamp_path, stamps = throttled(settings)
     if is_throttled and not check and quiet:
         return rep
     if not check:
+        settings.base.state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         backup_originals(settings)
     for step in (ensure_link, ensure_systemd, ensure_claude, ensure_codex, ensure_extension, ensure_launcher):
         try:

@@ -29,6 +29,18 @@ def task_dir(tid: str | None, *, settings: configuration.TaskConfiguration | Non
     return d
 
 
+def process_start(pid: int) -> int | None:
+    """Read the process start time in clock ticks since boot."""
+    try:
+        record = Path(f"/proc/{pid}/stat").read_bytes()
+        end = record.rfind(b")")
+        if end < 0:
+            return None
+        return int(record[end + 2 :].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def load(d: str | Path) -> Wire:
     """Read the task metadata document."""
     with (Path(d) / "task.json").open(encoding="utf-8") as f:

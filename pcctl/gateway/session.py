@@ -149,7 +149,14 @@ def handle(session: RemoteServer, msg: object) -> Wire | None:
     session.used = time.monotonic()
     if not isinstance(msg, dict) or "method" not in msg or msg.get("id") is None:
         return None
-    method, params = msg["method"], msg.get("params") or {}
+    method, params = msg["method"], msg.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict) or (
+        method == "tools/call"
+        and (not isinstance(params.get("name"), str) or not isinstance(params.get("arguments", {}), dict))
+    ):
+        return {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params"}}
     if method == "tools/call" and params.get("name") in REMOTE_NAMES:
         return {
             "jsonrpc": "2.0",

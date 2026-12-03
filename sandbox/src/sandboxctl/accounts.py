@@ -117,6 +117,9 @@ def choose_login(
                 else ""
             )
             pending = "codex"
+    else:
+        acc[a.key_var] = ""
+        acc["CLAUDE_CODE_OAUTH_TOKEN" if agent == "claude" else "CODEX_AUTH_JSON"] = ""
     edit_accounts(deployment, acc)
     edit_env(deployment, {a.env: login.value})
     return pending

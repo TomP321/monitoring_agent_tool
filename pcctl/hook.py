@@ -80,6 +80,9 @@ def trace(dump: str | None, *what: object) -> None:
 def main(argv: list[str]) -> int:
     """Run one agent hook, always returning success."""
     event = argv[0] if argv else ""
+    if event in ("-h", "--help"):
+        print("usage: pcctl hook {" + ",".join(activity.EVENTS) + "} < JSON")
+        return 0
     paths = config.path_values()
     state_dir, socket_path = paths["STATE_DIR"], paths["SOCKET"]
     dump = os.path.join(state_dir, "hook-dump")  # noqa: PTH118 - keep pathlib off the hot path

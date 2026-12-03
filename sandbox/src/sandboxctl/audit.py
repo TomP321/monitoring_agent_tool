@@ -101,7 +101,7 @@ def audit(
 
     out(f"Audit of {image}" + (f" ({platform})" if platform else ""))
     plat = ["--platform", platform] if platform else []
-    r = engine_capture(eng, "image", "inspect", image)
+    r = engine_capture(eng, "image", "inspect", *plat, image)
     if r.returncode != 0:
         raise CliError(f"no such image: {image}")
     cfg = json.loads(r.stdout)[0].get("Config") or {}
@@ -114,7 +114,7 @@ def audit(
         ],
     )
     check("runs as an unprivileged user", [] if cfg.get("User") not in ("", "root", "0", None) else ["User is root"])
-    hist = engine_capture(eng, "history", "--no-trunc", "--format", "{{.CreatedBy}}", image).stdout
+    hist = engine_capture(eng, "history", *plat, "--no-trunc", "--format", "{{.CreatedBy}}", image).stdout
     check(
         "no identity of the builder in the image history",
         [f"{w}: found in a build command" for w in ident if w.lower() in hist.lower()],
@@ -159,7 +159,7 @@ def audit(
         f"no trace of the builder's identity ({len(ident)} strings checked: user name, host name, git identity)",
         sections.get("identity", []),
     )
-    size = engine_capture(eng, "image", "inspect", "--format", "{{.Size}}", image).stdout.strip()
+    size = engine_capture(eng, "image", "inspect", *plat, "--format", "{{.Size}}", image).stdout.strip()
     out(
         f"  image size: {int(size) / 1e9:.2f} GB to pull (compressed layers; about four times that unpacked)"
         if size.isdigit()
