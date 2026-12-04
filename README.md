@@ -112,31 +112,28 @@ On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 1
 The sandbox, from a client's request to the containers that do the work:
 
 ```mermaid
-flowchart LR
+flowchart TD
     client["MCP client<br>Claude Code, Codex, Claude Desktop"]
 
     subgraph always["Always on: started by deploy.sh or sandboxctl start"]
-        proxy["proxy<br>nginx: HTTPS, API key"]
-        gateway["sandbox<br>MCP gateway"]
-        launcher["launcher<br>the only one that talks to Docker"]
-        monitor["monitor<br>copies everything, read-only"]
+        direction LR
+        proxy["proxy<br>HTTPS, API key"] --> gateway["sandbox<br>MCP gateway"]
+        gateway -- "asks for a container" --> launcher["launcher<br>talks to Docker"]
+        monitor["monitor<br>read-only copy"]
     end
 
     subgraph demand["Created on demand, removed when idle"]
-        sessionA["container of session A<br>shell, files, desktop"]
-        sessionB["container of session B"]
-        task["container of a task<br>Claude Code or Codex at work"]
+        direction LR
+        sessionA["session A<br>shell, files, desktop"]
+        sessionB["session B<br>shell, files, desktop"]
+        task["task<br>Claude Code or Codex"]
     end
 
-    disk[("records/ and sessions/<br>on the host")]
+    disk[("records/, sessions/<br>on the host")]
 
     client -- "POST /mcp + API key" --> proxy
-    proxy --> gateway
-    proxy -- "/monitor/" --> monitor
-    gateway -- "first shell, files or desktop call; task" --> launcher
-    launcher -- "creates and removes" --> demand
-    gateway -- "calls of session A" --> sessionA
-    gateway -- "calls of session B" --> sessionB
+    launcher -- "creates, removes" --> demand
+    gateway -- "calls of each session" --> sessionA & sessionB
     demand -. "journal, video, usage" .-> monitor
     monitor --> disk
 ```
