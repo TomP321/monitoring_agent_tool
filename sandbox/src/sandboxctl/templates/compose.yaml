@@ -22,7 +22,7 @@ services:
       - ./secrets/gateway:/etc/sandbox/keys:ro
       - ./secrets/launcher:/etc/sandbox/launcher:ro
     tmpfs:
-      - /run/user/1000:uid=1000,gid=1000,mode=0700
+      - /run/user/10001:uid=10001,gid=10001,mode=0700
       - /tmp:mode=1777
     shm_size: 2gb                       # browsers and 3D applications use shared memory
     expose:

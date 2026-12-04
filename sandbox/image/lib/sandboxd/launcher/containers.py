@@ -107,6 +107,7 @@ def gpu_request(gpu: str) -> list[Document]:
 
 def create(state: Launcher, tid: str, key: str | None = None) -> None:
     """Create the worker container."""
+    runtime = f"/run/user/{state.config.uid}"
     env = list(state.config.pass_env)
     mounts = [
         {
@@ -134,10 +135,10 @@ def create(state: Launcher, tid: str, key: str | None = None) -> None:
                 "VolumeOptions": {"Subpath": tid},
             }
         )
-        health = ["CMD-SHELL", "test -S /run/user/1000/pcctl/daemon.sock"]
+        health = ["CMD-SHELL", f"test -S {runtime}/pcctl/daemon.sock"]
     host: Document = {
         "Mounts": mounts,
-        "Tmpfs": {"/run/user/1000": "uid=1000,gid=1000,mode=0700", "/tmp": "mode=1777"},
+        "Tmpfs": {runtime: f"uid={state.config.uid},gid={state.config.gid},mode=0700", "/tmp": "mode=1777"},
         "ShmSize": size(state.config.shm),
         "NetworkMode": session_network(state, tid) if is_session(tid) else state.config.network,
         "RestartPolicy": {"Name": "no"},
@@ -201,7 +202,7 @@ def ready(state: Launcher, tid: str) -> bool | Document | None:
     test = (
         ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"]
         if is_session(tid)
-        else ["test", "-S", "/run/user/1000/pcctl/daemon.sock"]
+        else ["test", "-S", f"/run/user/{state.config.uid}/pcctl/daemon.sock"]
     )
     try:
         unused_exec_id, execution = exec_in(state, tid, test, detach=False, timeout=10)

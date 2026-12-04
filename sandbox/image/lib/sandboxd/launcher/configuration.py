@@ -59,8 +59,8 @@ class Config:
     main_service: str
     sessions_log: str
 
-    uid: int = 1000
-    gid: int = 1000
+    uid: int = 10001
+    gid: int = 10001
     pass_env: tuple[str, ...] = ()
 
     @classmethod

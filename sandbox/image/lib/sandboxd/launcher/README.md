@@ -64,6 +64,9 @@ External paths retain their original spelling for logs, environment and literal 
   120 seconds. The reaper checks every 10 seconds and periodically removes orphan session networks.
 - Worker homes persist across replies; the first start prepares the task mount and account files. Login copies
   are synchronized using the newest renewable login, including before removal or a later reply. New volumes
-  are assigned to the agent user (UID/GID 1000).
+  are assigned to the agent user (UID/GID 10001), matching the VPS host user `riskapp` so the host can manage
+  the files. Prepare the host once with `setup.sh` as root, then run `deploy.sh` as `riskapp`. Worker tmpfs and
+  readiness checks use the configured identity. On start, an existing worker home with a mismatched owner
+  is recursively reassigned without following symlinks, retaining its contents.
 - Tasks use their shared worker network; sessions use a separate network and their own gateway connection.
   Worker resources and container requests retain the existing format, including CDI or NVIDIA GPU requests.

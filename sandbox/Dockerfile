@@ -165,7 +165,7 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/conda
     BASH_ENV=/etc/sandbox/bashenv.sh
 
 # --- the user the agents work as ------------------------------------------------------------------------------
-ARG AGENT_UID=1000
+ARG AGENT_UID=10001
 ARG AGENT_SUDO=1
 RUN set -eux; \
     if getent passwd "$AGENT_UID" >/dev/null; then userdel -r "$(getent passwd "$AGENT_UID" | cut -d: -f1)" 2>/dev/null || true; fi; \
@@ -206,7 +206,7 @@ ENV PATH=/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/
 # compose.gpu.yaml, or `docker run --gpus all`).
 
 FROM os-${VARIANT} AS final
-ARG AGENT_UID=1000
+ARG AGENT_UID=10001
 
 # --- pcctl and the sandbox's own programs ---------------------------------------------------------------------
 COPY bin /opt/pcctl/bin

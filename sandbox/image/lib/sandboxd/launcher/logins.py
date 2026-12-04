@@ -85,6 +85,10 @@ def prepare_home(state: Launcher, tid: str) -> Path:
     home = Path(state.config.workers) / tid
     first = not home.is_dir()
     home.mkdir(exist_ok=True, parents=True)
+    owner = home.stat()
+    if not first and (owner.st_uid, owner.st_gid) != (state.config.uid, state.config.gid):
+        for path in home.rglob("*"):
+            os.chown(path, state.config.uid, state.config.gid, follow_symlinks=False)
     os.chown(home, state.config.uid, state.config.gid)
     if not is_session(tid):
         (home / "work" / "tasks" / tid).mkdir(exist_ok=True, parents=True)

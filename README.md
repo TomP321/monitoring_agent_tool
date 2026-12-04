@@ -41,10 +41,15 @@ The same as a Docker machine for agents, with its own commands ([sandbox/](sandb
 
 ```
 curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/setup.sh
 curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh
 python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
-bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org      # a VPS without a graphics card
+bash setup.sh root@VPS                                    # prepare a VPS once
+bash deploy.sh riskapp@VPS --domain sandbox.example.org --email you@example.org      # a VPS without a graphics card
 ```
+
+On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 10001 matches the containers’
+`agent` user so the deployment files are owned by the host user.
 
 ## How it works
 

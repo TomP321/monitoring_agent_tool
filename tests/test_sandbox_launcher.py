@@ -191,6 +191,40 @@ class LauncherTest(unittest.TestCase):
         os.makedirs(os.path.join(self.tasks, tid))
         open(os.path.join(self.tasks, tid, "turn-1.prompt"), "w").write("hi")
 
+    def test_runtime_paths_follow_configured_uid_and_gid(self):
+        from sandboxd.launcher.containers import create, ready
+
+        state = Launcher(replace(self.m.config, uid=12345, gid=12346))
+        tid = "t-20261201-002731-fd9b"
+        create(state, tid)
+        body = self.state["created"][-1]
+        self.assertEqual(
+            body["HostConfig"]["Tmpfs"], {"/run/user/12345": "uid=12345,gid=12346,mode=0700", "/tmp": "mode=1777"}
+        )
+        self.assertEqual(body["Healthcheck"]["Test"], ["CMD-SHELL", "test -S /run/user/12345/pcctl/daemon.sock"])
+        self.assertTrue(ready(state, tid))
+        self.assertEqual(self.state["execs"][-1], ["test", "-S", "/run/user/12345/pcctl/daemon.sock"])
+        create(state, "s-aa136373-d463-4ebf-b05a-0d1426fce718", "key")
+        self.assertEqual(self.state["created"][-1]["HostConfig"]["Tmpfs"], body["HostConfig"]["Tmpfs"])
+
+    def test_old_worker_home_gets_its_contents_back(self):
+        from pathlib import Path
+        from sandboxd.launcher.logins import prepare_home
+
+        tid = "t-20261201-002731-fd9b"
+        home = Path(self.workers) / tid
+        home.mkdir()
+        existing = home / "existing"
+        existing.write_text("keep me")
+        alias = home / "link"
+        alias.symlink_to(existing)
+        state = Launcher(replace(self.m.config, uid=os.getuid() + 1, gid=os.getgid() + 1))
+        with patch("sandboxd.launcher.logins.os.chown") as chown:
+            prepare_home(state, tid)
+        chown.assert_any_call(existing, state.config.uid, state.config.gid, follow_symlinks=False)
+        chown.assert_any_call(alias, state.config.uid, state.config.gid, follow_symlinks=False)
+        self.assertEqual(existing.read_text(), "keep me")
+
     def test_worker_is_marked_starting_before_creation(self):
         from sandboxd.launcher.containers import create
 
@@ -440,8 +474,9 @@ class LauncherContractTest(unittest.TestCase):
                 patch("sandboxd.launcher.docker.UnixConnection", FakeConnection),
                 patch("time.time", return_value=1796040000.0),
                 patch("secrets.token_urlsafe", return_value="fixture-session-key-000000000000"),
+                patch("os.chown"),
             ):
-                launcher = Launcher(replace(Config.from_env(), uid=os.getuid(), gid=os.getgid(), start_timeout=5))
+                launcher = Launcher(replace(Config.from_env(), start_timeout=5))
                 result = contract_snapshot(root, launcher, make_handler(launcher))
             expected = json.loads((Path(ROOT) / "tests/golden/sandbox_launcher.json").read_text())
             # The Date header uses GMT; all variable timestamps and the session key are fixed.

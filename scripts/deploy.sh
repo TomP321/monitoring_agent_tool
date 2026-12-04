@@ -21,16 +21,14 @@ add_chk() { CHK_NAME+=("$1"); CHK_STATUS+=("$2"); CHK_DETAIL+=("$3"); }
 
 usage() {
     cat >&2 <<EOF
-Usage: $0 [USER@VPS] [--domain D --email E] [--headless] [--dir DIR] [--user NAME] [--no-firewall] [--no-test]
+Usage: $0 [USER@VPS] [--domain D --email E] [--headless] [--dir DIR] [--no-test]
           [any option of sandboxctl init]
 
-  USER@VPS        run it there from your computer (root@VPS: setup.sh first, then the deploy as --user)
+  USER@VPS        run it there from your computer (prepare the host with setup.sh as root first)
   --domain D      the sandbox's host name, with a Let's Encrypt certificate for --email E;
                   without it: the VPS's IP address and a certificate of the sandbox's own CA
   --headless      the image without the desktop (less memory, no screen video)
   --dir DIR       where the sandbox goes (default ~/sandbox)
-  --user NAME     as root: the user that runs the sandbox (default sandbox)
-  --no-firewall   as root: passed to setup.sh
   --no-test       skip sandboxctl test --quick at the end
   anything else goes to sandboxctl init (--claude api-key, --codex none, --name ...)
 
@@ -47,38 +45,36 @@ is_zipapp() {
     [[ -f "$1" ]] && python3 -c 'import sys, zipfile; sys.exit(not zipfile.is_zipfile(sys.argv[1]))' "$1"
 }
 
-# From your computer: copy the scripts and sandboxctl there, and run this script on the VPS.
+refuse_root() {
+    fail "prepare the host with setup.sh as root, then deploy as riskapp"
+    exit 1
+}
+
+# From your computer: copy deploy.sh and sandboxctl there to run the deployment on the VPS.
 remote() {
     local target="$1"; shift
+    [[ "${target%%@*}" != root ]] || refuse_root
     local files=("$0")
-    [[ -f "$HERE/setup.sh" ]] && files+=("$HERE/setup.sh")
     is_zipapp "$HERE/sandboxctl" && files+=("$HERE/sandboxctl")
     scp -q "${files[@]}" "$target:"
     # shellcheck disable=SC2029
     exec ssh -t "$target" "$(key_env) bash deploy.sh $(printf '%q ' "$@")"
 }
 
-# As root: prepare the VPS with setup.sh, then deploy as the user it made.
-as_root() {
-    local setup="$HERE/setup.sh"
-    [[ -f "$setup" ]] || { setup="$(mktemp)"; curl -fsSL -o "$setup" "$RELEASE/setup.sh"; }
-    bash "$setup" --user "$USER_NAME" "${SETUP_ARGS[@]}"
-    local home
-    home="$(getent passwd "$USER_NAME" | cut -d: -f6)"
-    install -m 755 -o "$USER_NAME" "$0" "$home/deploy.sh"
-    is_zipapp "$HERE/sandboxctl" && install -m 755 -o "$USER_NAME" "$HERE/sandboxctl" "$home/sandboxctl"
-    cd "$home"
-    exec runuser -u "$USER_NAME" -- env HOME="$home" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
-        OPENAI_API_KEY="${OPENAI_API_KEY:-}" bash "$home/deploy.sh" "${DEPLOY_ARGS[@]}"
-}
-
 requirements() {
     sec "Requirements"
+    if [[ "$(id -u)" == 10001 ]]; then
+        ok "user $(id -un) (UID 10001)"
+        add_chk "user" "PASS" "UID 10001"
+    else
+        wrn "files of the sandbox will belong to 10001, not to this user"
+        add_chk "user" "WARN" "UID $(id -u), expected 10001"
+    fi
     if docker info >/dev/null 2>&1; then
         ok "Docker $(docker version --format '{{.Server.Version}}')"
         add_chk "docker" "PASS" "reachable"
     else
-        fail "$(id -un) cannot use Docker: run this script as root once (it runs setup.sh)"
+        fail "$(id -un) cannot use Docker: prepare the host with setup.sh as root, then deploy as riskapp"
         add_chk "docker" "FAIL" "not reachable"
         return 1
     fi
@@ -182,21 +178,19 @@ summary() {
 main() {
     T0="$(date +%s)"
     if [[ "${1:-}" == *@* ]]; then remote "$@"; fi
-    DIR="$HOME/sandbox"; DOMAIN=""; USER_NAME=sandbox; TEST=1
-    INIT_ARGS=(); SETUP_ARGS=(); DEPLOY_ARGS=()
+    if [[ "${1:-}" != --help && "${1:-}" != -h && "$(id -u)" == 0 ]]; then refuse_root; fi
+    DIR="$HOME/sandbox"; DOMAIN=""; TEST=1
+    INIT_ARGS=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --dir) DIR="${2:?--dir needs a folder}"; DEPLOY_ARGS+=("$1" "$2"); shift ;;
-            --domain) DOMAIN="${2:?--domain needs a name}"; DEPLOY_ARGS+=("$1" "$2"); shift ;;
-            --user) USER_NAME="${2:?--user needs a name}"; shift ;;
-            --no-firewall) SETUP_ARGS+=("$1") ;;
-            --no-test) TEST=0; DEPLOY_ARGS+=("$1") ;;
+            --dir) DIR="${2:?--dir needs a folder}"; shift ;;
+            --domain) DOMAIN="${2:?--domain needs a name}"; shift ;;
+            --no-test) TEST=0 ;;
             -h | --help) usage 0 ;;
-            *) INIT_ARGS+=("$1"); DEPLOY_ARGS+=("$1") ;;
+            *) INIT_ARGS+=("$1") ;;
         esac
         shift
     done
-    if [[ "$(id -u)" == 0 ]]; then as_root; fi
     if requirements && sandbox; then
         checks
         connect

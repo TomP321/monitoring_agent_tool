@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import shlex
-import shutil
 import time
 from pathlib import Path
 
@@ -15,11 +14,16 @@ from .deployment import deployment_from_dir, edit_env, read_env
 from .engine import compose, discover_engine, engine_call, engine_capture
 from .images import IMAGE_TAG, PUBLIC_IMAGE, PUBLIC_REPO, pick_image
 from .options import DirectoryOptions, LogsOptions, RemoveOptions, UpgradeOptions
+from .ownership import check_ownership, migrate_ownership, remove_directory
 
 
 def start(configuration: Configuration, d: Path, timeout: int = 300) -> bool:
     """Start a deployment and wait for readiness."""
     out("Starting the sandbox (the first time the image is downloaded: a few minutes)...")
+    plan = check_ownership(configuration, d)
+    if plan.runtime is not None:
+        stop_old_identity(configuration, d)
+    migrate_ownership(plan, configuration, d)
     if compose(configuration, d, "up", "-d", interactive_io=True) != 0:
         raise CliError(
             f"docker compose up failed; see above. Retry with: cd {shlex.quote(str(d))} && docker compose up -d"
@@ -106,6 +110,16 @@ def worker_containers(configuration: Configuration, env: dict[str, str]) -> list
     return engine_capture(
         discover_engine(configuration), "ps", "-aq", "--filter", f"label=sandbox.worker.project={name}"
     ).stdout.split()
+
+
+def stop_old_identity(configuration: Configuration, d: Path) -> None:
+    """Stop services and workers using the previous runtime identity."""
+    stopped = compose(configuration, d, "stop", "sandbox", "monitor", "launcher")
+    if stopped.returncode != 0:
+        raise CliError(f"cannot stop the old sandbox in {d}: {stopped.stderr.strip()}")
+    workers = worker_containers(configuration, read_env(deployment_from_dir(str(d))))
+    if workers and engine_capture(discover_engine(configuration), "rm", "-f", *workers).returncode != 0:
+        raise CliError(f"cannot stop workers using the old identity in {d}")
 
 
 def cmd_start(configuration: Configuration, args: DirectoryOptions) -> int:
@@ -203,7 +217,7 @@ def cmd_remove(configuration: Configuration, args: RemoveOptions) -> int:
     ).stdout.split()
     if nets:
         engine_capture(discover_engine(configuration), "network", "rm", *nets)
-    shutil.rmtree(d)
+    remove_directory(configuration, d, env.get("SANDBOX_IMAGE", ""))
     out(f"Sandbox '{name}' removed: containers, volumes and {d}.")
     return 0
 

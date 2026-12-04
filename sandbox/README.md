@@ -7,8 +7,13 @@ Needs Docker and Python 3.
 
 ```
 curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/setup.sh     # only for a VPS
 curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh     # only for a VPS
 ```
+
+For a VPS, first run `bash setup.sh root@VPS` once to prepare the host, then deploy as `riskapp`.
+The host user and group `riskapp` and the image user and group `agent` share UID/GID 10001, so the host user
+can manage files written by the containers. Local desktop installations can continue to use their own user.
 
 Create it, in the version for your machine ([details](docs/machines/README.md)):
 
@@ -17,7 +22,7 @@ Create it, in the version for your machine ([details](docs/machines/README.md)):
 | MacBook with Apple Silicon | `python3 sandboxctl init ~/sandbox --local` |
 | x86_64 | `python3 sandboxctl init ~/sandbox --local` |
 | x86_64 with an NVIDIA card (CUDA) | `python3 sandboxctl init ~/sandbox --local --cuda` |
-| VPS without a graphics card | `bash deploy.sh root@VPS --domain sandbox.example.org --email you@example.org` ([deploy.sh](../scripts/deploy.sh)) |
+| VPS without a graphics card | `bash deploy.sh riskapp@VPS --domain sandbox.example.org --email you@example.org` ([deploy.sh](../scripts/deploy.sh)) |
 
 Add `--headless` to any of them for the version without the desktop. Then:
 

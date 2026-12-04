@@ -536,3 +536,225 @@ class ProxyCertificateRepairTest(unittest.TestCase):
     def test_running_proxy_is_left_alone(self):
         calls = self.run_repair(local_ca=True, state="running")
         self.assertFalse([c for c in calls if c[0] in ("logs", "stop", "run", "up")])
+
+
+class OwnershipMigrationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+        (self.d / ".env").write_text("SANDBOX_NAME=fixture\nSANDBOX_IMAGE=fixture:cpu\n")
+        (self.d / "compose.yaml").write_text("tmpfs:\n  - /run/user/1000:uid=1000,gid=1000,mode=0700\n")
+        for folder in ("records", "sessions", "test-results"):
+            (self.d / folder).mkdir()
+        self.configuration = Configuration({})
+
+    def fake_compose(self, owners, chown_result=0):
+        calls = []
+
+        def compose(configuration, directory, *args, **kwargs):
+            self.assertEqual(directory, self.d)
+            calls.append(args)
+            if kwargs.get("interactive_io"):
+                return chown_result
+            return subprocess.CompletedProcess(args, 0, "\n".join(owners) + "\n", "")
+
+        return compose, calls
+
+    def test_migration_checks_tops_and_changes_only_mismatched_trees(self):
+        from sandboxctl import ownership
+
+        compose, calls = self.fake_compose(
+            ["10001:10001", "1000:1000", "10001:10001", "1000:1000", "10001:10001", "1000:1000", "10001:1000"]
+        )
+        with patch.object(ownership, "compose", compose), patch.object(ownership, "out") as out:
+            ownership.migrate_ownership(
+                ownership.check_ownership(self.configuration, self.d), self.configuration, self.d
+            )
+        prefix = (
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "--user",
+            "root",
+            "--volume",
+            "fixture_workers:/workers",
+            "--volume",
+            f"{self.d}/records:/ownership/records",
+            "--volume",
+            f"{self.d}/sessions:/ownership/sessions",
+            "--volume",
+            f"{self.d}/test-results:/ownership/test-results",
+        )
+        self.assertEqual(calls[0][: len(prefix)], prefix)
+        self.assertEqual(
+            calls[0][-6:],
+            (
+                "/home/agent",
+                "/home/agent/work/tasks",
+                "/workers",
+                "/ownership/records",
+                "/ownership/sessions",
+                "/ownership/test-results",
+            ),
+        )
+        self.assertEqual(
+            calls[1],
+            prefix
+            + (
+                "--entrypoint",
+                "chown",
+                "sandbox",
+                "-hR",
+                "10001:10001",
+                "/home/agent",
+                "/workers",
+                "/ownership/sessions",
+                "/ownership/test-results",
+            ),
+        )
+        out.assert_called_once()
+        self.assertIn("/run/user/10001:uid=10001,gid=10001", (self.d / "compose.yaml").read_text())
+
+    def test_matching_owners_do_not_trigger_chown(self):
+        from sandboxctl import ownership
+
+        (self.d / "test-results").rmdir()
+        for owner in ("10001:10001", "1000:1000"):
+            with self.subTest(owner=owner):
+                compose, calls = self.fake_compose([owner] * 6)
+                with patch.object(ownership, "compose", compose), patch.object(ownership, "out") as out:
+                    ownership.migrate_ownership(
+                        ownership.check_ownership(self.configuration, self.d), self.configuration, self.d
+                    )
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("/ownership/test-results", calls[0])
+                out.assert_not_called()
+                uid = owner.split(":")[0]
+                self.assertIn(f"/run/user/{uid}:uid={uid},gid={uid}", (self.d / "compose.yaml").read_text())
+
+    def test_failed_chown_stops_before_up(self):
+        from sandboxctl import lifecycle, ownership
+        from sandboxctl.common import CliError
+
+        compose, calls = self.fake_compose(["10001:10001"] + ["1000:1000"] * 6, chown_result=1)
+        with (
+            patch.object(ownership, "compose", compose),
+            patch.object(lifecycle, "compose") as up,
+            patch.object(lifecycle, "stop_old_identity"),
+        ):
+            with self.assertRaisesRegex(CliError, "cannot change sandbox file ownership"):
+                lifecycle.start(self.configuration, self.d)
+        up.assert_not_called()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/run/user/1000:", (self.d / "compose.yaml").read_text())
+
+    def test_upgrade_migrates_before_up(self):
+        from sandboxctl import lifecycle, ownership
+        from sandboxctl.options import UpgradeOptions
+
+        calls = []
+
+        def fake_compose(configuration, directory, *args, **kwargs):
+            calls.append(args)
+            if args[0] == "run" and "--entrypoint" in args and "sh" in args:
+                self.assertIn("SANDBOX_IMAGE=new:cpu", (directory / ".env").read_text())
+                return subprocess.CompletedProcess(args, 0, "10001:10001\n" + "1000:1000\n" * 6, "")
+            if kwargs.get("interactive_io"):
+                return 0
+            return subprocess.CompletedProcess(args, 0, "sandbox healthy", "")
+
+        with (
+            patch.object(ownership, "compose", fake_compose),
+            patch.object(lifecycle, "compose", fake_compose),
+            patch.object(lifecycle, "discover_engine"),
+            patch.object(lifecycle, "engine_call", return_value=0),
+            patch.object(lifecycle, "worker_containers", return_value=[]),
+            patch.object(lifecycle, "repair_proxy_certificate"),
+        ):
+            self.assertEqual(
+                lifecycle.cmd_upgrade(self.configuration, UpgradeOptions(dir=str(self.d), image="new:cpu")), 0
+            )
+        self.assertEqual([call[0] for call in calls], ["run", "stop", "run", "up", "ps"])
+        self.assertEqual(calls[1], ("stop", "sandbox", "monitor", "launcher"))
+        self.assertIn("chown", calls[2])
+        self.assertIn("/run/user/10001:", (self.d / "compose.yaml").read_text())
+
+    def test_remove_uses_image_only_if_normal_removal_fails(self):
+        from sandboxctl import lifecycle, ownership
+        from sandboxctl.options import RemoveOptions
+
+        args = RemoveOptions(dir=str(self.d), yes=True)
+        for blocked in (False, True):
+            with (
+                self.subTest(blocked=blocked),
+                patch.object(lifecycle, "worker_containers", return_value=[]),
+                patch.object(lifecycle, "compose", return_value=0) as compose,
+                patch.object(lifecycle, "discover_engine"),
+                patch.object(lifecycle, "engine_capture", return_value=subprocess.CompletedProcess([], 0, "", "")),
+                patch.object(ownership, "discover_engine"),
+                patch.object(ownership, "engine_call", return_value=0) as call,
+                patch.object(
+                    ownership.shutil, "rmtree", side_effect=[PermissionError(), None] if blocked else [None]
+                ) as remove,
+            ):
+                self.assertEqual(lifecycle.cmd_remove(self.configuration, args), 0)
+                compose.assert_called_once_with(
+                    self.configuration, self.d, "down", "-v", "--remove-orphans", interactive_io=True
+                )
+                self.assertEqual(remove.call_count, 2 if blocked else 1)
+                if blocked:
+                    self.assertEqual(
+                        call.call_args.args[1:],
+                        (
+                            "run",
+                            "--rm",
+                            "--user",
+                            "root",
+                            "--entrypoint",
+                            "find",
+                            "--volume",
+                            f"{self.d}:/deployment",
+                            "fixture:cpu",
+                            "/deployment",
+                            "-mindepth",
+                            "1",
+                            "-delete",
+                        ),
+                    )
+                else:
+                    call.assert_not_called()
+
+    def test_init_chowns_output_directories_to_new_uid_when_root(self):
+        from sandboxctl.cli import main
+
+        target = self.d / "new"
+        with (
+            patch.dict(os.environ, {"SANDBOX_DOCKER": "/bin/false"}),
+            patch("sandboxctl.init.os.getuid", return_value=0),
+            patch("sandboxctl.init.os.chown") as chown,
+        ):
+            self.assertEqual(
+                main(
+                    [
+                        "init",
+                        str(target),
+                        "--domain",
+                        "example.org",
+                        "--email",
+                        "a@example.org",
+                        "--claude",
+                        "none",
+                        "--codex",
+                        "none",
+                        "--no-start",
+                    ]
+                ),
+                0,
+            )
+        self.assertEqual(
+            [call.args for call in chown.call_args_list],
+            [(target / "records", 10001, 10001), (target / "sessions", 10001, 10001)],
+        )
+        self.assertIn("/run/user/10001:uid=10001,gid=10001", (target / "compose.yaml").read_text())

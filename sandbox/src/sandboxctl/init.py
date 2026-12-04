@@ -186,8 +186,8 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         path = d / sub
         path.mkdir(parents=True, exist_ok=True)
         if os.getuid() == 0:
-            os.chown(path, 1000, 1000)
-        elif os.getuid() != 1000:
+            os.chown(path, 10001, 10001)
+        elif os.getuid() != 10001:
             (path).chmod(0o777)
     pending = [
         p

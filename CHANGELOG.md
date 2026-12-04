@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Changed
+- Breaking: the image's agent user and group now use UID/GID 10001 instead of 1000.
+- Breaking: `setup.sh` prepares the VPS as root once (including remote `root@VPS`); `deploy.sh` deploys
+  separately as `riskapp`. Neither script starts the other.
+- Breaking: the VPS host account and group are named `riskapp` and use UID/GID 10001, matching the
+  containers so the host user owns their output files.
+- `sandboxctl start` and `upgrade` migrate mismatched persistent volumes and output directories to the
+  selected image's UID/GID and update old runtime tmpfs entries before starting; existing worker homes
+  retain their contents. `remove` uses the deployment image as root to delete files the caller cannot.
+
 ## 1.5.0
 
 The whole repository is rewritten to typed, modular Python that follows [`CLAUDE.md`](CLAUDE.md), with every

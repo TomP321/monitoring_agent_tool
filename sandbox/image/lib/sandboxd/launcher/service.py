@@ -81,7 +81,8 @@ def serve(state: Launcher) -> int:
         state.config.workers,
     ):
         try:
-            if Path(root).stat().st_uid != state.config.uid:
+            owner = Path(root).stat()
+            if (owner.st_uid, owner.st_gid) != (state.config.uid, state.config.gid):
                 os.chown(root, state.config.uid, state.config.gid)
         except OSError as e:
             say(f"cannot give {root} to the agent user: {e}")

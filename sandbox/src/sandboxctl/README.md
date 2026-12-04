@@ -26,6 +26,7 @@ The checkout [launcher](../../sandboxctl) and the zipapp call `__main__.entrypoi
 - `keys`: API key changes and proxy reload.
 - `connect`: client instructions and local certificate retrieval.
 - `lifecycle`: start, stop, status, logs, upgrade and removal.
+- `ownership`: check and migrate persistent owners, update the runtime tmpfs, and remove inaccessible files.
 - `templates`: resources embedded in the zipapp.
 - `testing`: [remote checks and fixture jobs](testing/README.md).
 
@@ -55,7 +56,16 @@ Deployment settings are rendered from CLI options and defaults; see the [deploy 
   and rejects malformed names or values in the source key list before changing any of the files.
 - The deployment name is the Compose project name: duplicate names would share containers and volumes.
   Local deployments use loopback and a local CA; preferred ports are 443/80, falling back from 8443/8080.
-  Port probes tolerate unavailable IPv6 and unprivileged low ports. Monitor directories are writable by UID 1000.
+  Port probes tolerate unavailable IPv6 and unprivileged low ports. Monitor directories are writable by UID 10001.
+  On a VPS, prepare the host as root with `setup.sh`, then deploy as `riskapp` (UID/GID 10001) so the host user
+  owns the files written by the image user.
+- Before Compose starts, a root one-off container of the selected image checks the top-level UID/GID of
+  home, tasks, workers and existing records, sessions and test-results directories. A second one-off container
+  recursively changes only mismatched trees to the image user (10001:10001 in the new image), without following
+  symlinks. When the runtime identity changes, stop the old services and worker containers first, so they
+  cannot write more files with the previous UID. Update the old runtime tmpfs entry to match the image.
+  Removal attempts normal
+  deletion after Compose down; on a permission error the same image deletes the remaining files as root.
 - Worker memory on engines below 24 GiB is half available memory, clamped to 2–8 GiB; the count is the number
   that fits plus one, clamped to 1–6 for tasks and sessions. Above that threshold (or with no available engine),
   omit overrides. Removing or upgrading workers preserves their home volumes unless removing the deployment.
