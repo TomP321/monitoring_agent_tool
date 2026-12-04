@@ -107,6 +107,9 @@ bash deploy.sh riskapp@VPS      # first run creates .env; fill it on the VPS, th
 On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 10001 matches the containers’
 `agent` user so the deployment files are owned by the host user.
 
+How its two default agents, Claude Code with Opus 5.5 and Codex with GPT-6.2 Sol, do on ten real jobs (time,
+cost, quality, and each job sped up): [benchmark/](benchmark/README.md).
+
 ## Architecture
 
 The sandbox, from a client's request to the containers that do the work. Thick border: the four services that
@@ -178,6 +181,7 @@ Details: [the services](sandbox/docs/README.md#what-it-is), [containers](sandbox
 | Settings, logs, uninstall, tests | [docs](docs/README.md#settings), [`pcctl/configuration.py`](pcctl/configuration.py) |
 | MCP server (stdio and HTTP) | [`pcctl/mcp/README.md`](pcctl/mcp/README.md), [`pcctl/gateway/README.md`](pcctl/gateway/README.md) |
 | The Docker sandbox | [sandbox/](sandbox/README.md) |
+| Benchmark: the default models on ten real jobs, time, cost, quality | [benchmark/](benchmark/README.md) |
 | Security: what is protected and what is not | [SECURITY.md](SECURITY.md) |
 | Contributing, releases, changes | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) |
 

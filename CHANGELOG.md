@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Added
+- `benchmark/`: the ten jobs of `sandboxctl test` done by the default models (Claude Code with Opus 5.5,
+  Codex with GPT-6.2 Sol): time, cost at API prices, a blind quality review, each job as a sped-up GIF, and the
+  ten task texts. The README has an architecture map of the sandbox.
+
 Changed
 - The repository is now `TomP321/pcctl` (GitHub redirects the old address). The README shows a GIF of a real
   run under each command.

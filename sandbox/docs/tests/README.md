@@ -36,8 +36,9 @@ On a headless image the jobs ask for the batch equivalent instead of opening the
 Results: one `ok` / `FAIL` line per job; answers in `DIR/test-results/`; the files, video and logs in
 `DIR/sessions/<session>/` (the session of each job is in `summary.md`). Exit status 0 when all passed.
 
-Cost: the jobs run on the sandbox's account. Measured: 8 minutes and about $2 at API prices with Claude Sonnet
-(three at a time); about 30 minutes and $9 with Claude Opus, 17 minutes and $1.2 with GPT-6.2 Sol (one at a time).
+Cost: the jobs run on the sandbox's account. With the default models, three at a time: Claude Opus 5.5 12 minutes
+and about $8 at API prices, GPT-6.2 Sol 10 minutes and about $1.4 ([benchmark](../../../benchmark/README.md)).
+Claude Sonnet: 8 minutes and about $2.
 
 | If | Then |
 |---|---|

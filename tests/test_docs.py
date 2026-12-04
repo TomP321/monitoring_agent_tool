@@ -18,7 +18,7 @@ class TestLinks(unittest.TestCase):
     def test_links_and_anchors(self):
         files = [
             f
-            for pattern in ("*.md", "docs/**/*.md", "sandbox/**/*.md", ".github/**/*.md")
+            for pattern in ("*.md", "docs/**/*.md", "sandbox/**/*.md", "benchmark/**/*.md", ".github/**/*.md")
             for f in glob.glob(os.path.join(ROOT, pattern), recursive=True)
         ]
         self.assertGreater(len(files), 8)
