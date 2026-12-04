@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
+
+One user id on the host and in the containers, and two scripts with one job each. Upgrade an existing
+deployment with `sandboxctl upgrade DIR`: it gives its files to the new user id before starting.
 
 Changed
 - Breaking: the image's agent user and group now use UID/GID 10001 instead of 1000.

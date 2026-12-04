@@ -13,7 +13,7 @@
 | CUDA toolkit, cuDNN | no | no | yes (13.2) |
 
 `init` without `--image` picks the image from these options, in the release of the `sandboxctl` you run
-(`tomp32/agent-sandbox:1.5.0-cpu`, ...: a release's images never change); Docker pulls the right
+(`tomp32/agent-sandbox:1.6.0-cpu`, ...: a release's images never change); Docker pulls the right
 architecture by itself. The tags without a version (`cpu`, `cuda`, ...) follow the latest release.
 
 ## MacBook with Apple Silicon
