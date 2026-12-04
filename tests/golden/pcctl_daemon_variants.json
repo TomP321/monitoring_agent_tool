@@ -854,7 +854,7 @@
   },
   "stream": {
     "request": "  \ninvalid json\n[]\n{\"id\":1,\"method\":\"ping\"}\n{\"id\":2,\"method\":\"missing\"}\n{\"id\":3,\"method\":\"session\",\"params\":{\"unexpected\":true}}\n{\"id\":4,\"method\":\"clipboard_get\"}\n",
-    "stdout": "{\"id\": null, \"error\": \"invalid JSON\"}\n{\"id\": null, \"error\": \"a request must be a JSON object\"}\n{\"id\": 1, \"result\": {\"ok\": true, \"version\": \"1.4.0\", \"pid\": 42}}\n{\"id\": 2, \"error\": \"unknown method 'missing'\"}\n{\"id\": 3, \"error\": \"bad parameters: Daemon.rpc_session() got an unexpected keyword argument 'unexpected'\"}\n{\"id\": 4, \"result\": {\"text\": \"caffè\"}}\n",
+    "stdout": "{\"id\": null, \"error\": \"invalid JSON\"}\n{\"id\": null, \"error\": \"a request must be a JSON object\"}\n{\"id\": 1, \"result\": {\"ok\": true, \"version\": \"1.5.0\", \"pid\": 42}}\n{\"id\": 2, \"error\": \"unknown method 'missing'\"}\n{\"id\": 3, \"error\": \"bad parameters: Daemon.rpc_session() got an unexpected keyword argument 'unexpected'\"}\n{\"id\": 4, \"result\": {\"text\": \"caffè\"}}\n",
     "status": 0
   }
 }

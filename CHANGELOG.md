@@ -1,49 +1,54 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
-- Fixed: disabling an agent login clears its stored credentials.
-- Fixed: `sandboxctl key sync` rejects malformed key records and names before writing.
-- Fixed: `sandboxctl audit --platform` selects the requested platform for every inspection.
-- Fixed: the cubic-equation test checks the signs of all three roots.
-- Fixed: the monitor resumes from the last complete journal line.
-- Fixed: a vital service's exit status is propagated by the session.
-- Fixed: malformed numeric sandbox environment settings log a warning and use their defaults.
-- Fixed: recorder pruning tolerates segments disappearing during size checks.
-- Fixed: usage sampling tolerates missing or malformed memory counters.
-- Fixed: a failed daemon connection closes its socket.
-- Fixed: malformed HTTP MCP parameters return a JSON-RPC error.
-- Fixed: `pcctl log -f` holds the replacement journal open while draining the old inode.
-- Fixed: local task liveness checks the process start time as well as the PID (new field `pid_start` in
-  `task.json`; a `task.json` without it is still read as before).
-- Fixed: task terminal casts restore the previous terminal dimensions.
-- Fixed: `pcctl ensure --check` does not create the state directory.
-- Fixed: `pcctl hook --help` prints the hook usage.
-- Fixed: a failing performance sensor no longer stops the other readings.
-- Fixed: recorder bus acquisition and the daemon's final overlay update contain unexpected exceptions.
+The whole repository is rewritten to typed, modular Python that follows [`CLAUDE.md`](CLAUDE.md), with every
+interface unchanged: the activity journal, the daemon's socket protocol, the MCP tools, the task and session
+folders, the hooks, the HTTP endpoints, the files `sandboxctl init` writes, and every command's output. Golden
+files captured from the old code hold them.
 
-- `sandboxctl start` remakes the proxy's local-CA certificate when an abrupt shutdown left it unusable.
-- pcctl's core and its sandbox side (configuration, journal, hooks, agents, MCP server, HTTP gateway, tasks,
-  session records) are typed packages that follow `CLAUDE.md`; the journal, the socket protocol, the MCP tools,
-  the task and session folders, the hooks and every command's output are unchanged, held by golden files.
-  `pcctl/config.py` is now `pcctl/configuration.py`.
+Code
+- `sandboxctl` is a package of typed modules (`sandbox/src/sandboxctl`), still shipped as one file that runs on
+  Python 3.9.
+- The eight Python programs in the sandbox image share the typed `sandboxd` package.
+- `pcctl` is split into packages (journal, agents, MCP server, HTTP gateway, tasks, desktop, daemon, recorder,
+  perf, panel, ensure, cli); `pcctl/config.py` is now `pcctl/configuration.py`.
+- A README per package; one formatter and rule set (`pyproject.toml`), `mypy --strict`, and
+  `tests/test_rules.py` for the naming and comment rules. `CLAUDE.md` and `AGENTS.md` hold the rules.
 
-- Apply the repository rules to `sandboxctl` and `sandboxd`: explicit state, free functions, configuration snapshots,
-  package documentation and mechanical rule checks, without changing their interfaces.
-
-- The eight Python programs in the sandbox image share the typed `sandboxd` package; their interfaces and records
-  are unchanged.
-- Fixed: the launcher could remove a task or session container between its creation and its start.
-- Fixed: `sandboxctl test` right after `start` could report the screen recording as stopped before the monitor
-  had seen its first file.
-- `CLAUDE.md` (and `AGENTS.md`): the rules for the code of this repository.
+Scripts
 - `scripts/`: `install.sh` moves here; new `setup.sh` prepares a Debian or Ubuntu VPS as root (Docker, a user
-  `sandbox`, the firewall); `deploy.sh` runs it when started as root, deploys as that user, checks the sandbox and
-  ends with a summary (exit 1 when a check failed). `bash deploy.sh root@VPS ...` stays one command.
-- `sandboxctl` is a package of typed modules (`sandbox/src/sandboxctl`), still distributed as one file that runs
-  on Python 3.9; its behaviour and the files it writes are unchanged.
-- One formatter and rule set for all the code (`pyproject.toml`).
+  `sandbox`, the firewall); `deploy.sh` runs it when started as root, deploys as that user, checks the sandbox
+  and ends with a summary (exit 1 when a check failed). `bash deploy.sh root@VPS ...` stays one command.
+
+Sandbox
+- `sandboxctl start` remakes the proxy's local-CA certificate when an abrupt shutdown left it unusable.
+- `task.json` gains `pid_start`, the start time of the agent's process (a `task.json` without it is read as
+  before).
+
+Fixed
+- The launcher could remove a task or session container between its creation and its start.
+- `sandboxctl test` gave up on a proxy still making its first certificate (it now waits up to 300 s), and could
+  report the screen recording as stopped before the monitor had seen its first file.
 - `sandboxctl init --no-start` works on a machine without Docker again.
+- Disabling an agent login clears its stored credentials.
+- `sandboxctl key sync` rejects malformed key records and names before writing.
+- `sandboxctl audit --platform` selects the requested platform for every inspection.
+- The cubic-equation test checks the signs of all three roots.
+- The monitor resumes from the last complete journal line.
+- A vital service's exit status is propagated by the session.
+- Malformed numeric sandbox settings log a warning and use their defaults.
+- Recorder pruning tolerates segments disappearing during size checks.
+- Usage sampling tolerates missing or malformed memory counters.
+- A failed daemon connection closes its socket.
+- Malformed HTTP MCP parameters return a JSON-RPC error.
+- `pcctl log -f` loses no line when the journal rotates.
+- Local task liveness checks the process start time as well as the PID.
+- Task terminal casts restore the previous terminal dimensions.
+- `pcctl ensure --check` writes nothing.
+- `pcctl hook --help` prints the hook usage.
+- A failing performance sensor no longer stops the other readings.
+- The recorder's bus and the daemon's final overlay update log unexpected errors and go on.
 
 ## 1.4.0
 

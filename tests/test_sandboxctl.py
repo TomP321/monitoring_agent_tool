@@ -454,7 +454,7 @@ class TestZipapp(unittest.TestCase):
 
     def test_version(self):
         result = self.run_cli("--version")
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "sandboxctl 1.4.0\n", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, f"sandboxctl {VERSION}\n", ""))
 
     def test_list(self):
         result = self.run_cli("test", "--list")
