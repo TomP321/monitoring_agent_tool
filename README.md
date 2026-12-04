@@ -107,11 +107,68 @@ bash deploy.sh riskapp@VPS      # first run creates .env; fill it on the VPS, th
 On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 10001 matches the containers’
 `agent` user so the deployment files are owned by the host user.
 
+## Architecture
+
+The sandbox, from a client's request to the containers that do the work:
+
+```mermaid
+flowchart LR
+    client["MCP client<br>Claude Code, Codex, Claude Desktop"]
+
+    subgraph always["Always on: started by deploy.sh or sandboxctl start"]
+        proxy["proxy<br>nginx: HTTPS, API key"]
+        gateway["sandbox<br>MCP gateway"]
+        launcher["launcher<br>the only one that talks to Docker"]
+        monitor["monitor<br>copies everything, read-only"]
+    end
+
+    subgraph demand["Created on demand, removed when idle"]
+        sessionA["container of session A<br>shell, files, desktop"]
+        sessionB["container of session B"]
+        task["container of a task<br>Claude Code or Codex at work"]
+    end
+
+    disk[("records/ and sessions/<br>on the host")]
+
+    client -- "POST /mcp + API key" --> proxy
+    proxy --> gateway
+    proxy -- "/monitor/" --> monitor
+    gateway -- "first shell, files or desktop call; task" --> launcher
+    launcher -- "creates and removes" --> demand
+    gateway -- "calls of session A" --> sessionA
+    gateway -- "calls of session B" --> sessionB
+    demand -. "journal, video, usage" .-> monitor
+    monitor --> disk
+```
+
+What happens:
+
+1. `deploy.sh` (or `sandboxctl start`) starts only the four services above; no session exists yet.
+2. A client calls `https://SERVER_NAME/mcp` with its API key. The proxy checks the key and passes the request to
+   the gateway, which gives the client a session (`Mcp-Session-Id`). A client that sends no session id shares one
+   with the other requests of the same key and address. `initialize` and `tools/list` need no container.
+3. At the session's first `shell`, `files` or desktop call the gateway asks the launcher for a container: the same
+   image, with its own home, network, desktop and the agents' logins. That call and every later one of the
+   session go there, one at a time. Two clients work in two containers and do not see each other's files.
+4. `task` stays in the gateway: the launcher starts a container for the job, where Claude Code or Codex works;
+   it is removed 5 minutes after the agent answered, and `reply` starts a new one on the same home.
+5. A session's container is removed when the client ends the session or after 30 minutes without calls. If it
+   vanished, the next call recreates it and is retried once.
+6. At most 6 sessions and 6 tasks at a time (`SANDBOX_MAX_SESSIONS`, `SANDBOX_MAX_WORKERS`): at the limit the one
+   idle the longest makes room; one that is working never does.
+7. The monitor reads every container's home read-only and copies the journal, the programs started, usage,
+   tokens and video to `records/`, and each session's transcript and files to `sessions/<id>/` on the host,
+   where the agents cannot reach.
+
+Details: [the services](sandbox/docs/README.md#what-it-is), [containers](sandbox/docs/clients/README.md#one-container-per-session-and-per-task),
+[the record](sandbox/docs/monitoring/README.md), [gateway](pcctl/gateway/README.md), [launcher](sandbox/image/lib/sandboxd/launcher/README.md).
+
 ## How it works
 
 | | |
 |---|---|
-| Architecture: daemon, Mutter, PipeWire, extension | [docs](docs/README.md#how-it-works), [`pcctl/daemon/README.md`](pcctl/daemon/README.md), [`pcctl/desktop/README.md`](pcctl/desktop/README.md) |
+| The sandbox's architecture: services, one container per session and per task | [above](#architecture) |
+| The desktop's architecture: daemon, Mutter, PipeWire, extension | [docs](docs/README.md#how-it-works), [`pcctl/daemon/README.md`](pcctl/daemon/README.md), [`pcctl/desktop/README.md`](pcctl/desktop/README.md) |
 | The agents' monitor | [docs](docs/README.md#the-agents-monitor) |
 | The "agent at work" band | [docs](docs/README.md#the-band), [`pcctl/overlay/README.md`](pcctl/overlay/README.md), [extension](docs/specs/extension.md) |
 | Screen recording | [docs](docs/README.md#screen-recording), [`pcctl/recorder/README.md`](pcctl/recorder/README.md) |
