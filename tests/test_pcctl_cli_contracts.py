@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pcctl import agent, cli
 from pcctl.cli import requests
@@ -137,7 +137,7 @@ class PerfWatchTest(unittest.TestCase):
             patch.dict(os.environ, {"NO_COLOR": "1"}),
             patch.object(agent, "detect", return_value={"kind": "codex", "key": "codex:42"}),
             patch.object(requests, "Client", side_effect=lambda name, autostart=True: client),
-            patch.object(requests.time, "sleep", side_effect=KeyboardInterrupt),
+            patch.object(requests, "time", Mock(**{"sleep.side_effect": KeyboardInterrupt})),
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(errors),
         ):
