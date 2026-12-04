@@ -15,7 +15,8 @@ The CLI calls this package; its HTTP client uses the sandbox's public API and wr
 ## Settings and formats
 
 `SANDBOX_API_KEY` (unset by default) supplies the key for `--url` or overrides a deployment key.
-The deployment address, key and local CA come from its files unless overridden. CLI defaults:
+The deployment address is read from `SERVER_NAME` and `HTTPS_PORT` in the current `.env`;
+`NGINX_USE_LOCAL_CA=1` selects the local CA. The key and CA come from the deployment files unless overridden. CLI defaults:
 one concurrent job, 45 minutes per job, all ten jobs; `--quick` omits the agent jobs.
 MCP uses JSON-RPC 2.0 and the session ID header; the client accepts JSON or the last message of an event stream.
 HTTP status zero means the server was not reached. Output is the per-job report and summary in the test-results folder.

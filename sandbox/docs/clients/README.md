@@ -30,7 +30,7 @@ installed, then restart the app:
 ## From the Anthropic or OpenAI API
 
 Both APIs call the sandbox from their own cloud: it must be on a public domain with a Let's Encrypt certificate
-(`deploy.sh --domain ...`), not `--local` and not an IP address with a local CA. `KEY` is the sandbox's key.
+(set `SERVER_NAME` and `CERTBOT_EMAIL` in the deployment’s `.env`), not `--local` and not an IP address with a local CA. `KEY` is the sandbox's key.
 
 ```python
 import anthropic  # Messages API, MCP connector (beta)

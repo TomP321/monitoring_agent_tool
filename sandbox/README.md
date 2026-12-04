@@ -22,9 +22,9 @@ Create it, in the version for your machine ([details](docs/machines/README.md)):
 | MacBook with Apple Silicon | `python3 sandboxctl init ~/sandbox --local` |
 | x86_64 | `python3 sandboxctl init ~/sandbox --local` |
 | x86_64 with an NVIDIA card (CUDA) | `python3 sandboxctl init ~/sandbox --local --cuda` |
-| VPS without a graphics card | `bash deploy.sh riskapp@VPS --domain sandbox.example.org --email you@example.org` ([deploy.sh](../scripts/deploy.sh)) |
+| VPS without a graphics card | `bash deploy.sh riskapp@VPS` (fill `~/sandbox/.env` after first run, then repeat; [deploy.sh](../scripts/deploy.sh)) |
 
-Add `--headless` to any of them for the version without the desktop. Then:
+Add `--headless` to the local init commands, or select the headless `SANDBOX_IMAGE` in the VPS deployment’s `.env`, for the version without the desktop. Then:
 
 ```
 python3 sandboxctl stop ~/sandbox               # switch off (data is kept)
@@ -64,7 +64,7 @@ NODE_EXTRA_CA_CERTS=~/sandbox/local-ca.pem claude          # the variable only f
 ```
 
 **Anthropic API and OpenAI API**: they call the sandbox from their cloud, so it must be on a public domain
-(`deploy.sh --domain ...`), not `--local`.
+(set `SERVER_NAME` and `CERTBOT_EMAIL` in the deployment’s `.env`), not `--local`.
 
 ```python
 import anthropic

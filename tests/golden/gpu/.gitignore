@@ -4,3 +4,4 @@ local-ca*.pem
 records/
 sessions/
 test-results/
+log/

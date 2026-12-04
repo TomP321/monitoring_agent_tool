@@ -46,14 +46,14 @@ class InitOptions(argparse.Namespace):
     domain: str | None
     local: bool
     email: str | None
-    image: str
+    image: str | None
     cuda: bool
     headless: bool
     name: str | None
     gpu: bool
     local_ca: bool
     staging: bool
-    resolution: str
+    resolution: str | None
     tz: str | None
     http_port: int | None
     https_port: int | None

@@ -149,10 +149,10 @@ def do_login(configuration: Configuration, d: Path, agent: str) -> bool:
 
 def apply_accounts(
     configuration: Configuration, d: Path, pending: list[str], *, codex_key_changed: bool = False
-) -> None:
+) -> bool:
     """Apply the deployment account settings."""
     if not start(configuration, d):
-        return
+        return False
     if codex_key_changed:
         r = compose(
             configuration,
@@ -168,6 +168,7 @@ def apply_accounts(
     for agent in pending:
         do_login(configuration, d, agent)
     show_status(configuration, d)
+    return True
 
 
 def cmd_login(configuration: Configuration, args: LoginOptions) -> int:

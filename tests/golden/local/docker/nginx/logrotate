@@ -1,0 +1,15 @@
+/var/log/nginx/*.log {
+    weekly
+    compress
+    dateext
+    create 600 riskapp riskapp
+    missingok
+    notifempty
+    rotate -1
+    sharedscripts
+    postrotate
+        if [ -f /tmp/nginx.pid ]; then
+            kill -USR1 "$(cat /tmp/nginx.pid)"
+        fi
+    endscript
+}

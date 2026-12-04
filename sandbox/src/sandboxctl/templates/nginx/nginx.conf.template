@@ -1,0 +1,26 @@
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    http2 on;
+    server_name ${SERVER_NAME};
+
+    ssl_certificate         /etc/letsencrypt/live/${SERVER_NAME}/fullchain.pem;
+    ssl_certificate_key     /etc/letsencrypt/live/${SERVER_NAME}/privkey.pem;
+    ssl_trusted_certificate /etc/letsencrypt/live/${SERVER_NAME}/chain.pem;
+    ssl_dhparam             /etc/letsencrypt/dhparams/dhparam.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Docker's DNS, asked again every few seconds: the sandbox may be recreated with another address.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $sandbox_backend http://sandbox:8765;
+
+    client_max_body_size 8g;                 # uploads to /files/
+    server_tokens off;
+    default_type application/json;
+
+    add_header X-Frame-Options DENY always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    include /etc/nginx/routes-enabled/*.conf;
+}

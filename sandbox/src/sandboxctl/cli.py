@@ -27,10 +27,10 @@ HELP_TEXT = """sandboxctl - turn the agents' workstation into a Docker image, ch
                  [--flavor desktop|headless|all]   with the GNOME desktop (default), without it, or both
                  [--platform linux/amd64,linux/arm64]  for PCs and for Apple Silicon Macs under one tag
     sandboxctl audit IMAGE              prove that no account, key or personal trace is inside an image
-    sandboxctl init DIR --domain D ...  write a ready-to-run deployment: compose file, nginx reverse proxy
+    sandboxctl init DIR                 write .env to fill, or prepare it from the existing settings: compose, nginx
                                         (jonasal/nginx-certbot) with API-key authentication, secrets
     sandboxctl init DIR --local         the same for a test on this machine: https://localhost, local CA
-                                        (run in a terminal, init asks what it needs: where, and how Claude
+                                        (run in a terminal, init asks how Claude
                                         Code and Codex log in: subscription or API key)
     sandboxctl login DIR [claude|codex] choose or change the login of the agents, and log in
     sandboxctl key DIR add|list|revoke  manage the API keys of a deployment (sync: take $SANDBOX_API_KEY)
@@ -113,7 +113,7 @@ def main(argv: list[str]) -> int:
     s.add_argument("--email", help="contact address for Let's Encrypt")
     s.add_argument(
         "--image",
-        default=PUBLIC_IMAGE,
+        default=None,
         help=f"the sandbox image to run (default {PUBLIC_IMAGE}; also "
         ":cpu-headless without the desktop, :cuda and :cuda-headless for hosts with an NVIDIA card, or "
         "one you built)",
@@ -140,7 +140,7 @@ def main(argv: list[str]) -> int:
         help="test setup: certificates from a local CA, no Let's Encrypt (works for localhost)",
     )
     s.add_argument("--staging", action="store_true", help="use Let's Encrypt's staging server while trying things out")
-    s.add_argument("--resolution", default="1920x1080", help="size of the virtual monitor (default 1920x1080)")
+    s.add_argument("--resolution", default=None, help="size of the virtual monitor (default 1920x1080)")
     s.add_argument("--tz", help="time zone of the sandbox (default: this machine's, else UTC)")
     s.add_argument("--http-port", type=int, help="default 80 (--local: 80 if free, else from 8080)")
     s.add_argument("--https-port", type=int, help="default 443 (--local: 443 if free, else from 8443)")

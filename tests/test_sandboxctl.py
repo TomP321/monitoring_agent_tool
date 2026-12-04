@@ -348,7 +348,7 @@ class TestDeployment(unittest.TestCase):
         )
         for path, mode in (
             ("secrets/api_keys", 0o600),
-            ("nginx/keys/api_keys.map", 0o600),
+            ("nginx/keys/api_keys.map", 0o644),
             ("secrets/gateway/api_keys", 0o644),
         ):
             self.assertEqual(stat.S_IMODE((self.path / path).stat().st_mode), mode)
@@ -384,7 +384,7 @@ class TestDeployment(unittest.TestCase):
                     )
                     self.assertEqual(worker_limits(Configuration.from_env()), want)
 
-    def test_rendering_against_old_implementation(self):
+    def test_rendering_against_golden_deployments(self):
         fake = self.path / "engine"
         fake.write_text('#!/bin/sh\ncase "$*" in info) echo nvidia.com/gpu=all;; *) exit 1;; esac\n')
         fake.chmod(0o755)
@@ -501,7 +501,7 @@ if __name__ == "__main__":
 
 class ProxyCertificateRepairTest(unittest.TestCase):
     LOG = (
-        'proxy-1  | nginx: [emerg] SSL_CTX_use_PrivateKey("/etc/letsencrypt/live/sbx/privkey.pem") failed '
+        'proxy-1  | nginx: [emerg] SSL_CTX_use_PrivateKey("/etc/letsencrypt/live/example.org/privkey.pem") failed '
         "(SSL: error:05800074:x509 certificate routines::key values mismatch)\n"
     )
 
@@ -516,7 +516,7 @@ class ProxyCertificateRepairTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout, "")
 
         with tempfile.TemporaryDirectory() as d:
-            Path(d, ".env").write_text(f"USE_LOCAL_CA={1 if local_ca else 0}\n")
+            Path(d, ".env").write_text(f"SERVER_NAME=example.org\nNGINX_USE_LOCAL_CA={1 if local_ca else 0}\n")
             with patch.object(lifecycle, "compose", fake_compose), patch.object(lifecycle.time, "sleep"):
                 lifecycle.repair_proxy_certificate(Configuration({}), Path(d))
         return calls
@@ -525,7 +525,8 @@ class ProxyCertificateRepairTest(unittest.TestCase):
         calls = self.run_repair(local_ca=True)
         self.assertIn(("stop", "proxy"), calls)
         self.assertIn(
-            ("run", "--rm", "--no-deps", "--entrypoint", "rm", "proxy", "-rf", "/etc/letsencrypt/live/sbx"), calls
+            ("run", "--rm", "--no-deps", "--entrypoint", "rm", "proxy", "-rf", "/etc/letsencrypt/live/example.org"),
+            calls,
         )
         self.assertEqual(calls[-1], ("up", "-d", "proxy"))
 
@@ -548,6 +549,13 @@ class OwnershipMigrationTest(unittest.TestCase):
         for folder in ("records", "sessions", "test-results"):
             (self.d / folder).mkdir()
         self.configuration = Configuration({})
+        from sandboxctl import ownership
+
+        inspected = subprocess.CompletedProcess([], 0, "", "")
+        for name, value in (("discover_engine", Mock()), ("engine_capture", Mock(return_value=inspected))):
+            patcher = patch.object(ownership, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def fake_compose(self, owners, chown_result=0):
         calls = []
@@ -732,8 +740,8 @@ class OwnershipMigrationTest(unittest.TestCase):
         target = self.d / "new"
         with (
             patch.dict(os.environ, {"SANDBOX_DOCKER": "/bin/false"}),
-            patch("sandboxctl.init.os.getuid", return_value=0),
-            patch("sandboxctl.init.os.chown") as chown,
+            patch("sandboxctl.ownership.os.getuid", return_value=0),
+            patch("sandboxctl.ownership.os.chown") as chown,
         ):
             self.assertEqual(
                 main(
@@ -755,6 +763,160 @@ class OwnershipMigrationTest(unittest.TestCase):
             )
         self.assertEqual(
             [call.args for call in chown.call_args_list],
-            [(target / "records", 10001, 10001), (target / "sessions", 10001, 10001)],
+            [
+                (target / "log/nginx", 10001, 10001),
+                (target / "log/letsencrypt", 10001, 10001),
+                (target / "records", 10001, 10001),
+                (target / "sessions", 10001, 10001),
+            ],
         )
         self.assertIn("/run/user/10001:uid=10001,gid=10001", (target / "compose.yaml").read_text())
+
+
+class ProxyEnvTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name) / "fixture"
+        self.env = dict(os.environ, SANDBOX_DOCKER="/bin/false", SANDBOX_API_KEY="sbx_fixture_12345678901234567890")
+
+    def run_init(self, *args):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "sandbox/sandboxctl"), "init", str(self.d), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_template_only(self):
+        result = self.run_init()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SERVER_NAME", result.stderr)
+        self.assertIn("CERTBOT_EMAIL", result.stderr)
+        self.assertIn("NGINX_USE_LOCAL_CA=1", result.stderr)
+        self.assertEqual(list(self.d.iterdir()), [self.d / ".env"])
+        from sandboxctl.proxy import template
+
+        self.assertEqual((self.d / ".env").read_text(), template("env.example"))
+
+    def test_env_and_cli_overrides(self):
+        from sandboxctl.connect import base_url
+        from sandboxctl.deployment import deployment_from_dir, read_env
+
+        self.d.mkdir()
+        path = self.d / ".env"
+        path.write_text(
+            "# Keep this comment\nSERVER_NAME=private.example # Keep this too\nNGINX_USE_LOCAL_CA=1\n"
+            "NGINX_STAGING=1\nSANDBOX_IMAGE=custom:cpu-headless\nSANDBOX_NAME=custom\n"
+            "SANDBOX_RESOLUTION=1280x720\nTZ=UTC\nHTTP_PORT=8080\nHTTPS_PORT=8443 # preferred port\n"
+            "BIND_ADDRESS=127.0.0.1\nCOMPOSE_FILE=compose.yaml:compose.gpu.yaml\n"
+            "CLAUDE_LOGIN=none\nCODEX_LOGIN=none\nSANDBOX_WORKER_MEMORY=3g\nCUSTOM=keep\n"
+        )
+        result = self.run_init("--https-port", "9443", "--no-start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("# Keep this comment", path.read_text())
+        self.assertIn("SERVER_NAME=private.example # Keep this too", path.read_text())
+        self.assertIn("HTTPS_PORT=9443 # preferred port", path.read_text())
+        env = read_env(deployment_from_dir(str(self.d)))
+        for key, value in (
+            ("SANDBOX_NAME", "custom"),
+            ("SANDBOX_IMAGE", "custom:cpu-headless"),
+            ("NGINX_STAGING", "1"),
+            ("NGINX_USE_LOCAL_CA", "1"),
+            ("HTTP_PORT", "8080"),
+            ("BIND_ADDRESS", "127.0.0.1"),
+            ("SANDBOX_RESOLUTION", "1280x720"),
+            ("TZ", "UTC"),
+            ("CLAUDE_LOGIN", "none"),
+            ("CODEX_LOGIN", "none"),
+            ("SANDBOX_WORKER_MEMORY", "3g"),
+            ("CUSTOM", "keep"),
+        ):
+            self.assertEqual(env[key], value)
+        self.assertEqual(base_url(env), "https://private.example:9443")
+        self.assertTrue((self.d / "compose.gpu.yaml").is_file())
+        self.assertFalse((self.d / "nginx/user_conf.d").exists())
+        self.assertIn("ENVSUBST_VARS: SERVER_NAME", (self.d / "compose.yaml").read_text())
+        proxy = self.d / "docker/nginx"
+        self.assertIn("listen 443 ssl default_server;", (proxy / "nginx.conf.template").read_text())
+        self.assertIn("/etc/letsencrypt/live/${SERVER_NAME}/fullchain.pem", (proxy / "nginx.conf.template").read_text())
+        self.assertIn("USER riskapp:riskapp", (proxy / "Dockerfile").read_text())
+        self.assertIn("include /etc/nginx/sandbox_keys/api_keys.map", (proxy / "nginx.conf").read_text())
+        for folder in ("log/nginx", "log/letsencrypt"):
+            self.assertTrue((self.d / folder).is_dir())
+        self.assertEqual(stat.S_IMODE((self.d / "nginx").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((self.d / "nginx/keys").stat().st_mode), 0o755)
+
+    def test_migration_preserves_other_compose_services_and_is_idempotent(self):
+        from sandboxctl import lifecycle, ownership, proxy
+        from sandboxctl.options import DirectoryOptions
+
+        self.d.mkdir()
+        env = self.d / ".env"
+        env.write_text("# user comment\nSANDBOX_NAME=fixture\nSANDBOX_DOMAIN=example.org\nSTAGING=1\nUSE_LOCAL_CA=0\n")
+        original = (
+            "name: fixture\nservices:\n  sandbox:\n    image: custom:cpu\n\n"
+            "  proxy:\n    image: old-proxy\n    volumes:\n"
+            "      - ./nginx/user_conf.d:/etc/nginx/user_conf.d:ro\n\n"
+            "volumes:\n  letsencrypt:\n  local_ca:\n"
+        )
+        compose = self.d / "compose.yaml"
+        compose.write_text(original)
+        keys = self.d / "nginx/keys"
+        keys.mkdir(parents=True)
+        (keys / "api_keys.map").write_text("# key map\n")
+        old_config = self.d / "nginx/user_conf.d"
+        old_config.mkdir()
+        (old_config / "sandbox.conf").write_text("old")
+        completed = subprocess.CompletedProcess([], 0, "", "")
+        healthy = subprocess.CompletedProcess([], 0, "sandbox healthy", "")
+        with (
+            patch.object(ownership, "compose", side_effect=[completed, 0]) as call,
+            patch.object(
+                lifecycle, "check_ownership", return_value=ownership.OwnershipPlan("10001:10001", (), (), None)
+            ),
+            patch.object(lifecycle, "compose", side_effect=[0, healthy]),
+            patch.object(lifecycle, "repair_proxy_certificate"),
+            patch.object(lifecycle, "out") as out,
+        ):
+            self.assertEqual(lifecycle.cmd_start(Configuration({}), DirectoryOptions(dir=str(self.d))), 0)
+            self.assertFalse(proxy.migrate_proxy(Configuration({}), self.d))
+            self.assertIn("https://example.org/mcp", out.call_args.args[0])
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args_list[0].args[-2:], ("stop", "proxy"))
+        self.assertEqual(
+            call.call_args_list[1].args[-5:], ("proxy", "-hR", "10001:10001", "/etc/letsencrypt", "/etc/local_ca")
+        )
+        self.assertEqual((self.d / "compose.yaml.before-proxy").read_text(), original)
+        self.assertEqual(proxy.PROXY_SERVICE.sub("", compose.read_text()), proxy.PROXY_SERVICE.sub("", original))
+        self.assertIn("build: ./docker/nginx", compose.read_text())
+        self.assertEqual(
+            env.read_text(),
+            "# user comment\nSANDBOX_NAME=fixture\nSERVER_NAME=example.org\nNGINX_STAGING=1\nNGINX_USE_LOCAL_CA=0\n",
+        )
+        self.assertFalse(old_config.exists())
+
+    def test_pinned_upgrade_still_migrates_old_proxy(self):
+        from sandboxctl import lifecycle
+        from sandboxctl.options import UpgradeOptions
+
+        self.d.mkdir()
+        (self.d / ".env").write_text(f"SANDBOX_IMAGE={PUBLIC_IMAGE}\n")
+        with (
+            patch.object(lifecycle, "migrate_proxy", return_value=True) as migrate,
+            patch.object(lifecycle, "start", return_value=True) as start,
+            patch.object(lifecycle, "engine_call") as pull,
+        ):
+            self.assertEqual(lifecycle.cmd_upgrade(Configuration({}), UpgradeOptions(dir=str(self.d), image=None)), 0)
+        migrate.assert_called_once_with(Configuration({}), self.d)
+        start.assert_called_once_with(Configuration({}), self.d)
+        pull.assert_not_called()
+
+
+class OwnershipMountsTest(unittest.TestCase):
+    def test_a_missing_workers_volume_is_not_mounted(self):
+        from sandboxctl.ownership import migration_mounts
+
+        with tempfile.TemporaryDirectory() as d:
+            mounts, paths = migration_mounts(Path(d), "fixture", workers=False)
+        self.assertEqual((mounts, paths), ([], ["/home/agent", "/home/agent/work/tasks"]))

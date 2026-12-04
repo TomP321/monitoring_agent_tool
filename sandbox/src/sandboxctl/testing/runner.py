@@ -55,7 +55,7 @@ def cmd_test(configuration: Configuration, args: TestOptions) -> int:
         )
         base, cafile = base_url(env), args.cacert or local_ca(configuration, d, env)
         for attempt in range(100):  # on its first start the proxy makes its Diffie-Hellman parameters, then its CA
-            if cafile or env.get("USE_LOCAL_CA") != "1":
+            if cafile or env.get("NGINX_USE_LOCAL_CA") != "1":
                 break
             if attempt == 0:
                 out("Waiting for the proxy's first certificate (its first start takes a few minutes)...")

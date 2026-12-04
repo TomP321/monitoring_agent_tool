@@ -45,7 +45,7 @@ curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/dow
 curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh
 python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
 bash setup.sh root@VPS                                    # prepare a VPS once
-bash deploy.sh riskapp@VPS --domain sandbox.example.org --email you@example.org      # a VPS without a graphics card
+bash deploy.sh riskapp@VPS      # first run creates .env; fill it on the VPS, then repeat
 ```
 
 On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 10001 matches the containers’

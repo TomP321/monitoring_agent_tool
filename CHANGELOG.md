@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+A deployment's settings live in its `.env`; its reverse proxy is an nginx image built in the deployment.
+
+Changed
+- Breaking: `deploy.sh` takes no settings any more (`deploy.sh [riskapp@VPS] [--dir DIR] [--no-test]`). Its
+  first run writes `DIR/.env` from a commented template and stops; fill it (`SERVER_NAME`, `CERTBOT_EMAIL`, or
+  `NGINX_USE_LOCAL_CA=1` with an IP) and run it again. `sandboxctl init DIR` does the same, and reads an
+  existing `.env`, keeping its comments; command-line options still override it.
+- Breaking: `.env` keys `SANDBOX_DOMAIN`, `STAGING`, `USE_LOCAL_CA` are now `SERVER_NAME`, `NGINX_STAGING`,
+  `NGINX_USE_LOCAL_CA`. Changing `SERVER_NAME` and running `sandboxctl start DIR` moves the sandbox to the new
+  name with a new certificate.
+- Breaking: the proxy is built from `DIR/docker/nginx/` on the pinned `jonasal/nginx-certbot` image: user
+  `riskapp` (10001), `nginx.conf` with the API-key maps, `nginx.conf.template` expanded with `SERVER_NAME` at
+  start, `routes/*.conf`, `crond` and `logrotate` for the logs in `DIR/log/nginx` and `DIR/log/letsencrypt`.
+  The HTTPS server is the default one, so a client that comes by IP address without SNI is served.
+  `nginx/user_conf.d/` is gone; the certificate folder is named after `SERVER_NAME`.
+- `deploy.sh` also checks `https://SERVER_NAME` (a warning while DNS does not point there yet).
+- `sandboxctl start` and `upgrade` move an older deployment to this layout once: the `.env` keys renamed, the
+  proxy service of `compose.yaml` replaced (the old file kept as `compose.yaml.before-proxy`), the certificate
+  and local-CA volumes given to 10001, so clients keep trusting the same CA.
+- `sandboxctl remove` also deletes the proxy image built for the deployment.
+- Fixed: the ownership check no longer creates the `workers` volume outside Compose (Compose warned about it
+  on every start).
+
 ## 1.6.0
 
 One user id on the host and in the containers, and two scripts with one job each. Upgrade an existing

@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import errno
-import os
 import re
 import shlex
 import socket
-from importlib import resources
 from pathlib import Path
 
 from .accounts import AGENTS, apply_accounts, choose_login
-from .common import CliError, ask, ask_text, interactive, out, write_file
+from .common import CliError, ask, interactive, out, write_file
 from .configuration import Configuration
 from .deployment import (
     KEY_RE,
     ApiKey,
     DeploymentSettings,
     deployment_from_dir,
+    edit_env,
     launcher_token,
     new_key,
     read_env,
@@ -26,15 +25,11 @@ from .deployment import (
     write_keys,
 )
 from .engine import gpu_mode, project_dir, worker_limits
-from .images import pick_image
+from .images import PUBLIC_IMAGE, pick_image
+from .init_settings import merge_options
 from .options import InitOptions
-
-PROXY_IMAGE = "jonasal/nginx-certbot:6.2.0-nginx1.31.9-alpine"
-
-
-def template(name: str) -> str:
-    """Read a packaged deployment template."""
-    return resources.files("sandboxctl.templates").joinpath(name).read_text(encoding="utf-8")
+from .ownership import output_directory
+from .proxy import template, write_proxy
 
 
 def host_tz() -> str:
@@ -84,27 +79,18 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
     """Initialize the deployment directory."""
     deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    args.image = pick_image(args.image, cuda=args.cuda, headless=args.headless)
-    args.gpu = args.gpu or args.cuda
     if (d / "compose.yaml").exists() and not args.force:
         raise CliError(f"{d} already holds a deployment (use --force to rewrite its files; keys and accounts are kept)")
-    if not args.local and not args.domain and interactive():
-        choice = ask(
-            "Where will this sandbox be reached?",
-            [
-                "on this machine, to try it out (https://localhost, local certificate, no domain needed)",
-                "on a public domain (certificate from Let's Encrypt)",
-            ],
+    if not (d / ".env").exists() and not args.local and not args.domain:
+        write_file(d / ".env", template("env.example"))
+        raise CliError(
+            f"fill {d}/.env: SERVER_NAME and CERTBOT_EMAIL, or NGINX_USE_LOCAL_CA=1 with an IP or hostname without public DNS; run init again"
         )
-        if choice == 0:
-            args.local = True
-        else:
-            args.domain = ask_text(
-                "Domain name (it must point to this host, ports 80 and 443 open)",
-                check=r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+",
-            )
-            if not args.email and not args.local_ca:
-                args.email = ask_text("E-mail for Let's Encrypt", check=r"[^@\s]+@[^@\s]+\.[^@\s]+")
+    env = read_env(deployment) if (d / ".env").exists() else {}
+    merge_options(args, env)
+    args.image = pick_image(args.image or PUBLIC_IMAGE, cuda=args.cuda, headless=args.headless)
+    args.resolution = args.resolution or "1920x1080"
+    args.gpu = args.gpu or args.cuda
     if args.local:
         args.domain = args.domain or "localhost"
         args.local_ca = True
@@ -114,9 +100,7 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         if args.http_port is None:
             args.http_port = pick_port(80, 8080, taken=(args.https_port,))
     if not args.domain:
-        raise CliError(
-            "--domain is required (the public host name of the sandbox), or --local for a test on this machine"
-        )
+        raise CliError("set SERVER_NAME in .env (or use --domain or --local)")
     args.http_port = 80 if args.http_port is None else args.http_port
     args.https_port = 443 if args.https_port is None else args.https_port
     args.bind = args.bind or "0.0.0.0"
@@ -125,7 +109,7 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         raise CliError("--domain must be a host name, e.g. sandbox.example.org (or localhost with --local-ca)")
     if not args.local_ca and (not args.email or "@" not in args.email):
         raise CliError(
-            "--email is required: Let's Encrypt wants a contact address (or use --local-ca for a test without "
+            "set CERTBOT_EMAIL in .env or --email: Let's Encrypt wants a contact address (or use --local-ca for a test without "
             "a public name)"
         )
     name = args.name or (re.sub(r"[^a-z0-9_-]+", "-", d.name.lower()).strip("-_") or "sandbox")
@@ -151,8 +135,14 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         https_port=args.https_port,
         gpu=args.gpu,
     )
-    write_env(deployment, settings, worker_limits(configuration))
-    write_file(d / "compose.yaml", template("compose.yaml") % {"proxy_image": PROXY_IMAGE})
+    overrides = {key: value for key, value in worker_limits(configuration).items() if not env.get(key)}
+    if env.get("COMPOSE_FILE"):
+        files = env["COMPOSE_FILE"].split(":")
+        if args.gpu and "compose.gpu.yaml" not in files:
+            files.append("compose.gpu.yaml")
+        overrides["COMPOSE_FILE"] = ":".join(files)
+    write_env(deployment, settings, overrides)
+    write_file(d / "compose.yaml", template("compose.yaml"))
     if args.gpu:
         mode = gpu_mode(configuration)
         if mode is None:
@@ -161,9 +151,7 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
                 "Container Toolkit, then start the sandbox."
             )
         write_file(d / "compose.gpu.yaml", template("compose.gpu-cdi.yaml" if mode == "cdi" else "compose.gpu.yaml"))
-    write_file(
-        d / "nginx" / "user_conf.d" / "sandbox.conf", template("sandbox.conf") % {"domain": args.domain, "cert": name}
-    )
+    write_proxy(d)
     accounts = d / "secrets" / "accounts.env"
     if not accounts.exists():
         write_file(accounts, template("accounts.env"), 0o600)
@@ -181,14 +169,9 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         keys["admin"] = ApiKey("admin", created)
     write_keys(deployment, keys)
     launcher_token(deployment)
-    write_file(d / ".gitignore", "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\ntest-results/\n")
+    write_file(d / ".gitignore", "secrets/\nnginx/keys/\nlocal-ca*.pem\nrecords/\nsessions/\ntest-results/\nlog/\n")
     for sub in ("records", "sessions"):
-        path = d / sub
-        path.mkdir(parents=True, exist_ok=True)
-        if os.getuid() == 0:
-            os.chown(path, 10001, 10001)
-        elif os.getuid() != 10001:
-            (path).chmod(0o777)
+        output_directory(d / sub)
     pending = [
         p
         for p in (
@@ -197,6 +180,8 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         )
         if p
     ]
+    env_now = read_env(deployment)
+    edit_env(deployment, {AGENTS[ag].env: "" for ag in AGENTS if AGENTS[ag].env not in env_now})
     if not args.gpu:
         out(
             "Graphics card: not used (the default). Desktop and 3D are drawn by the CPU; add --gpu to give the "
@@ -214,8 +199,8 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         )
     out(
         f"Deployment written to {d}\n"
-        f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, nginx/user_conf.d/sandbox.conf, secrets/,\n"
-        f"  records/ (the monitor's copies, videos included) and sessions/ (one folder per MCP session)\n"
+        f"  compose.yaml{' + compose.gpu.yaml' if args.gpu else ''}, .env, docker/nginx/, secrets/,\n"
+        f"  records/ (the monitor's copies, videos included), sessions/ (one folder per MCP session) and log/ (proxy logs)\n"
     )
     env_now = read_env(deployment)
     logins = {ag: env_now.get(AGENTS[ag].env, "") for ag in AGENTS}
@@ -262,5 +247,5 @@ def cmd_init(configuration: Configuration, args: InitOptions) -> int:
         and not args.no_start
         and ask("\nStart the sandbox now?", ["yes" + (" and log in" if pending else ""), "no, later"]) == 0
     ):
-        apply_accounts(configuration, d, pending)
+        return 0 if apply_accounts(configuration, d, pending) else 1
     return 0

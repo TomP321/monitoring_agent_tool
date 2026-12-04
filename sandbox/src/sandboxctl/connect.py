@@ -26,8 +26,7 @@ def cmd_connect(configuration: Configuration, args: ConnectOptions) -> int:
     if name not in keys:
         raise CliError("no such API key; see `sandboxctl key DIR list`")
     key = keys[name].value if args.show else "$SANDBOX_API_KEY"
-    port = env.get("HTTPS_PORT", "443")
-    base = f"https://{env.get('SANDBOX_DOMAIN', 'localhost')}" + ("" if port == "443" else f":{port}")
+    base = base_url(env)
     label = env.get("SANDBOX_NAME", "sandbox")
     if not args.show:
         out(f"export SANDBOX_API_KEY=...   # the key '{name}': sandboxctl key {shlex.quote(args.dir)} list --show\n")
@@ -50,7 +49,7 @@ def cmd_connect(configuration: Configuration, args: ConnectOptions) -> int:
         "args": ["-y", f"mcp-remote@{MCP_REMOTE_VERSION}", f"{base}/mcp", "--header", "Authorization:${SANDBOX_AUTH}"],
         "env": server_env,
     }
-    if env.get("USE_LOCAL_CA") == "1":
+    if env.get("NGINX_USE_LOCAL_CA") == "1":
         server_env["NODE_EXTRA_CA_CERTS"] = str(d / "local-ca.pem")
     out("Claude Desktop (needs Node.js): Settings > Developer > Edit Config, then in claude_desktop_config.json")
     out('  (macOS: ~/Library/Application Support/Claude/) add under "mcpServers", and restart the app:')
@@ -75,7 +74,7 @@ def cmd_connect(configuration: Configuration, args: ConnectOptions) -> int:
         f'  curl -H "Authorization: Bearer {key}" "{base}/monitor/usage/agents?since=1d"   # tokens and estimated cost per session\n'
     )
     out("A shell inside, in the desktop session:  docker compose exec -it sandbox sandbox-run")
-    if env.get("USE_LOCAL_CA") == "1":
+    if env.get("NGINX_USE_LOCAL_CA") == "1":
         ca = d / "local-ca.pem"
         bundle = d / "local-ca-bundle.pem"
         r = engine_capture(
@@ -118,12 +117,12 @@ def cmd_connect(configuration: Configuration, args: ConnectOptions) -> int:
 def base_url(env: dict[str, str]) -> str:
     """Return the deployment URL."""
     port = env.get("HTTPS_PORT", "443")
-    return f"https://{env.get('SANDBOX_DOMAIN', 'localhost')}" + ("" if port == "443" else f":{port}")
+    return f"https://{env.get('SERVER_NAME', 'localhost')}" + ("" if port == "443" else f":{port}")
 
 
 def local_ca(configuration: Configuration, d: Path, env: dict[str, str]) -> Path | None:
     """Locate or retrieve the deployment CA certificate."""
-    if env.get("USE_LOCAL_CA") != "1":
+    if env.get("NGINX_USE_LOCAL_CA") != "1":
         return None
     ca = d / "local-ca.pem"
     r = engine_capture(

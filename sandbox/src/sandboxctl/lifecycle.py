@@ -15,11 +15,16 @@ from .engine import compose, discover_engine, engine_call, engine_capture
 from .images import IMAGE_TAG, PUBLIC_IMAGE, PUBLIC_REPO, pick_image
 from .options import DirectoryOptions, LogsOptions, RemoveOptions, UpgradeOptions
 from .ownership import check_ownership, migrate_ownership, remove_directory
+from .proxy import migrate_proxy
 
 
 def start(configuration: Configuration, d: Path, timeout: int = 300) -> bool:
     """Start a deployment and wait for readiness."""
     out("Starting the sandbox (the first time the image is downloaded: a few minutes)...")
+    read_env(deployment_from_dir(str(d)))
+    if not (d / "compose.yaml").is_file():
+        raise CliError(f"{d} is not initialized: run sandboxctl init {d}")
+    migrate_proxy(configuration, d)
     plan = check_ownership(configuration, d)
     if plan.runtime is not None:
         stop_old_identity(configuration, d)
@@ -73,7 +78,7 @@ def repair_proxy_certificate(configuration: Configuration, d: Path) -> None:
     if name is None:
         return
     env = read_env(deployment_from_dir(str(d)))
-    if env.get("USE_LOCAL_CA") != "1":
+    if env.get("NGINX_USE_LOCAL_CA") != "1":
         out(
             f"The proxy cannot load its certificate {name} (key and certificate do not match): "
             f"see `sandboxctl logs {shlex.quote(str(d))} proxy`."
@@ -126,11 +131,10 @@ def cmd_start(configuration: Configuration, args: DirectoryOptions) -> int:
     """Start the deployment."""
     deployment = deployment_from_dir(args.dir)
     d = deployment.path
-    env = read_env(deployment)
     if not start(configuration, d):
         return 1
     out(
-        f"Reach it at {base_url(env)}/mcp   (key: sandboxctl key {shlex.quote(args.dir)} list --show;   "
+        f"Reach it at {base_url(read_env(deployment))}/mcp   (key: sandboxctl key {shlex.quote(args.dir)} list --show;   "
         f"check it: sandboxctl test {shlex.quote(args.dir)})"
     )
     return 0
@@ -181,6 +185,8 @@ def cmd_upgrade(configuration: Configuration, args: UpgradeOptions) -> int:
     pinned = IMAGE_TAG.fullmatch(new.rpartition(":")[2])
     if new == old and pinned and pinned.group("version"):
         out(f"Already on {old}.")
+        if migrate_proxy(configuration, d):
+            return 0 if start(configuration, d) else 1
         return 0
     out(f"{old} -> {new}")
     if engine_call(discover_engine(configuration), "pull", new) != 0:
@@ -217,6 +223,7 @@ def cmd_remove(configuration: Configuration, args: RemoveOptions) -> int:
     ).stdout.split()
     if nets:
         engine_capture(discover_engine(configuration), "network", "rm", *nets)
+    engine_capture(discover_engine(configuration), "image", "rm", f"{name}-nginx")
     remove_directory(configuration, d, env.get("SANDBOX_IMAGE", ""))
     out(f"Sandbox '{name}' removed: containers, volumes and {d}.")
     return 0

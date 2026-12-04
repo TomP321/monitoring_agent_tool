@@ -21,16 +21,14 @@ add_chk() { CHK_NAME+=("$1"); CHK_STATUS+=("$2"); CHK_DETAIL+=("$3"); }
 
 usage() {
     cat >&2 <<EOF
-Usage: $0 [USER@VPS] [--domain D --email E] [--headless] [--dir DIR] [--no-test]
-          [any option of sandboxctl init]
+Usage: $0 [riskapp@VPS] [--dir DIR] [--no-test]
 
-  USER@VPS        run it there from your computer (prepare the host with setup.sh as root first)
-  --domain D      the sandbox's host name, with a Let's Encrypt certificate for --email E;
-                  without it: the VPS's IP address and a certificate of the sandbox's own CA
-  --headless      the image without the desktop (less memory, no screen video)
-  --dir DIR       where the sandbox goes (default ~/sandbox)
-  --no-test       skip sandboxctl test --quick at the end
-  anything else goes to sandboxctl init (--claude api-key, --codex none, --name ...)
+  riskapp@VPS    run it there from your computer (prepare the host with setup.sh as root first)
+  --dir DIR      where the sandbox goes (default ~/sandbox)
+  --no-test      skip sandboxctl test --quick at the end
+
+Run once to create DIR/.env, fill SERVER_NAME and CERTBOT_EMAIL (or NGINX_USE_LOCAL_CA=1),
+then run again to deploy. All deployment settings are in DIR/.env.
 
 API keys for the agents, if you use them instead of subscriptions: export ANTHROPIC_API_KEY / OPENAI_API_KEY.
 EOF
@@ -93,28 +91,36 @@ requirements() {
 
 sandbox() {
     sec "Sandbox in $DIR"
+    if [[ ! -f "$DIR/.env" ]]; then
+        python3 "$CTL" init "$DIR" >/dev/null 2>&1 || true
+        fail "fill $DIR/.env (SERVER_NAME, CERTBOT_EMAIL, or NGINX_USE_LOCAL_CA=1 with the VPS's IP), then run deploy.sh again"
+        add_chk "configuration" "FAIL" "fill .env, run again"
+        return 1
+    fi
     if [[ -f "$DIR/compose.yaml" ]]; then
         inf "already deployed here: starting it (sandboxctl upgrade $DIR moves it to this release's images)"
         if python3 "$CTL" start "$DIR"; then add_chk "start" "PASS" "existing"; else add_chk "start" "FAIL" "see above"; return 1; fi
         return
     fi
-    if [[ -z "$DOMAIN" ]]; then
-        DOMAIN="$(curl -4fsS --max-time 10 https://api.ipify.org || hostname -I | cut -d' ' -f1)"
-        INIT_ARGS+=(--local-ca)
-        wrn "no --domain: https://$DOMAIN with a certificate of the sandbox's own CA"
-    fi
-    if python3 "$CTL" init "$DIR" --domain "$DOMAIN" --start "${INIT_ARGS[@]}"; then
-        add_chk "init + start" "PASS" "$DOMAIN"
+    if python3 "$CTL" init "$DIR" --start; then
+        add_chk "init + start" "PASS" "configured"
     else
         add_chk "init + start" "FAIL" "see above"
         return 1
     fi
 }
 
+env_setting() {
+    sed -nE "s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*//p" "$DIR/.env" |
+        tail -n 1 | sed -E "s/[[:blank:]]+#.*$//; s/[[:blank:]]+$//; s/^[\"'](.*)[\"']$/\\1/"
+}
+
 checks() {
     sec "Checks"
-    local port code=000
-    port="$(sed -n 's/^HTTPS_PORT=//p' "$DIR/.env")"
+    local port server_name code=000
+    port="$(env_setting HTTPS_PORT)"
+    port="${port:-443}"
+    server_name="$(env_setting SERVER_NAME)"
     # the proxy makes its Diffie-Hellman parameters and certificate on its first start
     for ((try = 0; try < 150; try++)); do
         code="$(curl -ks -o /dev/null -w '%{http_code}' --max-time 5 "https://127.0.0.1:$port/healthz" || true)"
@@ -123,6 +129,9 @@ checks() {
     done
     if [[ "$code" == 200 ]]; then ok "https on port $port answers"; add_chk "https" "PASS" "200"
     else fail "https on port $port: HTTP $code"; add_chk "https" "FAIL" "HTTP $code"; fi
+    code="$(curl -ks -o /dev/null -w '%{http_code}' --max-time 5 "https://$server_name:$port/healthz" || true)"
+    if [[ "$code" == 200 ]]; then ok "https through $server_name answers"; add_chk "https domain" "PASS" "200"
+    else wrn "https through $server_name: HTTP $code (check DNS)"; add_chk "https domain" "WARN" "HTTP $code"; fi
     local states bad
     if ! states="$(cd "$DIR" && docker compose ps --all --format '{{.Service}} {{.Status}}')"; then
         wrn "docker compose ps failed in $DIR"; add_chk "containers" "WARN" "unknown"
@@ -177,20 +186,20 @@ summary() {
 
 main() {
     T0="$(date +%s)"
-    if [[ "${1:-}" == *@* ]]; then remote "$@"; fi
-    if [[ "${1:-}" != --help && "${1:-}" != -h && "$(id -u)" == 0 ]]; then refuse_root; fi
-    DIR="$HOME/sandbox"; DOMAIN=""; TEST=1
-    INIT_ARGS=()
+    local target="" original=("$@")
+    if [[ "${1:-}" == *@* ]]; then target="$1"; shift; fi
+    DIR="$HOME/sandbox"; TEST=1
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --dir) DIR="${2:?--dir needs a folder}"; shift ;;
-            --domain) DOMAIN="${2:?--domain needs a name}"; shift ;;
             --no-test) TEST=0 ;;
             -h | --help) usage 0 ;;
-            *) INIT_ARGS+=("$1") ;;
+            *) fail "unknown option: $1"; usage 2 ;;
         esac
         shift
     done
+    if [[ -n "$target" ]]; then remote "${original[@]}"; fi
+    if [[ "$(id -u)" == 0 ]]; then refuse_root; fi
     if requirements && sandbox; then
         checks
         connect

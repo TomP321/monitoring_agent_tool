@@ -45,12 +45,12 @@ class DeploymentSettings:
         return {
             "SANDBOX_NAME": self.name,
             "SANDBOX_IMAGE": self.image,
-            "SANDBOX_DOMAIN": self.domain,
+            "SERVER_NAME": self.domain,
             "SANDBOX_RESOLUTION": self.resolution,
             "TZ": self.timezone,
             "CERTBOT_EMAIL": self.email,
-            "STAGING": "1" if self.staging else "0",
-            "USE_LOCAL_CA": "1" if self.local_ca else "0",
+            "NGINX_STAGING": "1" if self.staging else "0",
+            "NGINX_USE_LOCAL_CA": "1" if self.local_ca else "0",
             "BIND_ADDRESS": self.bind,
             "HTTP_PORT": str(self.http_port),
             "HTTPS_PORT": str(self.https_port),
@@ -117,11 +117,13 @@ def write_keys(state: Deployment, keys: dict[str, ApiKey]) -> None:
         + "".join(f"{k.name}:{k.value}\n" for unused_name, k in sorted(keys.items())),
         0o600,
     )
+    (state.path / "nginx").mkdir(parents=True, exist_ok=True)
+    (state.path / "nginx").chmod(0o700)
     write_file(
         state.path / "nginx" / "keys" / "api_keys.map",
         "# Written by sandboxctl: do not edit.\n"
         + "".join(f'"{k.value}" "{k.name}";\n' for unused_name, k in sorted(keys.items())),
-        0o600,
+        0o644,
     )
     write_file(
         state.path / "secrets" / "gateway" / "api_keys",
@@ -131,7 +133,15 @@ def write_keys(state: Deployment, keys: dict[str, ApiKey]) -> None:
     )
     (state.path / "secrets").chmod(0o700)
     (state.path / "secrets" / "gateway").chmod(0o755)
-    (state.path / "nginx" / "keys").chmod(0o700)
+    prepare_proxy_keys(state)
+
+
+def prepare_proxy_keys(state: Deployment) -> None:
+    """Allow the proxy to read its bind mount without exposing keys on the host."""
+    parent = state.path / "nginx"
+    parent.chmod(0o700)
+    (parent / "keys").chmod(0o755)
+    (parent / "keys" / "api_keys.map").chmod(0o644)
 
 
 def launcher_token(state: Deployment) -> None:
@@ -142,6 +152,15 @@ def launcher_token(state: Deployment) -> None:
     (path.parent).chmod(0o755)
 
 
+def env_value(raw: str) -> tuple[str, str]:
+    """Split a setting into its value and optional trailing comment."""
+    match = re.fullmatch(r"""(['"])(.*?)\1([ \t]*(?:#.*)?)""", raw.strip())
+    if match:
+        return match.group(2), match.group(3)
+    value, separator, comment = raw.partition(" #")
+    return value.strip(), separator + comment
+
+
 def read_env(state: Deployment) -> dict[str, str]:
     """Read the deployment environment file."""
     env = {}
@@ -150,7 +169,7 @@ def read_env(state: Deployment) -> dict[str, str]:
             for line in f:
                 if "=" in line and not line.lstrip().startswith("#"):
                     k, v = line.rstrip("\n").split("=", 1)
-                    env[k.strip()] = v.strip()
+                    env[k.strip()] = env_value(v)[0]
     except FileNotFoundError:
         raise CliError(
             f"{state.path} is not a deployment (no .env): create it with `sandboxctl init {state.path} ...`"
@@ -160,7 +179,22 @@ def read_env(state: Deployment) -> dict[str, str]:
 
 def edit_env(state: Deployment, values: dict[str, str]) -> None:
     """Update the deployment environment file."""
-    edit_lines(state.path / ".env", values, 0o644)
+    path = state.path / ".env"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    remaining = dict(values)
+    for index, line in enumerate(lines):
+        key, separator, raw = line.partition("=")
+        if not separator or key.strip() not in values:
+            continue
+        value = values[key.strip()]
+        remaining.pop(key.strip(), None)
+        previous, comment = env_value(raw)
+        if previous != value:
+            if comment.startswith("#"):
+                comment = " " + comment
+            lines[index] = f"{key.strip()}={value}{comment}"
+    lines.extend(f"{key}={value}" for key, value in remaining.items())
+    write_file(path, "\n".join(lines) + "\n")
 
 
 def edit_accounts(state: Deployment, values: dict[str, str]) -> None:
@@ -171,6 +205,9 @@ def edit_accounts(state: Deployment, values: dict[str, str]) -> None:
 def write_env(state: Deployment, settings: DeploymentSettings, limits: dict[str, str]) -> None:
     """Render the deployment environment file."""
     env = {**settings.environment(), **limits}
+    if (state.path / ".env").exists():
+        edit_env(state, env)
+        return
     write_file(
         state.path / ".env",
         "# Written by sandboxctl init: settings of this deployment (no secrets here).\n"
@@ -190,3 +227,20 @@ def read_accounts(state: Deployment) -> dict[str, str]:
     except FileNotFoundError:
         pass
     return vals
+
+
+def rename_proxy_env(state: Deployment) -> None:
+    """Rename former proxy settings without disturbing other lines."""
+    path = state.path / ".env"
+    contents = path.read_text(encoding="utf-8")
+    env = read_env(state)
+    for old, new in (
+        ("SANDBOX_DOMAIN", "SERVER_NAME"),
+        ("STAGING", "NGINX_STAGING"),
+        ("USE_LOCAL_CA", "NGINX_USE_LOCAL_CA"),
+    ):
+        if new in env:
+            contents = re.sub(rf"(?m)^[ \t]*{old}[ \t]*=[^\n]*\n?", "", contents)
+        else:
+            contents = re.sub(rf"(?m)^([ \t]*){old}([ \t]*=)", rf"\g<1>{new}\g<2>", contents)
+    write_file(path, contents)

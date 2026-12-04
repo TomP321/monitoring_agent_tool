@@ -61,11 +61,77 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
 
     def test_deploy_remote_copies_no_setup_script(self):
-        result = self.run_script("deploy.sh", "riskapp@fixture", "--domain", "fixture.example")
+        result = self.run_script("deploy.sh", "riskapp@fixture", "--dir", "/home/riskapp/fixture")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("scp: " + str(ROOT / "deploy.sh"), result.stdout)
         self.assertIn("ssh: riskapp@fixture", result.stdout)
         self.assertNotIn("setup.sh", result.stdout)
+
+    def test_deploy_usage_and_removed_options(self):
+        result = self.run_script("deploy.sh", "--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("[riskapp@VPS] [--dir DIR] [--no-test]", result.stderr)
+        for flags in (("--domain", "example.org"), ("--email", "a@example.org"), ("--headless",), ("--gpu",)):
+            with self.subTest(flags=flags):
+                result = self.run_script("deploy.sh", "riskapp@fixture", *flags)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unknown option", result.stderr)
+                self.assertNotIn("scp:", result.stdout)
+
+    def test_deploy_without_env_writes_template_and_fails(self):
+        body = (ROOT / "deploy.sh").read_text().rsplit('\nmain "$@"', 1)[0]
+        directory = self.bin / "deployment"
+        fixture = """
+requirements() {
+    CTL="$FIXTURE_CTL"
+}
+main --dir "$FIXTURE_DIR" --no-test
+"""
+        ctl = ROOT.parent / "sandbox" / "sandboxctl"
+        result = subprocess.run(
+            ["bash", "-c", body + "\n" + fixture],
+            env=dict(self.env, TEST_UID="10001", FIXTURE_CTL=str(ctl), FIXTURE_DIR=str(directory)),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"fill {directory}/.env (SERVER_NAME, CERTBOT_EMAIL", result.stderr)
+        self.assertIn("fill .env, run again", result.stdout)
+        self.assertIn("FAIL", result.stdout)
+        self.assertEqual([p.name for p in directory.iterdir()], [".env"])
+
+    def test_deploy_configured_paths_and_dns_warning(self):
+        body = (ROOT / "deploy.sh").read_text().rsplit('\nmain "$@"', 1)[0]
+        directory = self.bin / "deployment"
+        directory.mkdir()
+        (directory / ".env").write_text('SERVER_NAME="fixture.example" # domain\nHTTPS_PORT=8443\n')
+        fixture = """
+requirements() { CTL=fixture; }
+python3() { printf 'ctl: %s\\n' "$*"; }
+curl() {
+    printf 'probe: %s\\n' "${@: -1}" >&2
+    case "${@: -1}" in https://127.0.0.1:8443/healthz) printf 200 ;; *) printf 000 ;; esac
+}
+docker() { echo "proxy Up"; }
+main --dir "$FIXTURE_DIR" --no-test
+"""
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    (directory / "compose.yaml").touch()
+                result = subprocess.run(
+                    ["bash", "-c", body + "\n" + fixture],
+                    env=dict(self.env, TEST_UID="10001", FIXTURE_DIR=str(directory)),
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                command = f"start {directory}" if existing else f"init {directory} --start"
+                self.assertIn(f"ctl: fixture {command}", result.stdout)
+                self.assertIn("https domain", result.stdout)
+                self.assertIn("WARN", result.stdout)
+                self.assertIn("probe: https://127.0.0.1:8443/healthz", result.stderr)
+                self.assertIn("probe: https://fixture.example:8443/healthz", result.stderr)
 
     def test_setup_refuses_conflicting_accounts(self):
         body = (ROOT / "setup.sh").read_text().rsplit('\nmain "$@"', 1)[0]

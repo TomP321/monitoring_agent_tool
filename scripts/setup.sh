@@ -150,8 +150,9 @@ main() {
     user_account
     firewall
     printf "\n%sReady.%s Deploy as riskapp from your computer:\n" "$B$GRN" "$R"
-    printf "  bash deploy.sh riskapp@VPS --domain sandbox.example.org --email you@example.org\n"
-    printf "Or on the VPS:\n  su - riskapp\n  bash deploy.sh --domain sandbox.example.org --email you@example.org\n"
+    printf "  bash deploy.sh riskapp@VPS\n"
+    printf "Fill ~/sandbox/.env on the VPS and run deploy.sh again.\n"
+    printf "Or on the VPS:\n  su - riskapp\n  bash deploy.sh\n  # fill ~/sandbox/.env\n  bash deploy.sh\n"
 }
 
 main "$@"
