@@ -105,7 +105,7 @@ jobs:
             --title "$GITHUB_REF_NAME" --notes-file notes.md
 
   # Signed statements, kept by GitHub and next to each image, that the image was built by this workflow from
-  # this commit: `gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/monitoring_agent_tool`.
+  # this commit: `gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/pcctl`.
   attest:
     name: attest ${{ matrix.key }}
     needs: publish

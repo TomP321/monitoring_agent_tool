@@ -1,14 +1,14 @@
 # Agent sandbox
 
-[![CI](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/monitoring_agent_tool)](https://github.com/TomP321/monitoring_agent_tool/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](../LICENSE)
+[![CI](https://github.com/TomP321/pcctl/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/pcctl/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/pcctl)](https://github.com/TomP321/pcctl/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](../LICENSE)
 
 A Docker machine where Claude Code and Codex work freely and everything they do is recorded outside their reach.
 Needs Docker and Python 3.
 
 ```
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/setup.sh     # only for a VPS
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh     # only for a VPS
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/setup.sh     # only for a VPS
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/deploy.sh     # only for a VPS
 ```
 
 For a VPS, first run `bash setup.sh root@VPS` once to prepare the host, then deploy as `riskapp`.

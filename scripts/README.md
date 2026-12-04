@@ -1,6 +1,6 @@
 # Scripts
 
-Each is a release file: `curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/NAME`.
+Each is a release file: `curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/NAME`.
 
 | Script | Where, as whom | What it does |
 |---|---|---|

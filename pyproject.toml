@@ -1,6 +1,6 @@
 [project]
 name = "pcctl"
-description = "Eyes, hands and an activity journal for AI coding agents on GNOME/Wayland, and a Docker sandbox for them"
+description = "Desktop control and an activity journal for AI coding agents on GNOME/Wayland, and a Docker sandbox for them"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

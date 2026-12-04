@@ -2,7 +2,7 @@
 # Deploy an agent sandbox on a VPS without a graphics card: sandboxctl init and start, then checks and a summary.
 set -euo pipefail
 
-RELEASE=https://github.com/TomP321/monitoring_agent_tool/releases/latest/download
+RELEASE=https://github.com/TomP321/pcctl/releases/latest/download
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [[ -t 1 ]]; then

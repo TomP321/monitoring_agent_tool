@@ -1,9 +1,10 @@
 # pcctl
 
-[![CI](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/monitoring_agent_tool/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/monitoring_agent_tool)](https://github.com/TomP321/monitoring_agent_tool/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![CI](https://github.com/TomP321/pcctl/actions/workflows/ci.yml/badge.svg)](https://github.com/TomP321/pcctl/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/TomP321/pcctl)](https://github.com/TomP321/pcctl/releases/latest) [![Docker pulls](https://img.shields.io/docker/pulls/tomp32/agent-sandbox)](https://hub.docker.com/r/tomp32/agent-sandbox) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Eyes, hands and hardware awareness for AI coding agents (Claude Code, Codex, any MCP client) on a GNOME/Wayland
-desktop, with a journal of everything they do. Needs only the Python 3 of the desktop: no pip, no Node, no root.
+Lets AI coding agents (Claude Code, Codex, any MCP client) use a GNOME/Wayland desktop: screenshots, mouse and
+keyboard, windows, clipboard, CPU and GPU readings, and a journal of everything they do. Needs only the Python 3 of
+the desktop: no pip, no Node, no root.
 
 > [!CAUTION]
 > **Linux with a GNOME desktop on Wayland only.** pcctl does not install on macOS or Windows.
@@ -12,7 +13,7 @@ desktop, with a journal of everything they do. Needs only the Python 3 of the de
 ## Install on this desktop
 
 ```
-curl -fsSL https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/TomP321/pcctl/releases/latest/download/install.sh | bash
 ```
 
 [`install.sh`](scripts/install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
@@ -40,9 +41,9 @@ Agents get the same features as the MCP server `pc`. `pcctl --help` lists everyt
 The same as a Docker machine for agents, with its own commands ([sandbox/](sandbox/README.md)):
 
 ```
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/sandboxctl
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/setup.sh
-curl -fsSLO https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/deploy.sh
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/sandboxctl
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/setup.sh
+curl -fsSLO https://github.com/TomP321/pcctl/releases/latest/download/deploy.sh
 python3 sandboxctl init ~/sandbox --local                  # this computer: Apple Silicon or x86_64; --cuda with an NVIDIA card
 bash setup.sh root@VPS                                    # prepare a VPS once
 bash deploy.sh riskapp@VPS      # first run creates .env; fill it on the VPS, then repeat

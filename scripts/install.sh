@@ -2,12 +2,12 @@
 # Install pcctl on this GNOME/Wayland desktop, or update it: get the sources, then `pcctl ensure`
 # (command, daemon, registration in Claude Code and Codex). No root, no pip.
 #
-#   curl -fsSL https://github.com/TomP321/monitoring_agent_tool/releases/latest/download/install.sh | bash
+#   curl -fsSL https://github.com/TomP321/pcctl/releases/latest/download/install.sh | bash
 #   bash scripts/install.sh    # from a checkout: installs that checkout
 #
 # PCCTL_DIR chooses where the sources go (default ~/.local/share/pcctl).
 set -euo pipefail
-REPO=https://github.com/TomP321/monitoring_agent_tool
+REPO=https://github.com/TomP321/pcctl
 DIR="${PCCTL_DIR:-$HOME/.local/share/pcctl}"
 SRC="${BASH_SOURCE[0]:-}"
 

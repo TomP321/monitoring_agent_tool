@@ -18,7 +18,7 @@ sandbox/sandboxctl audit IMAGE [--platform linux/arm64]
 - The CUDA version must not be newer than the hosts' drivers support.
 - Releases are built by the [release workflow](../../../.github/workflows/release.yml) from a tag `vX.Y.Z`:
   natively on each architecture, audited, published as `X.Y.Z-cpu`, ... with a build attestation
-  (`gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/monitoring_agent_tool`).
+  (`gh attestation verify oci://tomp32/agent-sandbox:X.Y.Z-cpu --repo TomP321/pcctl`).
 
 The CLI sources live in [sandboxctl](../../src/sandboxctl/README.md), and the image services in
 [sandboxd](../../image/lib/sandboxd/README.md). The checkout launcher needs no build.
