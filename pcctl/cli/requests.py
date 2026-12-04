@@ -144,13 +144,16 @@ def run(cmd: str, args: argparse.Namespace, settings: Configuration) -> int:
         elif args.events:
             output(request(c, "perf", kind="events"))
         else:
-            while True:
-                r = request(c, "perf", kind="snapshot", top=args.top)
-                output(r["snapshot"]) if args.json else print(r["text"])
-                if not args.watch:
-                    break
-                time.sleep(2)
-                print()
+            try:
+                while True:
+                    r = request(c, "perf", kind="snapshot", top=args.top)
+                    output(r["snapshot"]) if args.json else print(r["text"], flush=True)
+                    if not args.watch:
+                        break
+                    time.sleep(2)
+                    print()
+            except KeyboardInterrupt:
+                pass
     elif cmd == "record":
         return record(c, args, settings)
     elif cmd == "agents":

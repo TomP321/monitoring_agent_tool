@@ -127,3 +127,19 @@ def capture(implementation=cli, request_module=requests):
 class CliContracts(unittest.TestCase):
     def test_cli_contract(self):
         self.assertEqual(json.dumps(capture(), indent=2, ensure_ascii=False) + "\n", GOLDEN.read_text())
+
+
+class PerfWatchTest(unittest.TestCase):
+    def test_ctrl_c_ends_the_watch_quietly(self):
+        client = FakeClient("cli")
+        output, errors = io.StringIO(), io.StringIO()
+        with (
+            patch.dict(os.environ, {"NO_COLOR": "1"}),
+            patch.object(agent, "detect", return_value={"kind": "codex", "key": "codex:42"}),
+            patch.object(requests, "Client", side_effect=lambda name, autostart=True: client),
+            patch.object(requests.time, "sleep", side_effect=KeyboardInterrupt),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(errors),
+        ):
+            status = cli.main(["perf", "--watch"])
+        self.assertEqual((status, output.getvalue(), errors.getvalue()), (0, "fixture CPU 12%\n", ""))

@@ -16,23 +16,78 @@ the desktop: no pip, no Node, no root.
 curl -fsSL https://github.com/TomP321/pcctl/releases/latest/download/install.sh | bash
 ```
 
+![install.sh run again on an installed desktop: it updates the sources and checks every layer](docs/media/install.gif)
+
 [`install.sh`](scripts/install.sh) gets the sources into `~/.local/share/pcctl` and runs `pcctl ensure`; run it again to update.
 `pcctl uninstall` takes it out again.
 
+The GIFs below are real runs on a GNOME desktop, filmed with `pcctl record`. Output that named the author's own
+windows, processes or home folder is left out.
+
+### Check the installation
+
 ```
 pcctl doctor                              # health of every layer
-pcctl selftest                            # 18 live checks (takes the mouse for about 10 s)
+```
 
+![pcctl doctor](docs/media/doctor.gif)
+
+```
+pcctl selftest                            # 18 live checks (takes the mouse for about 10 s)
+```
+
+![pcctl selftest: a test window takes the monitor, then the 18 checks pass](docs/media/selftest.gif)
+
+### See and act
+
+```
 pcctl screenshot -o /tmp/s.png            # see
 pcctl click 1200 640                      # act: also move, drag, scroll, key ctrl+s, type 'text' --enter
-pcctl windows                             # windows; pcctl clipboard get
-pcctl perf --watch                        # CPU, RAM, GPU, temperatures
-pcctl record start -t 30 --mp4            # film a monitor; pcctl record stop
+```
 
+![pcctl clicks into nano, types a line and saves it with ctrl+s](docs/media/input.gif)
+
+```
+pcctl windows                             # windows; pcctl clipboard get
+```
+
+![pcctl windows lists, maximizes and restores a window, then sets and reads the clipboard](docs/media/windows.gif)
+
+### Hardware and screen
+
+```
+pcctl perf --watch                        # CPU, RAM, GPU, temperatures
+```
+
+![pcctl perf --watch while a CPU load starts and stops](docs/media/perf.gif)
+
+```
+pcctl record start -t 30 --mp4            # film a monitor; pcctl record stop
+```
+
+![This GIF is the recording itself: pcctl record start, then pcctl record stop](docs/media/record.gif)
+
+### Watch the agents
+
+Codex writes and tests a small program on the right; on the left pcctl follows it.
+
+```
 pcctl agents -w                           # which agents are running, and on what
+```
+
+![pcctl agents -w while Codex works](docs/media/agents.gif)
+
+```
 pcctl panel                               # the same in a window
+```
+
+![The panel while Codex works: load, agents and their activity](docs/media/panel.gif)
+
+```
 pcctl log -f                              # what agents are doing, live; pcctl log --summary --since 7d
 ```
+
+![pcctl log -f while Codex works](docs/media/log.gif)
 
 Agents get the same features as the MCP server `pc`. `pcctl --help` lists everything.
 

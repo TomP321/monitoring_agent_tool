@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Changed
+- The repository is now `TomP321/pcctl` (GitHub redirects the old address). The README shows a GIF of a real
+  run under each command.
+
+Fixed
+- `pcctl perf --watch` ends quietly on Ctrl+C instead of printing a traceback, and prints each reading at once
+  when its output is a pipe.
+
 ## 1.7.0
 
 A deployment's settings live in its `.env`; its reverse proxy is an nginx image built in the deployment.
