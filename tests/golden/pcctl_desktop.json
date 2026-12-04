@@ -12,7 +12,7 @@
     ],
     "--version": [
       0,
-      "pcctl 1.6.0\n",
+      "pcctl 1.7.0\n",
       ""
     ],
     "screenshot --help": [
@@ -208,7 +208,7 @@
           "required": false,
           "help": "show program's version number and exit",
           "metavar": null,
-          "version": "pcctl 1.6.0"
+          "version": "pcctl 1.7.0"
         }
       ]
     },
@@ -3487,14 +3487,14 @@
       "id": 0,
       "result": {
         "ok": true,
-        "version": "1.6.0",
+        "version": "1.7.0",
         "pid": 42
       }
     },
     {
       "id": 1,
       "result": {
-        "version": "1.6.0",
+        "version": "1.7.0",
         "pid": 42,
         "uptime_s": 12,
         "session_open": true,

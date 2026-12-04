@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 A deployment's settings live in its `.env`; its reverse proxy is an nginx image built in the deployment.
 
