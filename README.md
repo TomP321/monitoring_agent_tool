@@ -109,33 +109,35 @@ On a VPS, prepare the host as root once, then deploy as `riskapp`. Its UID/GID 1
 
 ## Architecture
 
-The sandbox, from a client's request to the containers that do the work:
+The sandbox, from a client's request to the containers that do the work. Thick border: the four services that
+`deploy.sh` or `sandboxctl start` runs, always on.
 
 ```mermaid
 flowchart TD
     client["MCP client<br>Claude Code, Codex, Claude Desktop"]
-
-    subgraph always["Always on: started by deploy.sh or sandboxctl start"]
-        direction LR
-        proxy["proxy<br>HTTPS, API key"] --> gateway["sandbox<br>MCP gateway"]
-        gateway -- "asks for a container" --> launcher["launcher<br>talks to Docker"]
-        monitor["monitor<br>read-only copy"]
-    end
+    proxy["proxy<br>HTTPS, API key"]
+    gateway["sandbox<br>MCP gateway"]
+    launcher["launcher<br>talks to Docker"]
 
     subgraph demand["Created on demand, removed when idle"]
-        direction LR
         sessionA["session A<br>shell, files, desktop"]
         sessionB["session B<br>shell, files, desktop"]
         task["task<br>Claude Code or Codex"]
     end
 
+    monitor["monitor<br>read-only copy"]
     disk[("records/, sessions/<br>on the host")]
 
     client -- "POST /mcp + API key" --> proxy
+    proxy --> gateway
+    gateway -- "asks for a container" --> launcher
     launcher -- "creates, removes" --> demand
-    gateway -- "calls of each session" --> sessionA & sessionB
+    gateway -- "calls of each session" --> demand
     demand -. "journal, video, usage" .-> monitor
     monitor --> disk
+
+    classDef service stroke-width:3px
+    class proxy,gateway,launcher,monitor service
 ```
 
 What happens:
