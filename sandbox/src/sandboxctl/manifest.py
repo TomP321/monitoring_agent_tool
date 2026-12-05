@@ -42,11 +42,7 @@ def default_manifest() -> dict[str, object]:
         "never_include": [
             "steam",
             "steamapps",
-            "telecamere",
-            "attack-shark",
             "discord",
-            "strata-monitor",
-            "rete-mesh",
             "claude-desktop",
             "chatgpt-desktop",
         ],

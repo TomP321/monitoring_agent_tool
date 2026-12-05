@@ -1,8 +1,7 @@
 # Spec: pcctl/perf.py  (performance sampler)
 
 Part of `pcctl`, a local tool that gives AI coding agents (Claude Code, Codex) screen/input control and
-system-performance awareness on this machine (Ubuntu 26.04, GNOME 50 Wayland, Ryzen 9 5900X, RTX 4070 SUPER,
-Python 3.14). You own ONLY these files: `pcctl/perf.py`, `tests/test_perf.py`. Do not touch anything else.
+system-performance awareness on a GNOME/Wayland desktop with an NVIDIA card. You own ONLY these files: `pcctl/perf.py`, `tests/test_perf.py`. Do not touch anything else.
 
 Hard constraints
 - Python standard library ONLY (no psutil, no pip). `ctypes` is allowed and expected for NVML
@@ -78,7 +77,7 @@ plus "delta" items measured against a 60 s-old smoothed value) into a ring buffe
 `format_snapshot` example output (exact style is yours, keep it this dense):
 ```
 CPU 12% (avg 9%, max core 54%, 52°C) | RAM 6.1/30.5 GB (20%) | swap 0 | load 1.2
-GPU RTX 4070 SUPER 15% | VRAM 0.3/12.0 GB (3%) | 42°C | 6 W | fan 0%
+GPU RTX 3060 15% | VRAM 0.3/12.0 GB (3%) | 42°C | 6 W | fan 0%
 top cpu: gnome-shell 14%, claude 9%, firefox 4% | top ram: firefox 2.1 GB, claude 0.9 GB | top vram: gnome-shell 210 MB
 ```
 

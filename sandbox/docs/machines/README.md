@@ -34,7 +34,7 @@ architecture by itself. The tags without a version (`cpu`, `cuda`, ...) follow t
 ## Without a graphics card
 
 Modelling, import and export take the same time. Looking at a model is fine (solid shading in under a second).
-Rendering is the cost: against an RTX 4070 SUPER, EEVEE on the CPU is about 60 times slower, Cycles about 14.
+Rendering is the cost: against a mid-range NVIDIA card, EEVEE on the CPU is about 60 times slower, Cycles about 14.
 
 ## Headless
 

@@ -50,8 +50,8 @@ real time elapsed, next to how many times faster the GIF runs.
 
 ## How it was measured
 
-- **Machine**: AMD Ryzen 9 5900X (24 threads), 60 GB of RAM, NVIDIA RTX 4070 SUPER available to the job
-  containers; image `tomp32/agent-sandbox:1.5.0-cpu`. One run per model: Opus first, then Sol.
+- **Machine**: one desktop computer, the same for both, with its graphics card available to the job containers;
+  image `tomp32/agent-sandbox:1.5.0-cpu`. One run per model: Opus first, then Sol.
 - **Time**: from the start of the job to the agent's answer, as `sandboxctl test` reports it. Jobs ran three at
   a time, so the slower ones shared the machine.
 - **Cost**: the tokens the sandbox's monitor recorded for each job, at API prices

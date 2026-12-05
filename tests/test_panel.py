@@ -30,7 +30,7 @@ SNAPSHOT = {
     "gpus": [
         {
             "index": 0,
-            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "name": "NVIDIA GeForce RTX 3060",
             "util_pct": 9,
             "vram_used_mb": 1377.9,
             "vram_total_mb": 12282.0,

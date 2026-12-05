@@ -49,7 +49,7 @@ class FakeSensors:
         }
         gpu = {
             "index": 0,
-            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "name": "NVIDIA GeForce RTX 3060",
             "util_pct": self.gpu_util,
             "vram_used_mb": self.vram,
             "vram_total_mb": 4096,
@@ -384,7 +384,7 @@ class ChangeTests(unittest.TestCase):
         snap = self.sampler.snapshot()
         text = perf.format_snapshot(snap, top=1)
         self.assertLessEqual(len(text.splitlines()), 6)
-        for part in ("CPU 10%", "RAM", "GPU RTX 4070 SUPER 15%", "fan 0%", "python3 train.py"):
+        for part in ("CPU 10%", "RAM", "GPU RTX 3060 15%", "fan 0%", "python3 train.py"):
             self.assertIn(part, text)
         self.assertNotIn("firefox", text)
         uninitialized = self.sampler.changes("client", force=True)

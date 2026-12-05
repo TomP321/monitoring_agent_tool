@@ -23,8 +23,8 @@ class FakeDesktop:
 
     def read_layout(self):
         return [
-            Monitor(0, "DP-3", "Main", 0, 0, 2560, 1440, 1.0, True),
-            Monitor(1, "HDMI-1", "Side", 2560, 0, 1920, 1080, 1.0, False),
+            Monitor(0, "DP-1", "Main", 0, 0, 3840, 2160, 1.0, True),
+            Monitor(1, "HDMI-1", "Side", 3840, 0, 1920, 1080, 1.0, False),
         ]
 
 
@@ -56,7 +56,7 @@ class Starting(unittest.TestCase):
         rec, scale, chains = self.r.launched[0]
         self.assertEqual(
             (info["id"], info["monitor"], info["width"], info["height"], info["fps"], info["limit_s"]),
-            ("r1", 0, 2560, 1440, 30, 1800.0),
+            ("r1", 0, 3840, 2160, 30, 1800.0),
         )
         self.assertEqual((scale, [c for c, _ in chains], info["format"], info["codec"]), ("", ["vp8"], "webm", "vp8"))
         self.assertIn("vp8enc name=enc cpu-used=16 max-quantizer=30 ", chains[0][1])

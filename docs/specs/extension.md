@@ -1,7 +1,7 @@
 # Spec: GNOME Shell extension `pcctl@local`
 
-Part of `pcctl`, a local tool that gives AI coding agents screen/input control on this machine
-(Ubuntu 26.04, GNOME Shell 50.1, Wayland). On Wayland, outside processes cannot list windows, focus them or
+Part of `pcctl`, a local tool that gives AI coding agents screen/input control on a
+GNOME Shell desktop on Wayland. On Wayland, outside processes cannot list windows, focus them or
 read the pointer position; this small extension exposes that over D-Bus to the user's own session.
 You own ONLY: `extension/pcctl@local/metadata.json`, `extension/pcctl@local/extension.js`,
 `tests/test_extension.sh` (optional), `docs/extension-notes.md` (optional). Do not touch anything else in the
