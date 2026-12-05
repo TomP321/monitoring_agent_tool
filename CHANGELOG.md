@@ -8,8 +8,7 @@ Added
   ten task texts. The README has an architecture map of the sandbox.
 
 Changed
-- The repository is now `TomP321/pcctl` (GitHub redirects the old address). The README shows a GIF of a real
-  run under each command.
+- The repository is now `TomP321/pcctl` (GitHub redirects the old address).
 
 Fixed
 - `pcctl perf --watch` ends quietly on Ctrl+C instead of printing a traceback, and prints each reading at once
